@@ -1562,9 +1562,13 @@ test("a kept condition: the literal of a person's field goes, a sys_id stays, an
  * of src/mask/masking.json, with what it does and whether it relaxes, and its hashes here (B-250, B-240).
  * `data` holds the versions too, so neither what an entry says nor its `relaxes` changes unseen.
  * `engine` is the tokens of build/mask/*.js, so a comment or a line break changes nothing. A change that
- * has not landed yet stays in its version. The hashes of versions 6 to 9 were of other files.
+ * has not landed yet stays in its version. The hashes of versions 6 to 8 were of other files.
  */
 const PINNED = {
+  9: {
+    data: "06bfa55f6b0f125f9e2315580aedaf0671e711050b0657639cb67d0e525143d1",
+    engine: "9ce28c2ab928d75ebee37f57e1d466762304c7c3a3c329db00863ffb0abeea89",
+  },
   10: {
     data: "29e731577c169cb4f5531807def2269669d2b86090de3404734104ed0ff3a6e4",
     engine: "db650087fb74904837e621fe92010149049d0080a5484125063271c223efa3b1",
@@ -1627,7 +1631,7 @@ const PINNED = {
   },
   25: {
     data: "68d3bb396a23ca659d4c985d38c11dd900b2eb584eb88e7d01e9535e21750c93",
-    engine: "33b82f2f89b21b0a7bc8d8556250e041cc236437c75df49be050f2075105e4d6",
+    engine: "6a670d218c3391e36835ef664dbe62cf665b0be5c7ab025cab2676ffdb8fddf7",
   },
 };
 

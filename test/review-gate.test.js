@@ -750,7 +750,6 @@ const NO_REVIEW_PATH = {
   "src/knowledge/discover.ts": "takes the masking's version number only; its scripts and its reading of rows are in extract.ts",
   "src/knowledge/pages/mermaid-erd.ts": "pages/cache.ts takes the version of its page form only; the labels it draws are cleaned in mermaid.ts",
   "src/knowledge/pages/process.ts": "pages/cache.ts takes the version of its page form only",
-  "src/knowledge/row-index.ts": "finds the rows of a table in a build's files by their place; what is shown of them is masked in store.ts and cache.ts",
   "src/rollback-text.ts": "the sentences about a rollback, and which of them a failed write gets",
   "src/version.ts": "the package's version",
 };

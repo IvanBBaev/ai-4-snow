@@ -2419,8 +2419,9 @@ reviewed repository code).
   free text, in a condition on a field that says nothing of persons, or in a script in any other form
   than an e-mail address stays. A condition in JavaScript is read by what its expressions hold, not
   run: a person's value that only other code knows to be one, under a name that does not say so, is not
-  recognised, and neither is a literal, or the name of a query's field, that functions or several
-  variables put together only when the script runs. Phone numbers in a script stay until the masking gate's record passes
+  recognised, and neither is a literal, or the name of a query's field, that functions or variables
+  put together only when the script runs, nor a part of a query whose separator, connecting word or
+  path comes from such a part. Phone numbers in a script stay until the masking gate's record passes
   their rule (B-245; there is none yet, and no flag or environment variable sets one). What a run
   prints, its spill file and the script as the instance runs and keeps it are not masked for persons
   (B-231).

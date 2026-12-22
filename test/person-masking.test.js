@@ -26,7 +26,7 @@ const PEOPLE = ["jane", "june", "Jane Doe", "example.com"];
 const USED = ["scopes", "plugins", "tables", "fields", "overrides", "business_rules", "ui_actions", "flow_triggers", "db_views", "db_view_tables"];
 const specs = (pageSize) => DATASETS.filter(({ file }) => USED.includes(file)).map((spec) => ({ ...spec, ...(pageSize ? { pageSize } : {}) }));
 
-/** An instance on the fake Glide runtime with one condition of each kind, and its knowledge in a folder of its own. `hook`: called before each script. */
+/** An instance on the fake Glide runtime with one condition of each kind, and its knowledge in a folder of its own. `hook`: called before each script; what it returns, other than undefined, is the answer. */
 function instance({ hook = () => undefined } = {}) {
   const seed = metadataSeed(({ file }) => ({ tables: MIN_TABLES + 5, fields: MIN_TABLES + 20 })[file] ?? 2, specs());
   // In the order of their sys_ids, as discover reads them.
@@ -65,8 +65,8 @@ function instance({ hook = () => undefined } = {}) {
         exec: async (body, options) => {
           const of = /var T = "([^"]+)"[^\n]* A = "([^"]*)"/.exec(body);
           if (of) asked.push({ table: of[1], first: of[2] === "" });
-          await hook(of?.[1], asked);
-          return executor.exec(body, options);
+          // A hook can answer for the instance: a malformed page, as a failing read gets.
+          return (await hook(of?.[1], asked)) ?? executor.exec(body, options);
         },
       }),
     );
@@ -258,6 +258,119 @@ test("a refresh in which only the dictionary changed: a field that became a pers
   const idle = await at.discover({ incremental: true });
   assert.equal(idle.refresh.mode, "incremental", idle.refresh.reason);
   await same(idle);
+});
+
+/** A row of `table` that no condition above names: its last one, or of the dictionary one of the plain fields. */
+const plainRow = (db, table) => {
+  const rows = db.rows(table).toSorted((a, b) => (a.sys_id < b.sys_id ? -1 : 1));
+  return table === "sys_dictionary" ? rows[60] : rows.at(-1);
+};
+/** MASKED without what deleting plainRow takes away. */
+const maskedWithout = (table) =>
+  ({
+    sys_dictionary_override: { ...MASKED, overrides: MASKED.overrides.slice(0, 1) },
+    sys_db_view_table: { ...MASKED, joins: MASKED.joins.slice(0, 1) },
+  })[table] ?? MASKED;
+
+test("a dataset read again in full during a refresh (B-329) is masked as it comes, and one of the dictionary settles the others by it", async () => {
+  for (const [table, dataset] of [
+    ["sys_dictionary_override", "overrides"],
+    ["sys_db_view_table", "db_view_tables"],
+    ["sys_dictionary", "fields"],
+  ]) {
+    const at = instance();
+    await at.discover();
+    at.db.tick();
+    at.db.delete(plainRow(at.db, table));
+    const refreshed = await at.discover({ incremental: true });
+    assert.equal(refreshed.ok, true, refreshed.message);
+    assert.equal(refreshed.refresh.mode, "incremental", refreshed.refresh.reason);
+    assert.deepEqual(
+      refreshed.refresh.fallback?.map((read) => read.dataset),
+      [dataset],
+      table,
+    );
+    assert.deepEqual(leaks(at.root), [], table);
+    assert.deepEqual(at.values(), maskedWithout(table), table);
+    sameKnowledge(refreshed, await at.discover({ home: tempDir("ai4snow-full-") }));
+  }
+});
+
+test("a field of a person that the dictionary read again in full no longer has makes the refresh read everything, as a changed one does", async () => {
+  const at = instance();
+  await at.discover();
+  at.db.tick();
+  at.db.delete(at.db.rows("sys_dictionary").find((row) => row.name === "u_contact" && row.element === "u_mail"));
+  const refreshed = await at.discover({ incremental: true });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  assert.equal(refreshed.refresh.mode, "full");
+  assert.match(refreshed.refresh.reason, /a field that identified a person does not any more/);
+  sameKnowledge(refreshed, await at.discover({ home: tempDir("ai4snow-full-") }));
+});
+
+test("a table that the read again in full no longer has makes a reference to it a person's: the merged rows are masked by it", async () => {
+  const at = instance();
+  const rule = at.db.rows("sys_script").find((row) => row.filter_condition === "Caller is Jane Doe");
+  Object.assign(rule, { filter_condition: "u_contact=abc123^active=true" });
+  const first = await at.discover();
+  assert.equal(first.ok, true, first.message);
+  assert.ok(at.values().rules.includes("u_contact=abc123^active=true"), "a reference to a table of no person keeps its value");
+  at.db.tick();
+  at.db.delete(at.db.rows("sys_db_object").find((row) => row.name === "u_contact"));
+  const refreshed = await at.discover({ incremental: true });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  assert.deepEqual(
+    refreshed.refresh.fallback?.map((read) => read.dataset),
+    ["tables"],
+    JSON.stringify(refreshed.refresh),
+  );
+  assert.ok(at.values().rules.includes(`u_contact=${P}^active=true`), JSON.stringify(at.values().rules));
+  sameKnowledge(refreshed, await at.discover({ home: tempDir("ai4snow-full-") }));
+});
+
+test("a refresh stopped while it reads the dictionary again leaves no person's literal, and its resume masks what follows", async () => {
+  let stop = false;
+  const at = instance({
+    hook: (name, asked) => {
+      const last = asked.at(-1);
+      if (stop && name === "sys_dictionary" && last && !last.first) throw new Error("the connection dropped");
+    },
+  });
+  await at.discover();
+  at.db.tick();
+  at.db.delete(plainRow(at.db, "sys_dictionary"));
+  stop = true;
+  await assert.rejects(at.discover({ incremental: true }), /the connection dropped/);
+  assert.deepEqual(leaks(at.root), []);
+  stop = false;
+  const resumed = await at.discover({ incremental: true, resume: true });
+  assert.equal(resumed.ok, true, resumed.message);
+  assert.equal(resumed.refresh.mode, "incremental", resumed.refresh.reason);
+  assert.deepEqual(leaks(at.root), []);
+  assert.deepEqual(at.values(), MASKED);
+  sameKnowledge(resumed, await at.discover({ home: tempDir("ai4snow-full-") }));
+});
+
+test("the rows of a dataset carried from the base build after its read failed are masked by the new dictionary", async () => {
+  let fail = false;
+  const at = instance({ hook: (name) => (fail && name === "sys_db_view_table" ? { ok: true, result: { rows: "none" }, logs: [] } : undefined) });
+  await at.discover();
+  at.db.tick();
+  const priority = at.db.rows("sys_dictionary").find((row) => row.name === "task" && row.element === "priority");
+  at.db.edit(priority, { internal_type: "email" }, { user: "editor.one" });
+  fail = true;
+  const refreshed = await at.discover({ incremental: true });
+  assert.equal(refreshed.ok, true, refreshed.message);
+  assert.equal(refreshed.refresh.mode, "incremental", refreshed.refresh.reason);
+  assert.ok(
+    refreshed.meta.warnings.some((warning) => warning.startsWith("db_view_tables skipped:") && warning.includes("are kept")),
+    JSON.stringify(refreshed.meta.warnings),
+  );
+  fail = false;
+  const full = tempDir("ai4snow-full-");
+  await at.discover({ home: full });
+  assert.deepEqual(at.values().joins, at.values(full).joins);
+  assert.equal(at.values().joins[1], `inc_priority = ${P}`);
 });
 
 test("a table that moves under sys_user masks the rows of the base build too", async () => {

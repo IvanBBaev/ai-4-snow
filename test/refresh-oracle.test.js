@@ -227,13 +227,17 @@ const MUTATIONS = {
     const spec = anySpec(at, rand);
     const row = someRow(at.db, rand, spec);
     at.db.delete(row);
-    return isRead(at, spec.file, row) ? deletedFrom(spec.file) : undefined;
+    if (!isRead(at, spec.file, row)) return undefined;
+    return spec.file === "fields" && narrowedByDelete(row) ? PERSON_GONE : deletedFrom(spec.file);
   },
   "delete one row and insert another"(at, rand) {
     const spec = specOf("fields");
-    at.db.delete(someRow(at.db, rand, spec));
+    const row = someRow(at.db, rand, spec);
+    at.db.delete(row);
     insert(at.db, spec);
-    return { again: ["fields"] };
+    // A field that counted as a person's and that its name alone does not make one is narrowed by the read again: it
+    // reads everything (B-292), as an edit of its type does. Here a reference is to a table nobody knows, which counts.
+    return narrowedByDelete(row) ? PERSON_GONE : { again: ["fields"] };
   },
   "a choice leaves the query"(at, rand) {
     const row = rand.pick(readRows(at, specOf("choices")));
@@ -276,8 +280,9 @@ const MUTATIONS = {
     if (!app) return undefined;
     // Its tables and their fields go with it: each dataset that had read one of them is read again.
     const again = ["tables", "fields"].filter((file) => at.db.rows(specOf(file).table).some((row) => row.sys_scope === app.sys_id && isRead(at, file, row)));
+    const narrowed = at.db.rows(specOf("fields").table).some((row) => row.sys_scope === app.sys_id && isRead(at, "fields", row) && narrowedByDelete(row));
     deleteScratchApp(at.db);
-    return { again };
+    return narrowed ? PERSON_GONE : { again };
   },
   "an application is updated"({ db }, rand) {
     const row = someRow(db, rand, specOf("scopes"));
@@ -327,6 +332,16 @@ const MUTATIONS = {
 };
 
 /** The changes that no row shows: they change where the knowledge comes from or how it is read. */
+/** Whether deleting a dictionary row narrows what counts as a person's (B-292): it counted by its type, reference or table, not by its name. */
+const PERSON_RULES = JSON.parse(readFileSync(new URL("../src/mask/masking.json", import.meta.url), "utf8")).person;
+const PERSON_NAME = new RegExp(PERSON_RULES.fieldNames.pattern, PERSON_RULES.fieldNames.flags);
+const narrowedByDelete = (row) =>
+  !PERSON_NAME.test(row.element) &&
+  !PERSON_RULES.accountFields.includes(row.element) &&
+  (Boolean(row.reference) || PERSON_RULES.contactTypes.includes(row.internal_type) || row.name === PERSON_RULES.userTable);
+
+/** Why a refresh reads everything when a field that counted as a person's counts no more (B-292). */
+const PERSON_GONE = /^a field that identified a person does not any more/;
 const NO_ROWS = ["a host re-point", "a clone", "an upgrade", "another page size", "another masking version"];
 const settings = (at) =>
   JSON.stringify([at.host, at.db.properties, at.datasets, JSON.parse(readFileSync(path.join(at.last.dir, "meta.json"), "utf8")).masking]);

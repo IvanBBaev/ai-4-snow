@@ -4865,7 +4865,7 @@ R-xx resolutions.
   signal forces at least `confidential`), OD-45 (Gate B lists B-231), OD-31 (C4-1: phones at
   ≥ 99 % precision), OD-19 (P2); SAN-19, SEC-R-17, PRD-20; I3-KNW-13; its open point (answered);
   the batch's independent review (`reveal` by a fresh read, since the source may have redacted)
-- **Files:** `src/redact.ts`, `src/mask/person.ts` (B-292's detectors), `src/policy.ts`
+- **Files:** `src/redact.ts`, `src/mask/person-fields.ts` (B-292's detectors), `src/policy.ts`
   (B-959's output cells), the `run`, `get`, `count` and `history` modules, a new
   person-only `reveal` module, `src/agent-recipe.ts` (deny `reveal`), schemas,
   `test/redact.test.js`, `test/cli/` cases; README and SECURITY.md through their authors; a SKILL

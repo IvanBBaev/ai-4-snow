@@ -3024,6 +3024,31 @@ test("a run on `confidential` keeps its script with the e-mail addresses in it m
   });
 });
 
+test("the sweep masks a script's addresses again by the class its line names, once; a line of another class stays byte for byte (B-292)", () => {
+  const script = "gr.addQuery('email', 'jane@example.com');";
+  const lines = [
+    { ...started("r1", "2026-01-02T00:00:00.000Z"), dataClass: "confidential", script, scriptMasked: true, maskVersion: 9 },
+    { ...started("r2", "2026-01-02T00:00:01.000Z"), script, scriptMasked: true, maskVersion: 9 },
+    { ...started("r3", "2026-01-02T00:00:02.000Z"), dataClass: "internal", script, scriptMasked: true, maskVersion: 9 },
+  ];
+  const { home, file } = journal(`${MARKER_NO_MASK}\n${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  readHistory("dev", home, { now: RESCRUB_AT });
+  const text = readFileSync(file, "utf8");
+  const [, ...after] = text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  for (const line of after.slice(0, 2))
+    assert.deepEqual(
+      [line.script, line.scriptNote, line.maskVersion],
+      ["gr.addQuery('email', '<email>');", "masked: not to be run verbatim", MASK_VERSION],
+      line.id,
+    );
+  assert.equal(text.split("\n")[3], JSON.stringify(lines[2]), "an internal line keeps its address, as it was kept");
+  readHistory("dev", home, { now: RESCRUB_AT + 1000 });
+  assert.equal(readFileSync(file, "utf8"), text, "once");
+});
+
 test("a line that names no class, or is masked again, keeps no address and keeps its note; a masked secret has the note on every class (B-292)", () => {
   const line = { ...started("r1", "2026-01-02T00:00:00.000Z"), script: "gr.addQuery('email', 'jane@example.com');" };
   const once = maskLine(line);

@@ -73,7 +73,7 @@ export class PersonMasking {
   target(target: PageTarget): PageTarget {
     return {
       state: (file) => target.state(file),
-      skip: (file, reason) => target.skip(file, reason),
+      skip: (file, reason, missing) => target.skip(file, reason, missing),
       page: (file, rows, state) => {
         const spec = this.spec(file);
         if (!spec || !Object.hasOwn(CONDITIONS, file)) target.page(file, rows, state);
@@ -169,9 +169,13 @@ export class PersonMasking {
     return hierarchyWarnings(this.dictionary());
   }
 
-  /** The class went up after the rows were read: masks every staged dataset, merged ones too. */
-  maskStaged(): void {
+  /**
+   * Masks the staged datasets by this build's dictionary, merged ones too: every one when the class went up after the
+   * rows were read or the dictionary was read again, or those of `only` (rows carried from the base build).
+   */
+  maskStaged(only?: ReadonlySet<string>): void {
     for (const spec of this.specs) {
+      if (only && !only.has(spec.file)) continue;
       const mask = this.staging.rawFile(spec.file) === undefined ? undefined : this.masker(spec);
       if (mask) this.staging.rewrite(spec.file, mask);
     }

@@ -140,6 +140,8 @@ const OPEN_FIELD = /(?:^|\^)(?:OR|NQ)?[a-z0-9_.]*[a-z][a-z0-9_.]*$/;
 
 /** The start of a term after its `^`: what stands before it, and only the script knows, ends in one. */
 const JOINED_TERM = /^(?:OR|NQ)(?=[a-z0-9])/;
+/** How many parts before a text JOINED_TERM looks back for one only the script knows: empty texts and a lone `OR` between. */
+const JOINED_BACK = 4;
 /** Starts of fields' names and what can go on with them that are tried with each other, at most; with more all of them can. */
 const MAX_TRIES = 10_000;
 
@@ -151,6 +153,8 @@ interface Part {
   hole: boolean;
   /** One of several texts that can stand there. */
   choice: boolean;
+  /** A hole that is what the variable of `q += text` held before: what its declarations give is read apart (joinsField). */
+  before?: true;
 }
 
 const literalText = (node: AnyNode | null | undefined): string | undefined =>
@@ -483,7 +487,7 @@ class Reading {
     const added = node.type === "AssignmentExpression" && node.operator === "+=";
     if (!added && !isJoin(node) && literalText(node) === undefined) return undefined;
     const read = (choice: number): { parts: Part[]; choices: number } => {
-      const parts: Part[] = added ? [{ text: HOLE, hole: true, choice: false }] : [];
+      const parts: Part[] = added ? [{ text: HOLE, hole: true, choice: false, before: true }] : [];
       return { choices: this.parts(added ? node.right : node, parts, choice, false), parts };
     };
     const first = read(0);
@@ -499,8 +503,17 @@ class Reading {
       return most;
     };
     const text = (value: string): number => {
-      const before = out.at(-1);
-      if (before?.hole && JOINED_TERM.test(value)) before.text = `${HOLE}^`;
+      // The texts since the last part only the script knows, a few back: an empty one or a lone `OR` does not part them.
+      let joined = value;
+      for (let at = out.length - 1; at >= Math.max(0, out.length - JOINED_BACK); at--) {
+        const before = out[at];
+        if (!before) break;
+        if (before.hole) {
+          if (JOINED_TERM.test(joined)) before.text = `${HOLE}^`;
+          break;
+        }
+        joined = before.text + joined;
+      }
       out.push({ node, text: value, hole: false, choice });
       return 1;
     };
@@ -614,7 +627,8 @@ class Reading {
       at = part.end;
     }
     known += text.slice(at, end);
-    if (known === "" || known.endsWith(".")) return strongest(compared, "any");
+    // A field's path that goes on, or starts, at a dot beside a part only the script knows can be any field's.
+    if (known === "" || known.endsWith(".") || (known.startsWith(".") && !hole.before)) return strongest(compared, "any");
     if (hole.start === start) {
       this.fieldEnds.add(known);
       const next = own[own.indexOf(hole) + 1]?.node;

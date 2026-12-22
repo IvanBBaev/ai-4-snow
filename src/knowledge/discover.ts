@@ -76,7 +76,7 @@ import { dropOlderNames, readConfirmed, withConfirmed } from "./lineage.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
 import { PersonMasking } from "./person-masking.js";
-import { withPersons } from "./persons.js";
+import { FIELDS, TABLES, withPersons } from "./persons.js";
 import {
   discardStaging,
   hasCheckpoint,
@@ -450,6 +450,33 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       if (plan) {
         let merged = mergeIncremental(staging, read, plan);
         if (!("reason" in merged)) merged = masking?.settleMerged() ?? merged;
+        if (!("reason" in merged) && merged.diverged.length) {
+          // B-329: a dataset whose merged rows diverge from the instance's is read again in full, in this discover; no other is.
+          for (const { dataset, reason } of merged.diverged) {
+            progress(`reading ${dataset} again in full (${reason})`);
+            staging.refill(dataset, reason);
+          }
+          read = inFull(read, staging);
+          const again = new Set(merged.diverged.map(({ dataset }) => dataset));
+          // Its pages are masked as they come, as on a full read (B-292); one of the dictionary's changes what the others mask.
+          masking = persons ? new PersonMasking(staging, read, plan) : undefined;
+          lock.renew();
+          const more = await extractInto(
+            executor,
+            fencedPages(staging, lock, masking),
+            attribution,
+            progress,
+            read.filter(({ file }) => again.has(file)),
+            { host },
+          );
+          warnings = [...warnings, ...more];
+        }
+        // The dictionary was read again, in this discover or in the one it resumes: what the others mask is settled by it.
+        if (masking && !("reason" in merged) && staging.fallbacks().some(({ dataset }) => dataset === TABLES || dataset === FIELDS)) {
+          const settled = masking.settleMerged();
+          if (settled) merged = settled;
+          else masking.maskStaged();
+        }
         if ("reason" in merged) {
           progress(`reading everything: ${merged.reason}`);
           refresh = { mode: "full", reason: merged.reason };
@@ -461,29 +488,13 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           masking = persons ? new PersonMasking(staging, read) : undefined;
           warnings = await extractInto(executor, fencedPages(staging, lock, masking), attribution, progress, read, { host });
         } else {
-          // B-329: a dataset whose merged rows diverge from the instance's is read again in full, in this discover; no other is.
-          for (const { dataset, reason } of merged.diverged) {
-            progress(`reading ${dataset} again in full (${reason})`);
-            staging.refill(dataset, reason);
-          }
-          if (merged.diverged.length) {
-            read = inFull(read, staging);
-            const again = new Set(merged.diverged.map(({ dataset }) => dataset));
-            lock.renew();
-            const more = await extractInto(
-              executor,
-              fencedPages(staging, lock),
-              attribution,
-              progress,
-              read.filter(({ file }) => again.has(file)),
-              { host },
-            );
-            warnings = [...warnings, ...more];
-          }
           const base = plan.base.id;
-          for (const { dataset, reason } of carryFailed(staging, read, plan)) {
+          const carried = carryFailed(staging, read, plan);
+          for (const { dataset, reason } of carried) {
             warnings = warnings.map((warning) => (warning === skippedWarning(dataset, reason) ? carriedWarning(dataset, reason, base) : warning));
           }
+          // Rows carried from the base build are masked by this build's dictionary (B-292), as if they had been read.
+          if (carried.length) masking?.maskStaged(new Set(carried.map(({ dataset }) => dataset)));
           const readInFull = codeMetadataRead(staging, read);
           const fallback = staging.fallbacks();
           refresh = {

@@ -1102,7 +1102,14 @@ do not stop the run; they come back in `analysis`.
   loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
   protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and
   `PERF-GETROWCOUNT` block (`--force` or a suppression comment still lowers them, until
-  B-273); in a script that writes, the CORR rules that predict a runtime error block too, and so
+  B-273), but `PERF-HOT-TABLE-SCAN`, and `PERF-UNBOUNDED-QUERY` on a limit that bounds nothing,
+  only where the knowledge proves more than 1,000,000 rows; no build holds row counts yet (B-620),
+  so today those two warn there (B-272). On a large table a read is bounded by a literal
+  `setLimit(n)` of at most 10,000, or by a literal `chooseWindow(first, last)` that ends by row
+  10,000 after a `setLimit` or `setNoCount()`, judged at a variable's first query, or at each one where it reads several tables: a limit in a variable bounds nothing, no limit bounds
+  an aggregate or a GlideRecord's `deleteMultiple()`, and a condition that matches inside a value (`LIKE`,
+  `CONTAINS`, `ENDSWITH`, `DOES NOT CONTAIN`, `MATCH_RGX`) with no selective field beside it is a
+  scan whatever the limit (a search in `123TEXTQUERY321` is not). In a script that writes, the CORR rules that predict a runtime error block too, and so
   does `CORR-UPDATE-UNLOADED`: an `update()`, `updateWithReferences()`, `deleteRecord()` or
   `A4S.mustUpdate()` on a GlideRecord or GlideRecordSecure (a variable that may hold one) that
   nothing loaded on the path to it (no `get()` whose result is tested, no `next()` in a loop or an

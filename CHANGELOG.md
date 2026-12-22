@@ -319,6 +319,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `internal` profiles (B-340, OD-31 Q4).
 - The licence is GPL-3.0-or-later, like the owner's other ServiceNow tools; it replaces MIT
   (OD-69). `LICENSE` holds the GPL v3 text, and the README carries the copyright notice.
+- The performance rules judge a read of a large table more exactly (B-272). Only a literal `setLimit` of at most
+  10,000, or a literal `chooseWindow` that ends by row 10,000 after `setLimit` or `setNoCount`, bounds it; a
+  condition that matches inside a value (`LIKE`, `CONTAINS`, `ENDSWITH`, …) is a scan whatever the limit; no limit
+  bounds an aggregate or a GlideRecord's `deleteMultiple()`. On a protected instance `PERF-HOT-TABLE-SCAN` blocks only with a
+  proven row count above 1,000,000 and otherwise warns. The PERF fixes say not to narrow the question, and `next`
+  puts the KB and CORR fixes first.
 - A knowledge build of an older masking version that a discover replaced, B-250's pre-fix build
   included, is deleted by the first command that asks once the current build has been current
   for an hour: `run`, `probe`, `discover`, or a person's `add`, `use`, `migrate` or

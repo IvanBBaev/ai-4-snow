@@ -721,7 +721,12 @@ test("a --write bulk delete or update whose filter negates a name on a reference
   assert.ok(hers > 0 && hers < rows);
   const { exit, json } = await runCli(write, { env, stdin: notAssignedTo(beth, DELETE), fetchImpl, now: () => TAKEN + DAY, approve: true });
   assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
-  assert.deepEqual(json.analysis?.findings ?? [], [], "no finding");
+  // Every row but hers is read to be deleted, which PERF-HOT-TABLE-SCAN warns of on a large table (B-272).
+  assert.deepEqual(
+    (json.analysis?.findings ?? []).map((f) => [f.rule, f.action]),
+    [["PERF-HOT-TABLE-SCAN", "warn"]],
+    "no other finding",
+  );
   assert.deepEqual(
     runtime.rows("incident").map((row) => row.assigned_to),
     Array(hers).fill(beth),

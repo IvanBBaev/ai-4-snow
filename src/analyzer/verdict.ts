@@ -300,6 +300,8 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
 /** A property write refused because its name or its row is not known (FIX-048), not because it names a listed property. */
 const isUnnamedProperty = (f: Finding): boolean => f.fix === PROPERTY_NAME_FIX || f.fix === PROPERTY_ROW_FIX;
 
+const isPerf = (f: Finding): boolean => f.rule.startsWith("PERF-");
+
 /** The one-sentence instruction for the agent (§8.2), or undefined when nothing blocks. */
 export function nextStep(
   findings: readonly Finding[],
@@ -353,7 +355,9 @@ export function nextStep(
   const computed = !failed && findings.some((f) => f.action === "block" && f.rule === UNRESOLVED_TABLE_RULE && f.resolve === "none");
   const approve = failed || computed ? [] : blocks.filter((f) => f.resolve === "approve" && f.unlock);
   const parts: string[] = failed ? [ANALYZER_FAILED] : [];
-  if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix and run again.`);
+  // B-272 (OD-30 C2): a query is made to ask the right thing before it is made cheap.
+  const order = fix.some(isPerf) && fix.some((f) => /^(?:KB|CORR)-/.test(f.rule)) ? ", the KB and CORR ones before the PERF ones," : "";
+  if (fix.length) parts.push(`Fix the ${fix.length} finding(s) with resolve=fix${order} and run again.`);
   if (computed) {
     // FIX-265: where each such write is a value's script's after the global object may have changed, its own fixes.
     const held = findings.filter((f) => f.action === "block" && f.rule === UNRESOLVED_TABLE_RULE && f.resolve === "none");
@@ -528,17 +532,19 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
   // FRAME-READ-STRICT's next (B-967), then the refusal of a did-you-mean that stopped at its bound,
-  // which reads the name it stopped at (FIX-308; `certain` marks it until it is stripped here).
+  // which reads the name it stopped at (FIX-308; `certain` marks it until it is stripped here). A PERF
+  // block comes after the others: the query it judges may change with their fixes (B-272).
   const stopped = new Set(visible.filter(isTypoBound).map((f) => f.message));
   const atBound = (f: Finding): boolean => f.rule === "CORR-UNDEFINED-VAR" && stopped.has(f.message);
   const grouped = groupFindings(
-    visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, writtenValue: _writtenValue, ...finding }) => finding),
+    visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, writtenValue: _writtenValue, unproven: _unproven, ...finding }) => finding),
   ).sort(
     (a, b) =>
       (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
       Number(b.never === true) - Number(a.never === true) ||
       Number(b.rule === FRAME_RULE) - Number(a.rule === FRAME_RULE) ||
       Number(atBound(b)) - Number(atBound(a)) ||
+      Number(a.action === "block" && isPerf(a)) - Number(b.action === "block" && isPerf(b)) ||
       a.line - b.line ||
       a.column - b.column,
   );

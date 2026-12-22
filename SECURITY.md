@@ -147,7 +147,16 @@ These hold today, on `main`:
   `--host` and `--user`, so it cannot write that key); the waiver shows in `instances`, `doctor`,
   the command's `target`, its history line and the trailer (`ticket: waived`), so the person writes
   who and why in the waiver, never a secret (FIX-213). Its PERF escalations
-  stay forceable and suppressible until B-273.
+  stay forceable and suppressible until B-273. A scan of a hot table (`PERF-HOT-TABLE-SCAN`), and a
+  read of one whose limit bounds nothing, block there only with a proven row count above 1,000,000,
+  which no knowledge build holds yet (B-620), so today they warn (B-272), an unlimited
+  GlideQuery `select()` too. A GlideRecord scan with no limit at all still blocks
+  (`PERF-UNBOUNDED-QUERY`) where `next()` or `hasNext()` is written in a loop statement or in another
+  function than the query, or the variable is handed on, judged at the variable's first query, or at each one where it reads several tables: a
+  record kept only in a property, and a later read of the same table in the same variable, are not
+  followed, and the reads of a variable of several tables that another function also writes, that a loop writes
+  again after the query, or that has more than 64 queries, are judged together: one without a limit can be
+  missed there. `PERF-HUGE-TABLE` still blocks.
 - **No accidental write.** Every `run` is analysed before anything is sent (B-210): writes
   (tier W) need `--write --reason "<why>"`; dangerous operations (tier X: outbound calls, system
   properties, security tables, code tables, MID server writes, schema changes and table drops

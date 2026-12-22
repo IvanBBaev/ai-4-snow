@@ -17,7 +17,8 @@
 // A script the analyzer could not parse is never forced onto a protected instance, and elsewhere
 // only together with `--write` (FIX-009): only a text scan judged it, so neither the load guard nor
 // the exact write rules ran, and a write the scan missed runs as a write or not at all. The PERF
-// escalations of a protected instance stay forceable and suppressible until PERF-PRECISION (OD-30).
+// escalations of a protected instance stay forceable and suppressible until B-273 (OD-30); a scan with
+// no proven row count (`unproven`, B-272) is not escalated.
 // An analysis that did not complete (ANALYZER-INTERNAL: the walk or the text scan failed) is never
 // forced, on any profile: the never list cannot be excluded (FIX-112).
 //
@@ -65,6 +66,11 @@ export interface PolicyFinding extends Finding {
    * and nothing lowers it (it becomes `certain`); otherwise it stays a warning, also on stale knowledge.
    */
   writtenValue?: boolean;
+  /**
+   * A PERF finding on a scan whose row count nothing proves (B-272; OD-30 C2 as OD-61 amends it):
+   * it stays a warning on a protected instance. Without the mark a listed rule escalates.
+   */
+  unproven?: boolean;
 }
 
 /** The flags that unlock capabilities; the same shape is recorded in history (§7.4). */
@@ -168,7 +174,7 @@ export interface PolicyResult {
   usage: string[];
 }
 
-/** PERF rules that escalate warn → block on a protected instance (§5.3). */
+/** PERF rules that escalate warn → block on a protected instance (§5.3), unless the finding is `unproven` (B-272). */
 export const PROTECTED_PERF_ESCALATION: ReadonlySet<string> = new Set(["PERF-UNBOUNDED-QUERY", "PERF-HOT-TABLE-SCAN", "PERF-NESTED-QUERY", "PERF-GETROWCOUNT"]);
 
 /**
@@ -265,7 +271,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   const writeMode = flags.write || context.writeMode === true;
   for (const f of findings) {
     if (f.action !== "warn") continue;
-    if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule)) escalate(f, "fix");
+    if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule) && !f.unproven) escalate(f, "fix");
     else if (writeMode && (KB_WRITE_REFUSAL.has(f.rule) || (f.certain === true && KB_CERTAIN_WRITE_REFUSAL.has(f.rule)))) escalate(f, "fix");
     else if (writeMode && f.writtenValue === true && !context.knowledgeStale && !context.kbUnverified) {
       // B-029: a label or a display value written as the stored value, on current knowledge.

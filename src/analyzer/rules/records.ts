@@ -87,9 +87,10 @@ export interface Condition {
  * is an OR of conditions (`addOrCondition`, `^OR`). `unknown` is set when a part could not be
  * read (a computed encoded query or field, an alternative it cannot follow); `fragments` holds the
  * text of each encoded query that could not be read ({@link stringFragments}). `limited` is set by
- * `setLimit`/`chooseWindow` (`limit`: the smallest literal `setLimit`), `single` by `get()`, and
- * `ordered` by `orderBy`/`orderByDesc`/`ORDERBY`. `cut` is set past {@link MAX_FILTER_GROUPS}: the
- * groups are not read and no fragment is kept, only the conditions added beside the groups.
+ * `setLimit`/`chooseWindow` (`limit`: the smallest literal `setLimit`), `bounded` when those bound
+ * the read for PERF ({@link PERF_BOUND_ROWS}), `single` by `get()`, and `ordered` by
+ * `orderBy`/`orderByDesc`/`ORDERBY`. `cut` is set past {@link MAX_FILTER_GROUPS}: the groups are not
+ * read and no fragment is kept, only the conditions added beside the groups.
  */
 export interface Filter {
   groups: Condition[][][];
@@ -98,12 +99,21 @@ export interface Filter {
   fragments: string[];
   limit: number | undefined;
   limited: boolean;
+  bounded: boolean;
   single: boolean;
   ordered: boolean;
 }
 
 /** OR-ed groups read of one filter, at most: past it the analyzer cannot read them (FIX-228). */
 export const MAX_FILTER_GROUPS = 64;
+
+/**
+ * The rows a read may take and still count as bounded for PERF (B-272; OD-61 E1-B-272): a literal
+ * `setLimit(n)` of at most this many, or a literal `chooseWindow(first, last)` whose last row is at
+ * most this one, after a `setLimit` or `setNoCount` (without one, `query()` counts every row). It
+ * stays only while the PERF corpus shows no false block (`test/analyzer/perf-corpus.test.js`).
+ */
+export const PERF_BOUND_ROWS = 10_000;
 
 /** True when every OR-ed group has a clause whose every alternative satisfies `test`. */
 export function filterHolds(filter: Filter, test: (c: Condition) => boolean): boolean {
@@ -467,6 +477,9 @@ export function stringFragments(node: AnyNode, known?: (n: AnyNode) => string | 
   return [text];
 }
 
+/** The text index's own field: a search in it reads the index, whatever its operator (B-272). */
+export const TEXT_INDEX_FIELD = "123TEXTQUERY321";
+
 /** An encoded query as OR-ed groups of AND-ed clauses; undefined when it does not parse. */
 function encodedGroups(query: string): Condition[][][] | undefined {
   const parsed = parseEncodedQuery(query);
@@ -475,9 +488,9 @@ function encodedGroups(query: string): Condition[][][] | undefined {
     const clauses: Condition[][] = [];
     for (const term of group.terms) {
       const condition: Condition = {
-        field: term.kind === "condition" ? term.field?.name : undefined,
+        field: term.kind === "text" ? TEXT_INDEX_FIELD : term.kind === "condition" ? term.field?.name : undefined,
         operator: term.operator ?? "",
-        ...(term.kind === "condition" && !term.value?.trim() ? { empty: true } : {}),
+        ...((term.kind === "condition" || term.kind === "text") && !term.value?.trim() ? { empty: true } : {}),
       };
       if (term.or && clauses.length) clauses[clauses.length - 1]!.push(condition);
       else clauses.push([condition]);
@@ -486,7 +499,16 @@ function encodedGroups(query: string): Condition[][][] | undefined {
   });
 }
 
-const noFilter = (): Filter => ({ groups: [[]], unknown: false, fragments: [], limit: undefined, limited: false, single: false, ordered: false });
+const noFilter = (): Filter => ({
+  groups: [[]],
+  unknown: false,
+  fragments: [],
+  limit: undefined,
+  limited: false,
+  bounded: false,
+  single: false,
+  ordered: false,
+});
 
 /**
  * Adds an encoded-query argument to a filter under construction: one OR group joins the AND
@@ -620,8 +642,61 @@ export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishC
         break;
     }
   }
+  filter.bounded = boundedRead(uses);
   return closeFilter(filter, and);
 }
+
+/** `node` is a literal number of rows from 1 to {@link PERF_BOUND_ROWS}. */
+export function isRowBound(node: AnyNode | undefined): boolean {
+  return node?.type === "Literal" && typeof node.value === "number" && node.value >= 1 && node.value <= PERF_BOUND_ROWS;
+}
+
+/**
+ * True when the record's `setLimit` and `chooseWindow` calls bound its first query for PERF
+ * ({@link PERF_BOUND_ROWS}): every window is a literal within the bound, and either every `setLimit`
+ * is too or each window comes after a `setLimit` or `setNoCount`. A call after the query in the
+ * query's own function does not count; whether a call is in a branch is not judged, as the rest of
+ * the filter is not. Linear in the members.
+ */
+function boundedRead(uses: readonly MemberUse[]): boolean {
+  const calls = callsBeforeQuery(uses);
+  const limits = calls("setLimit");
+  const windows = calls("chooseWindow");
+  if (limits.length === 0 && windows.length === 0) return false;
+  const literal = windows.every((w) => {
+    const [first, last, forceCount] = w.call!.arguments;
+    // A third argument that may be true makes query() count every row again.
+    return first?.type === "Literal" && typeof first.value === "number" && isRowBound(last) && (forceCount === undefined || isLiteral(forceCount, false));
+  });
+  if (!literal) return false;
+  if (limits.length > 0 && limits.every((u) => isRowBound(u.call!.arguments[0]))) return true;
+  if (windows.length === 0) return false;
+  /** Where the first call that turns the count off ends, by function. */
+  const uncounted = new Map<AnyNode, number>();
+  // `setNoCount(false)` turns the count back on.
+  for (const u of [...limits, ...calls("setNoCount").filter((u) => u.call!.arguments.length === 0 || isLiteral(u.call!.arguments[0], true))]) {
+    uncounted.set(u.fn, Math.min(uncounted.get(u.fn) ?? Infinity, u.member.end));
+  }
+  // One in another function may run before the window.
+  return windows.every((w) => {
+    const own = uncounted.get(w.fn);
+    return uncounted.size > (own === undefined ? 0 : 1) || (own !== undefined && own < w.member.end);
+  });
+}
+
+/** The calls of a member by name, without those after the record's first query in the query's own function. */
+function callsBeforeQuery(uses: readonly MemberUse[]): (name: string) => MemberUse[] {
+  const query = uses.find((u) => u.call !== undefined && (u.name === "query" || u.name === "_query"));
+  return (name) => uses.filter((u) => u.call !== undefined && u.name === name && !(query && u.fn === query.fn && u.member.end > query.member.end));
+}
+
+/** True when a limit or window, of any size, may apply to the record's first query (B-272). */
+export function firstReadLimited(uses: readonly MemberUse[]): boolean {
+  const calls = callsBeforeQuery(uses);
+  return calls("setLimit").length > 0 || calls("chooseWindow").length > 0;
+}
+
+const isLiteral = (node: AnyNode | undefined, value: boolean): boolean => node?.type === "Literal" && node.value === value;
 
 /** Combines two OR-ed group lists into one: (a ∨ b) ∧ (c ∨ d) = ac ∨ ad ∨ bc ∨ bd. The caller holds the bound. */
 function cross(left: Condition[][][], right: Condition[][][]): Condition[][][] {
@@ -665,6 +740,8 @@ export type DotWalk = { ok: true } | { ok: false; at: number; segment: string; t
 
 /** What the correctness and performance rules ask of a knowledge build. */
 export interface KnowledgeHooks {
+  /** The proven row count of a table (B-272): the `row_counts` dataset of B-620, the only source (OD-61). */
+  rowCount?: (table: string) => number | undefined;
   /** The parent of a table (tables.tsv). */
   parentOf?: (table: string) => string | undefined;
   /** True when `name` is a script include (script_includes.tsv). */
@@ -681,7 +758,11 @@ export interface KnowledgeHooks {
  * script include or a field added since discover must not turn into a finding.
  */
 export function knowledgeHooks(knowledge: AnalyzerKnowledge): KnowledgeHooks {
-  const schema = knowledge.schema as KnowledgeSchema & Partial<Pick<Schema, "walk" | "scriptIncludeNames">>;
+  const schema = knowledge.schema as KnowledgeSchema &
+    Partial<Pick<Schema, "walk" | "scriptIncludeNames">> & {
+      /** B-620's row counts; no build has them yet. */
+      rowCount?: (table: string) => number | undefined;
+    };
   const safe = <T>(lookup: () => T): T | undefined => {
     try {
       return lookup();
@@ -695,6 +776,13 @@ export function knowledgeHooks(knowledge: AnalyzerKnowledge): KnowledgeHooks {
   if (knowledge.stale) return hooks;
   const names = typeof schema.scriptIncludeNames === "function" ? safe(() => schema.scriptIncludeNames!()) : undefined;
   if (names) hooks.isScriptInclude = (name) => names.has(name) || names.has(`global.${name}`);
+  const rowCount = schema.rowCount;
+  if (typeof rowCount === "function") {
+    hooks.rowCount = (table) => {
+      const rows = safe(() => rowCount.call(schema, table));
+      return typeof rows === "number" && Number.isFinite(rows) ? rows : undefined;
+    };
+  }
   const walk = schema.walk;
   if (typeof walk === "function") {
     hooks.walkPath = (table, path) =>

@@ -18,8 +18,13 @@
 // gives no PERF-UNBOUNDED-QUERY or PERF-HOT-TABLE-SCAN finding; PERF-HUGE-TABLE still blocks it
 // unless a string in it names a lower bound on the window field, with medium confidence. A
 // script that does not parse gets PERF-HUGE-TABLE from the fallback scan
-// (`hugeTableTextFinding`). A limited read without an order stops at its
-// first rows, so it is no PERF-HOT-TABLE-SCAN either. With knowledge, a descendant of a hot
+// (`hugeTableTextFinding`). A read without an order that a literal limit or window of at most
+// PERF_BOUND_ROWS rows bounds (records.ts; B-272, OD-61) stops at its first rows, so it is no
+// PERF-HOT-TABLE-SCAN either, unless a condition of it matches inside the value (LIKE, CONTAINS,
+// ENDSWITH, …), which reads the table whatever the limit; no limit bounds an aggregate or
+// `deleteMultiple()`. PERF-HOT-TABLE-SCAN, and a PERF-UNBOUNDED-QUERY on a limit that bounds nothing,
+// block on a protected instance only where the knowledge proves more than PROVEN_SCAN_ROWS rows;
+// elsewhere they are marked `unproven` and warn. With knowledge, a descendant of a hot
 // table (incident of task) is hot too. The wrapper's `A4S.count(table, query)` is the
 // GlideAggregate COUNT it runs, with `query` as its encoded query (B-253), so the table rules
 // apply to it as to `new GlideAggregate(table)`. PERF-GR-IN-LOOP works by AST containment: a
@@ -43,10 +48,14 @@ import {
   encodedQueryFilter,
   filterHolds,
   filterOf,
+  firstReadLimited,
   MAX_FILTER_GROUPS,
   isSelectiveOperator,
   emptyValue,
+  isRowBound,
+  PERF_BOUND_ROWS,
   recordTracker,
+  TEXT_INDEX_FIELD,
   UNKNOWN_OPERAND,
   unwrap,
   type Condition,
@@ -75,9 +84,8 @@ export const PERF_RULES: readonly RuleDef[] = [
   { id: "PERF-GS-SLEEP", tier: "R", suppressible: true },
 ];
 
-export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf"> {
-  /** The row count of a table (knowledge snapshot v2 `row_counts`, which builds do not have yet). */
-  rowCount?: (table: string) => number | undefined;
+/** `rowCount` is the knowledge's `row_counts` (B-620), which builds do not have yet. */
+export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf" | "rowCount"> {
   /** The script is sent unwrapped (`--raw`): its top-level functions are globals (runs.ts). */
   raw?: boolean;
   /** The record tracker that another rule of the same walk runs; one of its own by default. */
@@ -86,6 +94,11 @@ export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf"> {
 
 /** A table with at least this many rows is large (reviews/07 §4.3). */
 export const LARGE_TABLE_ROWS = 100_000;
+/**
+ * A scan of a table proven to have more rows than this blocks on a protected instance (OD-30 C2 as
+ * OD-61 amends it); medium confidence until the counts are verified (B-139, B-620).
+ */
+export const PROVEN_SCAN_ROWS = 1_000_000;
 /** A literal `setLimit` above this without `chooseWindow` paging is PERF-LARGE-LIMIT. */
 export const LARGE_LIMIT = 10_000;
 /** A `for` loop with more literal iterations than this is PERF-LONG-LOOP. */
@@ -189,6 +202,8 @@ const RECORD_FETCH = new Set(["query", "_query", "get", "_get"]);
 const CONDITION_METHODS = new Set(["addQuery", "addEncodedQuery", "addNullQuery", "addNotNullQuery", "addActiveQuery", "addInactiveQuery"]);
 /** GlideQuery calls that read rows. */
 export const GLIDE_QUERY_READS: ReadonlySet<string> = new Set(["select", "selectOne", "get", "getBy", "count", "avg", "max", "min", "sum"]);
+/** The GlideQuery reads that aggregate: no limit bounds the rows they read (B-272). */
+const GLIDE_QUERY_AGGREGATES: ReadonlySet<string> = new Set(["count", "avg", "max", "min", "sum"]);
 /** Array methods whose callback runs once per element. */
 const ITERATION_METHODS = new Set(["forEach", "map", "filter", "some", "every", "reduce", "reduceRight", "find", "findIndex"]);
 
@@ -209,10 +224,24 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
+/**
+ * The operators that match inside the value (B-272; OD-30 C2): an index on the field does not help,
+ * so the database reads the table's rows until it has enough matches, whatever `setLimit` says.
+ */
+const LEADING_WILDCARDS: ReadonlySet<string> = new Set(["LIKE", "CONTAINS", "ENDSWITH", "NOT LIKE", "NOTLIKE", "DOES NOT CONTAIN", "MATCH_RGX"]);
+const isLeadingWildcard = (c: Condition): boolean => c.field !== TEXT_INDEX_FIELD && LEADING_WILDCARDS.has(c.operator.trim().toUpperCase());
+/** A search in the text index for some text: an empty one is not known to filter anything. */
+const isTextSearch = (c: Condition): boolean => c.field === TEXT_INDEX_FIELD && isSelectiveOperator(c.operator) && c.empty !== true;
+/** Some condition of the filter matches inside its value. */
+const hasLeadingWildcard = (filter: Filter): boolean => filter.groups.some((group) => group.some((clause) => clause.some(isLeadingWildcard)));
+
 const conditionOn =
   (keys: readonly string[]) =>
   (c: Condition): boolean =>
-    c.field !== undefined && keys.includes(c.field) && isSelectiveOperator(c.operator);
+    c.field !== undefined && keys.includes(c.field) && isSelectiveOperator(c.operator) && !isLeadingWildcard(c);
+
+/** What bounds a read, for the fixes (OD-61 E1-B-272). */
+const BOUND_FORMS = `a literal setLimit(n) of at most ${PERF_BOUND_ROWS}, or setNoCount() and then a literal chooseWindow(first, last) that ends by row ${PERF_BOUND_ROWS}`;
 
 /**
  * The operators that give a huge table's time window its lower bound (FIX-006, FIX-128; OD-75
@@ -300,6 +329,8 @@ interface Reported {
   fix?: string;
   confidence?: Confidence;
   unlock?: string;
+  /** No proven row count backs the finding: it warns on a protected instance too (B-272). */
+  unproven?: boolean;
 }
 
 /** A query site: a record's `query()`, a GlideQuery read or an `A4S.count(…)`, with its table and filter. */
@@ -356,16 +387,25 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     if (r.fix) finding.fix = r.fix;
     if (r.unlock) finding.unlock = r.unlock;
     if (r.confidence) finding.confidence = r.confidence;
+    if (r.unproven) finding.unproven = true;
     ctx.report(finding);
   };
+
+  /** The knowledge's row count of a table, whose name matches in any letter case, as in the table lists. */
+  const rowsOf = (table: string): number | undefined => options.rowCount?.(table.trim().toLowerCase());
 
   const size = (table: string | null): "large" | "small" | "unknown" => {
     if (table === null) return "unknown";
     if (hotTable(table, options.parentOf) || hugeTable(table)) return "large";
-    const rows = options.rowCount?.(table);
+    const rows = rowsOf(table);
     if (rows !== undefined) return rows >= LARGE_TABLE_ROWS ? "large" : "small";
     return "unknown";
   };
+
+  /** The knowledge proves that the table has more than {@link PROVEN_SCAN_ROWS} rows. */
+  const provenBig = (table: string | null): boolean => table !== null && (rowsOf(table) ?? 0) > PROVEN_SCAN_ROWS;
+  /** Tables one read may take, the proven large ones first: its one finding is then the strictest. */
+  const provenFirst = (tables: readonly (string | null)[]): Array<string | null> => [...tables].sort((a, b) => Number(provenBig(b)) - Number(provenBig(a)));
 
   /** The loops a node runs in: loop statements plus callbacks of forEach-like calls. */
   const loopDepth = (ctx: WalkContext): number => {
@@ -562,20 +602,30 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       for (const site of recordQuerySites(record, tracker, args, calls, ctx)) {
         if (site.tables.some((table) => hugeRule({ ...site, table }, ctx))) heavy = true;
       }
-      const query = record.members.find((m) => m.call && m.name !== undefined && RECORD_QUERY.has(m.name));
-      if (query) {
-        const site: QuerySite = {
-          what: `${record.binding.name}.${query.name}()`,
-          table: record.table,
-          filter: filterOf(record, tracker, ctx),
-          position: positionOf(query.member.property),
-          aggregate: record.cls === "GlideAggregate",
-        };
-        const loops = record.members.some((m) => m.loopTest && (m.name === "next" || m.name === "_next"));
-        // A table the record's value does not name: each large table its constructors can take.
-        const tables = record.table === null && !heavy ? [...writeTables(record.binding.definitions, args, ctx)] : [];
-        const hot = !heavy && [record.table, ...tables].some((table) => hotRule({ ...site, table }, ctx));
-        if (!heavy && !hot && loops && !site.aggregate && record.cls !== undefined) unboundedQuery(site, ctx);
+      const first = record.members.find((m) => m.call && m.name !== undefined && RECORD_QUERY.has(m.name));
+      if (first && !heavy) {
+        // A variable that reads several tables is judged at each query, by the members of that read
+        // alone (B-272); any other at its first query, by all of them.
+        const reads = record.table === null ? recordReads(record, tracker, args, calls, ctx) : undefined;
+        if (reads) {
+          // A read of no large table is reported only where the variable as a whole has no limit, no
+          // get() and no unreadable filter: a limit may belong to it.
+          const pooled = filterOf(record, tracker, ctx);
+          for (const read of reads) judgeRead(record, read, !pooled.limited && !pooled.single && !pooled.unknown, ctx);
+        } else {
+          const tables = record.table === null ? [...writeTables(record.binding.definitions, args, ctx)] : [record.table];
+          const queries = record.members.filter((m) => m.call && m.name !== undefined && RECORD_QUERY.has(m.name));
+          const pooled = record.table === null && queries.length > 1;
+          judgeRead(record, { query: first, uses: record.members, tables, pooled }, true, ctx);
+        }
+      }
+      // deleteMultiple() runs the record's query itself, and no setLimit bounds it (B-272; OD-61).
+      const bulk = record.members.find((m) => m.call && m.name === "deleteMultiple");
+      if (bulk && !heavy) {
+        const filter = { ...filterOf(record, tracker, ctx), limited: false, bounded: false };
+        const what = `${record.binding.name}.deleteMultiple()`;
+        const tables = record.table === null ? writeTables(record.binding.definitions, args, ctx) : [record.table];
+        for (const table of provenFirst([...tables])) hotRule({ what, table, filter, position: positionOf(bulk.member.property), aggregate: false }, ctx);
       }
       for (const use of record.members) {
         if (use.name === "getRowCount" && use.call && record.cls !== undefined && record.cls !== "GlideAggregate") {
@@ -607,19 +657,45 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     for (const { node, method } of glideQueries) {
       let heavy = false;
       const possible: QuerySite[] = [];
+      const certain: QuerySite[] = [];
       for (const site of glideQuerySites(node, method, args, ctx)) {
         if (site.possible) possible.push(site);
         else if (hugeRule(site, ctx)) heavy = true;
-        else hotRule(site, ctx);
+        else certain.push(site);
       }
-      if (!heavy) for (const site of possible) hotRule(site, ctx);
+      const sites = [...certain, ...(heavy ? [] : possible)];
+      sites.sort((a, b) => Number(provenBig(b.table)) - Number(provenBig(a.table)));
+      for (const site of sites) hotRule(site, ctx);
     }
     for (const { table: argument, unbound, known, site } of counts) {
       // The tables its record names, and those its table's argument, or what `.bind` may have given, can take (FIX-142).
       const tables = site.table === null ? [...new Set([...known, ...[argument, ...unbound].flatMap((arg) => args.tables(arg, ctx))])] : [site.table];
       const heavy = tables.filter((table) => hugeRule({ ...site, table }, ctx)).length > 0;
-      if (!heavy) for (const table of tables) hotRule({ ...site, table }, ctx);
+      if (!heavy) for (const table of provenFirst(tables)) hotRule({ ...site, table }, ctx);
     }
+  };
+
+  /** PERF-HOT-TABLE-SCAN and PERF-UNBOUNDED-QUERY for one read of a record; `small`: also where it scans no large table. */
+  const judgeRead = (record: RecordUse, { query, uses, tables, pooled }: RecordRead, small: boolean, ctx: FinishContext): void => {
+    const site: QuerySite = {
+      what: `${record.binding.name}.${query.name}()`,
+      table: tables.length === 1 ? tables[0]! : record.table,
+      filter: filterOf(record, tracker, ctx, uses),
+      position: positionOf(query.member.property),
+      aggregate: record.cls === "GlideAggregate",
+    };
+    const loops = uses.some((m) => m.loopTest && (m.name === "next" || m.name === "_next"));
+    const hot = provenFirst(tables).some((table) => hotRule({ ...site, table }, ctx));
+    // A scan that only warns for want of a proven count never hides that the read has no limit at
+    // all, which blocks on a protected instance (B-272). A limit set after that query is another
+    // read's, unless the reads could not be told apart: then it may be this table's.
+    if (hot && !pooled) site.filter = { ...site.filter, limited: firstReadLimited(uses) };
+    // There any next() in a loop or in another function (a callback, a step a loop calls), or a
+    // record other code gets, may read every row.
+    const steps = (m: MemberUse): boolean => /^_?(?:next|hasNext)$/.test(m.name ?? "") && (m.loops.length > 0 || m.fn !== query.fn);
+    const looped = loops || (hot && (record.escapes || uses.some(steps)));
+    if (!looped || site.aggregate || (hot ? site.filter.limited : !small || record.cls === undefined)) return;
+    unboundedQuery(site, ctx);
   };
 
   /** PERF-HUGE-TABLE; true when it fired. */
@@ -656,7 +732,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
         `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
         `it scans the whole table and can stall a node.${doubt}`,
       position: site.position,
-      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ${olderRows(slice)}${site.orWhere ? ` ${NESTED_OR_WHERE}` : ""}${filter.cut ? ` ${SPLIT_GROUPS}` : ""} ${FULL_SCAN_CONSENT}`,
+      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. Take the window from the question, or ask the user for one: never narrow the question. ${olderRows(slice)}${site.orWhere ? ` ${NESTED_OR_WHERE}` : ""}${filter.cut ? ` ${SPLIT_GROUPS}` : ""} ${FULL_SCAN_CONSENT}`,
       unlock: "--allow-heavy",
       ...(filter.unknown || filter.cut || site.excluded ? { confidence: "medium" as const } : {}),
     });
@@ -669,33 +745,48 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     const { filter, table } = site;
     if (hugeTable(table)) return false;
     const hot = hotTable(table, options.parentOf);
-    // A limited, unordered read stops at its first rows: the database does not scan the table.
-    if (!hot || filter.unknown || (filter.limited && !filter.ordered && !site.aggregate)) return false;
-    if (filterHolds(filter, conditionOn([...hot.selectiveKeys, ...HOT_TABLES.rangeKeys]))) return false;
+    if (!hot || filter.unknown) return false;
+    // A bounded, unordered read stops at its first rows: the database does not scan the table. One
+    // that matches inside a value reads on until it has enough matches.
+    const wildcard = hasLeadingWildcard(filter);
+    if (filter.bounded && !filter.ordered && !site.aggregate && !wildcard) return false;
+    const selective = conditionOn([...hot.selectiveKeys, ...HOT_TABLES.rangeKeys]);
+    if (filterHolds(filter, (c) => selective(c) || isTextSearch(c))) return false;
     report(ctx, {
       rule: "PERF-HOT-TABLE-SCAN",
       action: "warn",
-      message: filter.cut
-        ? `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and no sys_created_on range that the analyzer can read: the database may scan the table.${GROUPS_CUT}`
-        : `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and has no sys_created_on range: the database scans the table.`,
+      message:
+        (filter.cut
+          ? `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and no sys_created_on range that the analyzer can read: the database may scan the table.${GROUPS_CUT}`
+          : `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and has no sys_created_on range: the database scans the table.`) +
+        (wildcard ? " A condition that matches inside a value (LIKE, CONTAINS, ENDSWITH, …) uses no index, whatever setLimit() says." : ""),
       position: site.position,
-      fix: `Filter on ${hot.selectiveKeys[0] ?? "sys_id"} or add a sys_created_on range.${filter.cut ? ` ${SPLIT_GROUPS}` : ""}`,
+      fix:
+        "If the question already names one of these fields or a time range, add it as a condition. " +
+        `Never narrow the question to avoid the scan: tell the user what it costs, or ask for a range.${filter.cut ? ` ${SPLIT_GROUPS}` : ""}`,
       ...(filter.cut ? { confidence: "medium" as const } : {}),
+      ...(provenBig(table) ? {} : { unproven: true }),
     });
     return true;
   };
 
   const unboundedQuery = (site: QuerySite, ctx: FinishContext): void => {
     const { filter } = site;
-    if (filter.limited || filter.single || filter.unknown) return;
-    if (filterHolds(filter, (c) => (c.field === "sys_id" || c.field === "number") && (c.operator === "=" || c.operator.toUpperCase() === "IN"))) return;
+    // On a large table only a literal limit within the bound counts (OD-61); elsewhere any limit does,
+    // as a page size in a variable is ordinary there (the discovery scripts' own form).
     const large = size(site.table) === "large";
+    if ((large ? filter.bounded : filter.limited) || filter.single || filter.unknown) return;
+    if (filterHolds(filter, (c) => (c.field === "sys_id" || c.field === "number") && (c.operator === "=" || c.operator.toUpperCase() === "IN"))) return;
     report(ctx, {
       rule: "PERF-UNBOUNDED-QUERY",
       action: "warn",
-      message: `${site.what} reads every matching row of ${site.table ?? "the table"}${large ? ", a large table," : ""} with no setLimit().`,
+      message: `${site.what} reads every matching row of ${site.table ?? "the table"}${large ? ", a large table," : ""} with no ${filter.limited ? "limit that bounds it" : "setLimit()"}.`,
       position: site.position,
-      fix: "Add setLimit(n) before query(), or count with GlideAggregate.",
+      fix:
+        `Bound the read before query(): ${BOUND_FORMS}, and say in the answer that it is partial when the bound is reached. ` +
+        "If the question is only how many, count with GlideAggregate.",
+      // A limit that bounds nothing warned nowhere before OD-61: it blocks only on a proven count.
+      ...(filter.limited && !provenBig(site.table) ? { unproven: true } : {}),
     });
   };
 
@@ -816,6 +907,38 @@ function innermostLoop(node: { start: number; end: number }, chains: ReadonlyArr
 const onEveryPath = (arms: readonly AnyNode[], paths: ReadonlyArray<ReadonlySet<AnyNode>>): boolean =>
   arms.length === 0 || paths.every((path) => path.has(arms[arms.length - 1]!));
 
+/** One `query()` of a record, the tables it may read and the members that belong to it. */
+interface RecordRead {
+  readonly query: MemberUse;
+  readonly uses: readonly MemberUse[];
+  readonly tables: readonly string[];
+  /** The members are those of several reads that could not be told apart. */
+  readonly pooled: boolean;
+}
+
+/** A write of the record's variable runs before `query`, on its path, in each turn of `loop`: a write after it in the loop never reaches it. */
+function replaced(definitions: readonly Definition[], tracker: RecordTracker, query: MemberUse, loop: AnyNode): boolean {
+  return definitions.some((d) => {
+    if (!d.value || d.node.start < loop.start || d.node.start >= query.member.start) return false;
+    const write = tracker.writeAt(d.node);
+    return (write?.fn ?? query.fn) === query.fn && onEveryPath(write?.arms ?? [], [new Set(query.arms)]);
+  });
+}
+
+/**
+ * The reads of a variable written more than once, for the scan rules (B-272): each `query()` with the
+ * members from the last write before it to the next one, placed as {@link recordQuerySites} places
+ * them. Undefined for one write, and past {@link MAX_QUERIES_PER_RECORD} queries: the variable is then
+ * judged as a whole.
+ */
+function recordReads(record: RecordUse, tracker: RecordTracker, args: TableArgs, calls: Runs, ctx: FinishContext): RecordRead[] | undefined {
+  if (record.binding.definitions.filter((d) => d.value).length < 2) return undefined;
+  if (record.members.filter((m) => m.call && m.name !== undefined && RECORD_QUERY.has(m.name)).length > MAX_QUERIES_PER_RECORD) return undefined;
+  const reads: RecordRead[] = [];
+  recordQuerySites(record, tracker, args, calls, ctx, reads);
+  return reads;
+}
+
 /**
  * The queries of a record, for PERF-HUGE-TABLE (FIX-006): each `query()`, and each
  * `get(field, value)` on another field than `sys_id` (a condition with a limit of 1).
@@ -834,7 +957,8 @@ const onEveryPath = (arms: readonly AnyNode[], paths: ReadonlyArray<ReadonlySet<
  * none when a closure or a write the analyzer cannot place may reach it, and none for
  * `get(field, value)`, which runs a query of its own. Any other condition of the record is left
  * out and marks the site `excluded`. Past {@link MAX_QUERIES_PER_RECORD} queries, a query's
- * tables are those of every write of the variable and its filter is unknown.
+ * tables are those of every write of the variable and its filter is unknown. With `reads`, it only
+ * adds each `query()` to them, for {@link recordReads}.
  */
 function recordQuerySites(
   record: RecordUse,
@@ -842,6 +966,7 @@ function recordQuerySites(
   args: TableArgs,
   calls: Runs,
   ctx: FinishContext,
+  reads?: RecordRead[],
 ): Array<QuerySite & { tables: string[] }> {
   const sites: Array<QuerySite & { tables: string[] }> = [];
   const definitions = record.binding.definitions;
@@ -857,7 +982,7 @@ function recordQuerySites(
     const isGet = RECORD_GET.has(query.name);
     if (!RECORD_QUERY.has(query.name) && !(isGet && call.arguments.length >= 2)) continue;
     const getField = isGet ? (call.arguments[0]?.type === "SpreadElement" ? undefined : ctx.values.stringOf(call.arguments[0]!)) : undefined;
-    if (isGet && getField === "sys_id") continue;
+    if (isGet && (getField === "sys_id" || reads)) continue;
     const site = {
       what: `${record.binding.name}.${query.name}()`,
       table: null,
@@ -867,7 +992,7 @@ function recordQuerySites(
 
     if (judged++ >= MAX_QUERIES_PER_RECORD) {
       everyTable ??= [...writeTables(definitions, args, ctx, memo)].filter(isHuge);
-      const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
+      const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, bounded: false, single: false, ordered: false };
       if (everyTable.length > 0) sites.push({ ...site, tables: everyTable, filter });
       continue;
     }
@@ -935,7 +1060,7 @@ function recordQuerySites(
     };
 
     const sequential: Array<{ d: Definition; order: number; onPath: boolean }> = [];
-    const later: Array<{ d: Definition; order: number }> = [];
+    const later: Array<{ d: Definition; order: number; onPath: boolean; arms: readonly AnyNode[] }> = [];
     const carried: Definition[] = [];
     const reachAnyTime: Definition[] = [];
     let loopStart = -Infinity;
@@ -947,10 +1072,11 @@ function recordQuerySites(
       } else if (p === "unknown") reachAnyTime.push(d);
       else if (p.order < queryOrder) sequential.push({ d, order: p.order, onPath: p.onPath });
       else {
-        later.push({ d, order: p.order });
+        later.push({ d, order: p.order, onPath: p.onPath, arms: write.arms });
         // A write after the query in a loop around it reaches the query on the loop's next turn.
         const loop = innermostLoop(d.node, all[p.level]!.loops);
-        if (loop) {
+        // For the scan rules, not where a write before the query in the same turn of the loop replaces it.
+        if (loop && !(reads && p.level === 0 && replaced(definitions, tracker, query, loop))) {
           carried.push(d);
           loopStart = Math.max(loopStart, (depth - p.level) * big + loop.start);
         }
@@ -965,7 +1091,28 @@ function recordQuerySites(
       }
     }
     const reaching = [...(from >= 0 ? sequential.slice(from) : sequential).map((s) => s.d), ...carried, ...reachAnyTime];
-    const tables = [...writeTables(reaching.length > 0 ? reaching : definitions, args, ctx, memo)].filter(isHuge);
+    const named = [...writeTables(reaching.length > 0 ? reaching : definitions, args, ctx, memo)];
+    if (reads) {
+      const whole = carried.length > 0 || reachAnyTime.length > 0;
+      const begin = from >= 0 ? sequential[from]!.order : -Infinity;
+      const end = later.reduce((min, l) => (l.onPath ? Math.min(min, l.order) : min), Infinity);
+      // What follows a write in a branch the query is not in, inside that branch, is that write's read.
+      const others = new Map<AnyNode, number>();
+      for (const l of later) {
+        const arm = l.arms[l.arms.length - 1];
+        if (!l.onPath && arm) others.set(arm, Math.min(others.get(arm) ?? Infinity, l.order));
+      }
+      const uses = record.members.filter((use) => {
+        if (whole || use === query) return true;
+        const p = place(use.fn, use.member.start, (use.call ?? use.member).end, use.arms);
+        if (typeof p === "string") return true;
+        const { order } = p;
+        return order >= begin && order < end && !use.arms.some((arm) => (others.get(arm) ?? Infinity) <= order);
+      });
+      reads.push({ query, uses, tables: named, pooled: whole });
+      continue;
+    }
+    const tables = named.filter(isHuge);
     if (tables.length === 0) continue;
     // Conditions count from the last write before the query (a conditional one too: it may have
     // made a fresh record), from the start of the innermost loop that carries a later write, and
@@ -1002,6 +1149,7 @@ function recordQuerySites(
       const empty = emptyValue(call.arguments[1], ctx);
       for (const group of filter.groups) group.push([{ field: getField, operator: "=", ...(empty ? { empty: true } : {}) }]);
       filter.limited = true;
+      filter.bounded = true;
       filter.limit = Math.min(filter.limit ?? 1, 1);
     }
     sites.push({ ...site, tables, filter, ...(excluded ? { excluded } : {}) });
@@ -1065,14 +1213,18 @@ function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: F
     }
     if (current.type !== "NewExpression" && !parsed) return;
     const root = current as CallNode | NewExpression;
-    const value = ctx.valueOf(root).find((v) => v.kind === "GQ");
-    if (!value || value.kind !== "GQ") return;
-    const tables = value.table !== null ? [value.table] : args.tables(argumentsOf(root)[0], ctx);
+    // Every table a choice of names gives, not only the first (B-272).
+    const named = ctx.valueOf(root).flatMap((v) => (v.kind === "GQ" ? [v.table] : []));
+    if (named.length === 0) return;
+    const known = named.filter((table): table is string => table !== null);
+    const unnamed = known.length < named.length;
+    const tables = [...new Set([...known, ...(unnamed ? args.tables(argumentsOf(root)[0], ctx) : [])])];
     for (const table of tables) if (isHuge(table)) reached.add(table);
+    // One path for the constructor, however many tables its choice of names gives.
+    if (known.length > 0 || tables.some(isHuge)) paths++;
     for (const table of tables) {
-      const large = value.table === null && !isHuge(table);
-      if (!large) paths++;
-      else if (++possible > MAX_GLIDE_QUERY_PATHS) continue;
+      const large = !known.includes(table) && !isHuge(table);
+      if (large && ++possible > MAX_GLIDE_QUERY_PATHS) continue;
       const site = glideQuerySite(node, method, table, links, parsed ? argumentsOf(root)[1] : undefined, ctx);
       sites.push(large ? { ...site, possible: true } : site);
     }
@@ -1082,7 +1234,7 @@ function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: F
     const tables = new Set(reached);
     for (const v of ctx.valueOf(receiver)) if (v.kind === "GQ" && v.table !== null && isHuge(v.table)) tables.add(v.table);
     for (const table of tables) {
-      const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, single: false, ordered: false };
+      const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, bounded: false, single: false, ordered: false };
       sites.push({ what: `GlideQuery ${method}()`, table, filter, position: positionOf(member.property), aggregate: false });
     }
   }
@@ -1105,6 +1257,7 @@ function glideQuerySite(
   const and: Condition[][] = [];
   /** The conditions of the chain's orWhere steps: each may be an alternative of any condition of the chain (FIX-128). */
   const alternatives: Condition[] = [];
+  const limits: boolean[] = [];
   for (const { name, call } of links) {
     const or = name.startsWith("orWhere");
     if (call.type === "TaggedTemplateExpression") {
@@ -1138,13 +1291,16 @@ function glideQuerySite(
     } else if (or) {
       filter.unknown = true;
       alternatives.push({ field: undefined, operator: "?" });
-    } else if (name === "limit") filter.limited = true;
-    else if (name === "orderBy" || name === "orderByDesc") filter.ordered = true;
+    } else if (name === "limit") {
+      filter.limited = true;
+      limits.push(isRowBound(call.arguments[0]));
+    } else if (name === "orderBy" || name === "orderByDesc") filter.ordered = true;
     else if (name === "get") filter.single = true;
     else if (name === "getBy") {
       // getBy({field: value, …}) reads the first row with those values: conditions with a limit of 1.
       const keys = call.arguments[0];
       filter.limited = true;
+      limits.push(true);
       if (keys?.type !== "ObjectExpression") {
         filter.unknown = true;
         continue;
@@ -1165,6 +1321,7 @@ function glideQuerySite(
     }
   }
   for (const group of filter.groups) group.push(...and);
+  filter.bounded = limits.length > 0 && limits.every(Boolean);
   // Which conditions an orWhere joins its own to is not told apart, so each may have it as an
   // alternative: a window holds only where every orWhere has one too, and none that the text of an
   // unread query names counts (FIX-128). Other rules see the filter as one the analyzer cannot read.
@@ -1177,7 +1334,7 @@ function glideQuerySite(
     table,
     filter,
     position: positionOf(calledMember(node)!.property),
-    aggregate: false,
+    aggregate: GLIDE_QUERY_AGGREGATES.has(method) || links.some((link) => link.name === "aggregate"),
     ...(alternatives.length > 0 ? { orWhere: true } : {}),
   };
 }

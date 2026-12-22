@@ -27,13 +27,13 @@ return rows;
 
 - `gr.get(sysId)` / `gr.get('number', 'INC0010001')` return `false` when nothing matches: check it
   (`update()` on a record nothing loaded inserts one). `isValidField(f)` / `new GlideRecord(t).isValid()` confirm a field / table live.
-- `addQuery(field, value)` means `=`; `addQuery(field, op, value)` takes `=`, `!=`, `>`, `>=`,
-  `<`, `<=`, `IN`, `NOT IN`, `STARTSWITH`, `ENDSWITH`, `CONTAINS`, `LIKE`, `SAMEAS`.
-  `addNullQuery(f)` / `addNotNullQuery(f)` test for empty. `addOrCondition` binds to the
-  condition it is called on: an encoded query is clearer.
-- Always `setLimit`. `getRowCount()` reads every matching row: count with GlideAggregate.
-- `gr.next()` reuses one object: push values (`getValue`, `getUniqueValue`), never `gr`,
-  `gr.sys_id` or another element, or every entry ends up as the last row.
+- `addQuery(field, value)` means `=`; `addQuery(field, op, value)` takes `=`, `!=`, `>`, `>=`, `<`, `<=`, `IN`, `NOT IN`,
+  `STARTSWITH`, `ENDSWITH`, `CONTAINS`, `LIKE`, `SAMEAS`. `addNullQuery(f)` / `addNotNullQuery(f)` test for empty.
+  `addOrCondition` binds to the condition it is called on: an encoded query is clearer.
+- Always `setLimit`; on a large table (`task` and its children, `cmdb_ci*`, `sys_attachment`, …) a literal of at most 10000, never a
+  variable. To page there: `setNoCount()`, then `chooseWindow(0, 1000)`. `CONTAINS`, `LIKE` and `ENDSWITH` scan it whatever the limit: add
+  a selective field or time range the question names. `getRowCount()` reads every matching row: count with GlideAggregate.
+- `gr.next()` reuses one object: push values (`getValue`, `getUniqueValue`), never `gr` or an element (`gr.sys_id`, `gr.caller_id`): all would be the last row.
 
 ## GlideAggregate: counts and groups
 

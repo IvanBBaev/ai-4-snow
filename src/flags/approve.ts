@@ -1,8 +1,9 @@
 // `--approve <hash>` (B-931, APPROVE-HASH; OD-47 Q4, OD-53 I4-Q12; B-919's flag file, Variant B): a write
 // outside a story runs only with the approveHash of what it sends (src/approve-hash.ts), the hash that
-// `run --write --dry-run` and `check --write` print. The `run` and `check` handlers call this file:
-// refuseApprove first, before anything is read; approveGate once B-017's input and the verdict exist, before
-// anything is printed or sent; approveFields in the dry run's and check's documents, from the same object.
+// `run --write --dry-run` and `check --write` print. `src/cli.ts` calls this file: refuseApprove in `dispatch`, for
+// `run` and `check`, before anything is read (FIX-178: before the profiles its checks read too); in their handlers,
+// approveGate once B-017's input and the verdict exist, before anything is printed or sent; approveFields in the
+// dry run's and check's documents, from the same object.
 // `check --write` builds the run's input offline here (checkInput), as `run` builds it, so both print one hash.
 //
 // The hash is an accident guard: it binds the content the person saw (the script, every --file, the flags, the
@@ -51,9 +52,9 @@ const SHOWN_ABOVE_BUDGET = "above the stdout budget it is in the file that out n
 const OUT_TAKEN = "A dry run writes its --out file too: dry-run without --out, or give the approved run a new --out name.";
 
 /**
- * The first step of `run` and `check`, before anything is read: `check` takes no `--approve` (it prints the hash a
- * run checks; its parser refuses the flag first); a run takes it only without `--dry-run`, as the 64 hex
- * characters of an approveHash. Exit 64.
+ * The first step of `run` and `check`, called by `dispatch` before anything is read, no profile included (FIX-178):
+ * `check` takes no `--approve` (it prints the hash a run checks; its parser refuses the flag first); a run takes it
+ * only without `--dry-run`, as the 64 hex characters of an approveHash. Exit 64.
  */
 export function refuseApprove(values: { approve?: string; "dry-run"?: boolean }, command: "run" | "check"): void {
   const given = values.approve;

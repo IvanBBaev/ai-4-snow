@@ -199,7 +199,7 @@ ai-4-snow kb find "<words>" -i <name> [--kind table|field] [--limit 10]
 ai-4-snow kb table <table> -i <name> [--part <part>[-<n>] | --all]  # = kb page tables/<t>.<part>
 ai-4-snow kb field <table>.<field> | kb logic|process|erd <table> -i <name>  # rule order, states, Mermaid
 ai-4-snow kb grep "<regex>" -i <name> [--in fields,choices] [--max 50]
-ai-4-snow guide [glide|story]    # this guide; glide: the Glide reference; story: planning a story
+ai-4-snow guide [topic]          # this guide; a topic prints its file (glide: the Glide reference, story: planning a story); an unknown one names them all
 ```
 
 - `--timeout` defaults to 110 s: use 90 and keep it below your own command timeout.

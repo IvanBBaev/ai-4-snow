@@ -2466,7 +2466,6 @@ const COMMANDS: readonly Command[] = [
       "no-rollback",
     ],
     handler: async (ctx) => {
-      refuseApprove(ctx.values, "check");
       // B-931: run's flags, checked as run checks them, before anything is read.
       const timeoutMs = timeoutSeconds(ctx.values) * 1000;
       const resultLimit = maxResult(ctx);
@@ -3286,7 +3285,6 @@ const COMMANDS: readonly Command[] = [
       "show-wrapped",
     ],
     handler: async (ctx) => {
-      refuseApprove(ctx.values, "run");
       const { values } = ctx;
       requireReason(ctx);
       const profile = selectInstance(ctx);
@@ -3912,6 +3910,9 @@ async function dispatch(argv: string[], io: CliIo, deps: ResolvedDeps, called: {
     );
   }
   if (subcommand !== undefined) called.command = `${name} ${subcommand}`;
+  // FIX-178: an --approve that run or check refuses is refused before anything is read, the profiles of the checks below
+  // included.
+  if (command.name === "run" || command.name === "check") refuseApprove(values, command.name);
   // FIX-245: two profiles whose hosts share an instance key are refused before anything reads or writes a store, and so are
   // a profiles folder that cannot be listed and a profile naming a custom domain without a dot or a scheme, but by doctor,
   // which reports them (FIX-018).

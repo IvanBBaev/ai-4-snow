@@ -8,7 +8,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { APPROVE_PARTS, approveBinding, approveHash, approves, boundParts, partHash } from "../../build/approve-hash.js";
@@ -357,6 +358,57 @@ async function refusedMismatch(env, argv, what) {
 }
 
 const posted = (instance) => instance.calls.find((call) => call.key === "POST sys.scripts.do")?.body.get("script");
+
+/**
+ * The fs calls on the profiles folder and the files in it made while `act` runs (FIX-178): every function of node:fs
+ * is wrapped, and the ESM bindings the build imports are synced to the wrappers, then restored.
+ */
+async function profileReads(env, act) {
+  const instances = path.join(env.AI4SNOW_HOME, "instances");
+  const touched = [];
+  const originals = Object.entries(fs).filter(([name, fn]) => typeof fn === "function" && !/^[A-Z]/.test(name));
+  for (const [name, fn] of originals) {
+    // Object.assign keeps what hangs off a function, such as realpathSync.native.
+    fs[name] = Object.assign(function (...args) {
+      const target = args[0] instanceof URL ? fileURLToPath(args[0]) : Buffer.isBuffer(args[0]) ? args[0].toString() : args[0];
+      if (typeof target === "string" && (target === instances || target.startsWith(`${instances}${path.sep}`))) touched.push(`${name} ${target}`);
+      return fn.apply(this, args);
+    }, fn);
+  }
+  syncBuiltinESMExports();
+  try {
+    return { result: await act(), touched };
+  } finally {
+    for (const [name, fn] of originals) fs[name] = fn;
+    syncBuiltinESMExports();
+  }
+}
+
+test("FIX-178: a run whose --approve is refused (with --dry-run, or not 64 hex characters) reads no profile file; the dry run itself does", async () => {
+  const setup = writeSetup();
+  const { env } = setup;
+  const hash = "a".repeat(64);
+  for (const [what, approve, message] of [
+    ["with --dry-run", [hash, "--dry-run"], /^--approve and --dry-run exclude each other/],
+    ["one character", ["x"], /^--approve takes the 64 hex characters/],
+    ["63 hex characters", [hash.slice(1)], /^--approve takes the 64 hex characters/],
+  ]) {
+    const { result, touched } = await profileReads(env, () =>
+      runCli([...writeArgv(setup), "--approve", ...approve], { env, fetchImpl: fakeFetch({}).fetchImpl }),
+    );
+    assert.equal(result.exit, 64, `${what}: ${result.stdout}`);
+    assert.equal(result.json.failure, "usage", what);
+    assert.match(result.json.message, message, what);
+    assert.deepEqual(touched, [], `${what}: no profile read`);
+  }
+  // The observer sees a profile read: the dry run reads dev's profile.
+  const { result, touched } = await profileReads(env, () => runCli([...writeArgv(setup), "--dry-run"], { env, fetchImpl: fakeFetch({}).fetchImpl }));
+  assert.equal(result.exit, 0, result.stdout);
+  assert.ok(
+    touched.some((call) => call.endsWith(`${path.sep}dev.env`)),
+    touched.join("\n"),
+  );
+});
 
 test("AC 1: one changed byte of the script or of a --file, a flag, the instance or the target after the dry run is refused with zero requests; the unchanged input runs", async () => {
   const setup = writeSetup();

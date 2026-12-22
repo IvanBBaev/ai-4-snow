@@ -90,6 +90,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`) and the card goldens (`test/golden/cards/*.txt`, B-912): what the person reads, so review that diff too. |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
 | `node scripts/backlog.mjs <command>` | The backlog status files in `docs/backlog/` and the generated ROADMAP table: `ready`, `claim`, `release`, `status`, `done`, `table --write`, `check` (see [Working on a backlog item](#working-on-a-backlog-item)), and `cut <milestone> [--final]`, which checks a cut's checklist ([docs/verification/cut-0.9-internal.md](docs/verification/cut-0.9-internal.md)) and prints the cut SHA. The `check` also runs in `npm test` (`test/backlog.test.js`). |
+| `node scripts/decisions.mjs lint` | The amendment lint (B-154) over `docs/DECISIONS.md`: every entry an `Amends:` line names has "amended by <ID>" in its Status line, every entry a `Supersedes:` line names has "superseded by <ID>", and every Status pointer names an entry whose `Amends:` or `Supersedes:` line names it back. For amenders from OD-51 on, each label of the pointer has an inline `[amended by OD-xx (<label>)]` marker in the amended text, and each marker's label is in the amender's Decision. An older amendment without a marker is listed as `unmarked` until B-155's split writes its current text. Each failure is one line; it exits 1 on any. Also in `npm test` (`test/decisions.test.js`). |
 | `node scripts/review-gate.mjs <command>` | The review gate (B-120): `check [--branch <name>] [--base <rev>]` says whether the branch needs a review record and whether its record passes (CI's `review` job), `patch-id` prints the branch's patch-id for the record, `lint` lints every file in `docs/review-records/` (also in `npm test`, `test/review-gate.test.js`). |
 | `npm run test:live` | The opt-in live tier against a PDI (see [Test tiers](#test-tiers)). Never part of `check`. |
 | `npm run pack:smoke` | Pack the tarball, install it into a temporary prefix and run the installed shim in every shell found on this machine, with an empty `AI4SNOW_HOME`. Contacts no instance. |
@@ -355,6 +356,9 @@ it. Hash it into the list above, then delete it.
 - Update `README.md`, `skills/ai-4-snow/SKILL.md` and `schemas/` in the same commit as the behaviour change.
 - Add a `CHANGELOG.md` line under `[Unreleased]` for every user-visible change.
 - Record a decision that binds later work in `docs/DECISIONS.md`, in the same commit.
+  A decision that amends or supersedes an entry adds, in that commit, "amended by <ID> (<labels>: what)"
+  or "superseded by <ID>" to the old entry's Status line and an inline `[amended by <ID> (<label>)]` marker
+  after each sentence it changes, keeping the old text; `node scripts/decisions.mjs lint` checks both ways.
 
 ## Working on a backlog item
 

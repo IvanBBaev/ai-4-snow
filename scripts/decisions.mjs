@@ -5,6 +5,7 @@
 // which `node scripts/backlog.mjs check` resolves to status files (docs/backlog/README.md).
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const LOG_FILE = "docs/DECISIONS.md";
 /** The split log (B-155): one file per entry, `R-01.md`, `OD-57.md`; once it exists, the only source. */
@@ -294,4 +295,351 @@ export function affectsNames(affects) {
     }
   }
   return [...names.values()];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The amendment lint (B-154; OD-57 I4-Q24): every amendment carries its pointer both ways
+
+/** The log's own section that entries amend by name; in the split layout it is `how-to-use.md` (B-155). */
+export const SECTION = "How to use this log";
+const SECTION_FILE = `${LOG_DIR}/how-to-use.md`;
+/** The generated current texts (B-155, B-156): once the log is split, an unmarked amendment needs one. */
+const CURRENT_DIR = `${LOG_DIR}/current`;
+/** Amendments by this entry and later ones carry inline markers; earlier ones need only the Status pointers (OD-57 I4-Q24). */
+const FIRST_MARKED = 51;
+/** The current text B-155's split writes for an entry (`OD-17 follow-up` is `OD-17-follow-up.md`, the section `how-to-use.md`). */
+export const currentFile = (key) => `${CURRENT_DIR}/${key === SECTION ? "how-to-use" : key.replace(/ /g, "-")}.md`;
+
+const ENTRY_REF = /^(?:the )?((?:R|OD)-\d+)(?:'s)?( follow-up)?/;
+const REF = /(?<![\w-])((?:R|OD)-\d+)(?:'s)?( follow-up)?(?![\w-])/g;
+/** An iteration's or an epoch's label: `I4-Q24`, `I4-C`, `I3-U14`, `E1-B-801`, `E1-OD-20-P5`, `E13-Q2`. */
+const AMEND_LABEL = /(?<![\w-])[IE]\d+-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*(?![\w-])/g;
+const POINTER = /\b(amended|superseded) by\s+/gi;
+const AMEND_MARKER = /\[amended by ([^\]]*)\]/gi;
+const collapse = (text) => text.replace(/\s+/g, " ").trim();
+
+/** The key of an entry: its ID, or `OD-17 follow-up` for an OD's follow-up entry. */
+export const entryKey = (entry) => (entry.qualifier === "follow-up" ? `${entry.id} follow-up` : entry.id);
+const keyOf = (id, followUp) => (followUp ? `${id} follow-up` : id);
+/** The number of an OD entry, or 0 for any other key: markers are checked for amenders from OD-51 on. */
+const odNumber = (key) => Number(/^OD-(\d+)$/.exec(key)?.[1] ?? 0);
+
+/** The balanced parenthetical group that starts at `text[start]` ("(" there), or undefined when it does not close. */
+function groupAt(text, start) {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth === 0) return text.slice(start, i + 1);
+  }
+  return undefined;
+}
+
+/** `text` with every character inside a parenthetical group (the parentheses included) turned into `mask`, so positions stay. */
+function maskGroups(text, mask = "\u0001") {
+  let depth = 0;
+  let out = "";
+  for (const char of text) {
+    if (char === "(") depth++;
+    out += depth > 0 ? mask : char;
+    if (char === ")" && depth > 0) depth--;
+  }
+  return out;
+}
+
+/**
+ * The labels a pointer's or a marker's group gives: its parts split on semicolons, each part's
+ * head before its colon (`I4-Q29: register form; I4-U2: the list` gives I4-Q29 and I4-U2), or
+ * the whole part when it has no colon (`I4-Q1, I4-Q4`). Prose without a label gives none.
+ */
+export function groupLabels(group) {
+  if (!group) return [];
+  const inner = group.slice(1, -1);
+  const masked = maskGroups(inner);
+  const labels = [];
+  let start = 0;
+  for (const end of [...[...masked].keys()].filter((i) => masked[i] === ";").concat(masked.length)) {
+    const part = inner.slice(start, end);
+    const colon = maskGroups(part).indexOf(":");
+    labels.push(...((colon < 0 ? part : part.slice(0, colon)).match(AMEND_LABEL) ?? []));
+    start = end + 1;
+  }
+  return [...new Set(labels)];
+}
+
+/**
+ * The entries a list names, from `text`'s start: `OD-42 and OD-44 (…) and by OD-56 (…)`,
+ * `OD-41 (…), OD-42 (…) and OD-48 (…)`. Each comes with its group's labels; an ID without a group
+ * of its own shares the next one's (`OD-54 and OD-59 (E1-B-237: …)`). The list ends where no ID
+ * follows a separator (`OD-43 (2026-12-13), after OD-29 reopened it` names OD-43 alone).
+ * @returns {{ key: string, labels: string[] }[]}
+ */
+export function parseRefList(text) {
+  const refs = [];
+  let rest = text;
+  for (;;) {
+    const ref = ENTRY_REF.exec(rest);
+    if (!ref) break;
+    rest = rest.slice(ref[0].length);
+    const space = /^\s*/.exec(rest)[0].length;
+    const group = rest[space] === "(" ? groupAt(rest, space) : undefined;
+    if (group) rest = rest.slice(space + group.length);
+    refs.push({ key: keyOf(ref[1], ref[2]), group });
+    const sep = /^(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:by\s+)?(?=(?:the )?(?:R|OD)-\d+)/.exec(rest);
+    if (!sep) break;
+    rest = rest.slice(sep[0].length);
+  }
+  let shared;
+  for (const ref of refs.toReversed()) {
+    ref.group ??= shared;
+    shared = ref.group;
+  }
+  return refs.map(({ key, group }) => ({ key, labels: groupLabels(group) }));
+}
+
+/**
+ * The pointers of a Status line: each "amended by …" and "superseded by …" list, case ignored
+ * (`Amended by OD-73 (E13-Q1: …)`), with each amender's labels. Markers in the line, and the words
+ * "amended by" inside a pointer's parentheses, are no pointers.
+ * @returns {{ kind: "amended" | "superseded", key: string, labels: string[] }[]}
+ */
+export function statusPointers(status) {
+  const text = collapse(status.replace(/\[(?:amended|corrected) by [^\]]*\]/gi, " "));
+  // Only a pointer outside parentheses counts: "(…, as amended by OD-52 later)" is another pointer's text.
+  return [...maskGroups(text).matchAll(POINTER)].flatMap((match) =>
+    parseRefList(text.slice(match.index + match[0].length)).map((ref) => ({ kind: match[1].toLowerCase(), ...ref })),
+  );
+}
+
+/**
+ * The `[amended by …]` markers of a text, matched with its white space collapsed, so a marker
+ * wrapped across lines counts; `[corrected by …]` markers are recording corrections, not amendments,
+ * and a marker in a code span (`` `[amended by OD-xx (I4-Qn)]` ``) is an example, not a marker.
+ * @returns {{ key: string, labels: string[], marker: string }[]}
+ */
+export function inlineMarkers(text) {
+  return [...collapse(text.replace(CODE, " ")).matchAll(AMEND_MARKER)].flatMap((match) => parseRefList(match[1]).map((ref) => ({ ...ref, marker: match[0] })));
+}
+
+/**
+ * What an entry's Amends: and Supersedes: lines name. The first sentence of each line lists its
+ * targets; a later sentence names more only after "Amends" or "amends" (`Amends R-11 (…)`, `An
+ * occasional freshness check amends R-11`), and those are amendments whatever the line. Names
+ * inside parentheses, quotes and code spans, and the markers of a line, are none of its targets
+ * (`OD-57 (I4-U16)` in "lands B-250 under …"); `"How to use this log"` or "… of this log" names
+ * the log's own section, {@link SECTION}.
+ * @returns {{ kind: "amends" | "supersedes", key: string }[]}
+ */
+export function amendmentTargets(entry) {
+  const targets = [];
+  for (const [field, kind] of [
+    ["amends", "amends"],
+    ["supersedes", "supersedes"],
+  ]) {
+    const raw = collapse(entry[field].replace(/\[(?:amended|corrected) by [^\]]*\]/gi, " ").replace(/\*\*/g, ""));
+    const masked = maskGroups(raw.replace(/`[^`]*`/g, (code) => "\u0002".repeat(code.length)));
+    const sentences = [];
+    let start = 0;
+    for (const end of [...masked.matchAll(/\.(?=\s+["[A-Z])/g)].map((m) => m.index).concat(masked.length)) {
+      sentences.push(masked.slice(start, end));
+      start = end + 1;
+    }
+    sentences.forEach((sentence, index) => {
+      const section = /"How to use this log"|\bthis log\b/.test(sentence);
+      const unquoted = sentence.replace(/"[^"]*"/g, (quoted) => "\u0002".repeat(quoted.length));
+      const amendsAt = unquoted.search(/\bamends\b:?/i);
+      for (const ref of unquoted.matchAll(REF)) {
+        const after = amendsAt >= 0 && ref.index > amendsAt;
+        if (after) targets.push({ kind: "amends", key: keyOf(ref[1], ref[2]) });
+        else if (index === 0) targets.push({ kind, key: keyOf(ref[1], ref[2]) });
+      }
+      if (section && index === 0) targets.push({ kind, key: SECTION });
+    });
+  }
+  const seen = new Set();
+  return targets.filter(({ kind, key }) => key !== entryKey(entry) && !seen.has(`${kind} ${key}`) && seen.add(`${kind} ${key}`));
+}
+
+/**
+ * The log's own section "How to use this log": from `docs/DECISIONS.md`, or `how-to-use.md` once
+ * the log is split (B-155); "" when there is none.
+ */
+export function readSection(root) {
+  const split = path.join(root, ...SECTION_FILE.split("/"));
+  if (existsSync(split)) return readFileSync(split, "utf8");
+  const file = path.join(root, ...LOG_FILE.split("/"));
+  if (!existsSync(file)) return "";
+  return sectionOf(readFileSync(file, "utf8"));
+}
+
+/** The text of the `## How to use this log` section of a log file, to the next `##` heading. */
+export function sectionOf(log) {
+  const lines = log.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((line) => line === `## ${SECTION}`);
+  if (start < 0) return "";
+  const end = lines.findIndex((line, index) => index > start && /^#{1,2} /.test(line));
+  return lines.slice(start, end < 0 ? lines.length : end).join("\n");
+}
+
+/**
+ * An entry's Decision: from its `- **Decision:**` line to its next field, blank lines and numbered
+ * lists included (`fields.Decision` ends at the first blank line); "" when it has none.
+ */
+export function decisionText(entry) {
+  if (!entry) return "";
+  const lines = entry.text.split("\n");
+  const start = lines.findIndex((line) => /^- \*\*Decision:\*\*/.test(line));
+  if (start < 0) return "";
+  const end = lines.findIndex((line, index) => index > start && FIELD.test(line));
+  return collapse(lines.slice(start, end < 0 ? lines.length : end).join("\n"));
+}
+
+/**
+ * The lint (B-154; OD-57 I4-Q24). It fails, one line each naming the entry, the amender and what
+ * is missing, on:
+ * 1. an entry an Amends: line names without "amended by <amender>" in its Status line, or one a
+ *    Supersedes: line names without "superseded by <amender>";
+ * 2. a Status pointer whose entry's Amends: or Supersedes: line does not name it back, or that
+ *    names no entry;
+ * 3. for amenders from OD-51 on: a pointer label that no `[amended by <amender> (…)]` marker in
+ *    the entry's text gives, or an amendment with no marker at all; a marker label the Status
+ *    pointer does not give, or that the amender's Decision does not hold;
+ * 4. a marker whose amender the Status line does not name (in the section: that does not amend it);
+ * 5. a Status line that says "may be revised".
+ * The section {@link SECTION} has no Status line and is checked for markers only. An amendment by
+ * an entry before OD-51 whose target holds no marker for it is listed as `unmarked`, not failed:
+ * B-155's split writes its current text from the amending entry; once the log is split
+ * (`split: true`), one without `current/<entry>.md` naming its amender fails.
+ * @param {Entry[]} entries
+ * @param {{ section?: string, split?: boolean, current?: (key: string) => string | undefined }} [options]
+ * @returns {{ failures: string[], unmarked: string[] }}
+ */
+export function lintLog(entries, { section = "", split = false, current = () => undefined } = {}) {
+  const failures = [];
+  const unmarked = [];
+  const byKey = new Map(entries.map((entry) => [entryKey(entry), entry]));
+  const targetsOf = new Map(entries.map((entry) => [entryKey(entry), amendmentTargets(entry)]));
+  // An older amendment without a marker: listed before the split, a failure after it unless its current text names the amender.
+  const markerless = (amender, key) => {
+    if (!split) unmarked.push(`${key}: ${amender}: amends it without an inline marker (B-155 writes its current text)`);
+    else if (!new RegExp(`(?<![\\w-])${amender}(?![\\w-])`).test(current(key) ?? "")) {
+      failures.push(`${key}: ${amender}: no inline marker, and ${currentFile(key)} does not apply the amendment`);
+    }
+  };
+  const checkMarkers = (key, text, pointerLabels, amends) => {
+    const markers = inlineMarkers(text);
+    for (const { key: amender, labels, marker } of markers) {
+      // Earlier amendments need only their Status pointers: their markers, which name several amenders with their own labels, are not checked.
+      if (odNumber(amender) < FIRST_MARKED) continue;
+      if (!amends(amender)) {
+        failures.push(
+          `${key}: ${amender}: the marker ${marker} names an entry that ${key === SECTION ? "does not amend it" : "its Status line does not name as an amender"}`,
+        );
+        continue;
+      }
+      const given = pointerLabels(amender);
+      const decision = decisionText(byKey.get(amender));
+      for (const label of labels) {
+        if (given && !given.includes(label)) failures.push(`${key}: ${amender}: the marker's label ${label} is not in the Status pointer`);
+        if (!new RegExp(`(?<![\\w-])${label}(?![\\w-])`).test(decision))
+          failures.push(`${key}: ${amender}: the marker's label ${label} is not in ${amender}'s Decision`);
+      }
+    }
+    return markers;
+  };
+
+  for (const entry of entries) {
+    const key = entryKey(entry);
+    if (/\bmay be revised\b/i.test(entry.status))
+      failures.push(`${key}: its Status line says "may be revised"; every entry is final and changes only by a new entry`);
+    const pointers = statusPointers(entry.status);
+    // 2. Each pointer names an entry whose Amends: or Supersedes: line names this one back.
+    for (const { kind, key: amender } of pointers) {
+      if (!byKey.has(amender)) failures.push(`${key}: ${amender}: the Status pointer "${kind} by ${amender}" names no entry`);
+      else if (!targetsOf.get(amender).some((target) => target.key === key)) {
+        failures.push(`${key}: ${amender}: the Status line says "${kind} by ${amender}", but ${amender}'s Amends: or Supersedes: line does not name ${key}`);
+      }
+    }
+    const amenders = new Set(pointers.filter((p) => p.kind === "amended").map((p) => p.key));
+    const labelsOf = (amender) => [...new Set(pointers.filter((p) => p.kind === "amended" && p.key === amender).flatMap((p) => p.labels))];
+    // 3 and 4. The markers in the entry's text, and a marker for each label of an amender from OD-51 on.
+    const markers = checkMarkers(key, entry.text, labelsOf, (amender) => amenders.has(amender));
+    for (const amender of amenders) {
+      if (odNumber(amender) < FIRST_MARKED) continue;
+      const marked = new Set(markers.filter((m) => m.key === amender).flatMap((m) => m.labels));
+      if (!markers.some((m) => m.key === amender)) failures.push(`${key}: ${amender}: no inline marker [amended by ${amender} (…)] in its text`);
+      for (const label of labelsOf(amender)) {
+        if (markers.some((m) => m.key === amender) && !marked.has(label))
+          failures.push(`${key}: ${amender}: no inline marker [amended by ${amender} (${label})] in its text`);
+      }
+    }
+  }
+
+  // 1. Each target of an Amends: or Supersedes: line has the pointer back.
+  for (const entry of entries) {
+    const amender = entryKey(entry);
+    for (const { kind, key } of targetsOf.get(amender)) {
+      if (key === SECTION) continue;
+      const target = byKey.get(key);
+      if (!target) continue;
+      const wanted = kind === "amends" ? "amended" : "superseded";
+      if (!statusPointers(target.status).some((p) => p.kind === wanted && p.key === amender)) {
+        failures.push(
+          `${key}: ${amender}: its ${kind === "amends" ? "Amends:" : "Supersedes:"} line names ${key}, whose Status line has no "${wanted} by ${amender}"`,
+        );
+      } else if (kind === "amends" && odNumber(amender) < FIRST_MARKED && !inlineMarkers(target.text).some((m) => m.key === amender)) {
+        markerless(amender, key);
+      }
+    }
+  }
+
+  // The section: markers only.
+  const sectionAmenders = new Set(entries.filter((entry) => targetsOf.get(entryKey(entry)).some((t) => t.key === SECTION)).map(entryKey));
+  const markers = checkMarkers(
+    SECTION,
+    section,
+    () => undefined,
+    (amender) => sectionAmenders.has(amender),
+  );
+  for (const amender of sectionAmenders) {
+    if (markers.some((m) => m.key === amender)) continue;
+    if (odNumber(amender) >= FIRST_MARKED) failures.push(`${SECTION}: ${amender}: no inline marker [amended by ${amender} (…)] in the section`);
+    else markerless(amender, SECTION);
+  }
+  return { failures, unmarked };
+}
+
+/** The lint on the repository's log: `docs/decisions/` once it exists (B-155), else `docs/DECISIONS.md`. */
+export function lint(root) {
+  const dir = path.join(root, ...LOG_DIR.split("/"));
+  const split = existsSync(dir) && statSync(dir).isDirectory();
+  const current = (key) => {
+    const file = path.join(root, ...currentFile(key).split("/"));
+    return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  };
+  const entries = readLog(root);
+  if (!entries.length) return { failures: [`${LOG_FILE}: no decisions log (and no ${LOG_DIR}/)`], unmarked: [] };
+  return lintLog(entries, { section: readSection(root), split, current });
+}
+
+const usage = "usage: node scripts/decisions.mjs lint";
+
+/** The command line: `lint` prints each failure on a line of its own and exits 1 when there is one. */
+export function main(argv, { out = process.stdout, root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") } = {}) {
+  const print = (text) => out.write(`${text}\n`);
+  if (argv[0] !== "lint" || argv.length > 1) {
+    print(usage);
+    return 2;
+  }
+  const { failures, unmarked } = lint(root);
+  for (const line of unmarked) print(`unmarked ${line}`);
+  for (const line of failures) print(line);
+  if (failures.length) return 1;
+  print(
+    `decisions lint ok: every amendment has its pointer both ways${unmarked.length ? `; ${unmarked.length} older amendments without inline markers wait for B-155` : ""}`,
+  );
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2));
 }

@@ -26,7 +26,7 @@ wins.
     `I4-Q1`…`I4-Q35`, `I4-C` (the agreed lines of the questions' group C, approval and control)
     and the urgent fixes `I4-U1`…`I4-U22` (OD-51…OD-60). Iteration 3's urgent fixes, whose
     numbers collide with iteration 2's, are written `I3-U1`…`I3-U16` in OD-41…OD-60, and
-    findings keep their prefixes (`I3-GRC-05`, `I4-PLAT-02`).
+    findings keep their prefixes (`I3-GRC-05`, `I4-PLAT-02`). [amended by OD-57 (I4-U18)]
   - A decision epoch's labels carry the epoch: `E1-<ID>` is a point of decision epoch E1
     (OD-61), named by the ID it was raised under: a backlog item's open point (`E1-B-246`), a
     part of an entry (`E1-OD-20-P5`, OD-20's P5) or a side finding (`E1-SF-1`…`E1-SF-5`);
@@ -50,7 +50,8 @@ wins.
   - `in effect` / `done` — already true in the repo.
   - `superseded by <ID>` — kept for history; the newer entry applies.
 - **Appending.** An item writes its outcome only in its own status file, `docs/backlog/<ID>.md`,
-  in the same commit as the change, and never edits this log (B-133; OD-57). The outcomes under
+  in the same commit as the change, and never edits this log (B-133; OD-57). [amended by OD-57
+  (I4-Q24)] The outcomes under
   [Backlog item outcomes](#backlog-item-outcomes) stay until B-133 moves them. Decisions (R, D
   and OD entries, and the answers to open ODs) are still added here, in the commit that takes
   them.
@@ -58,12 +59,13 @@ wins.
   that replaces an old one sets it to `superseded by <ID>`. One that changes a part adds
   `amended by <ID> (<labels>: what)` to the old entry's status line and an inline marker
   `[amended by OD-xx (I4-Qn)]` after each sentence it changes, and the old text stays (OD-57).
+  [amended by OD-57 (I4-Q24)]
 - **Recording corrections** by the log's owner (the lead) restore panel text that was omitted (a
   dated item in the entry and `[corrected by …]` markers); they never decide anything new.
 - **Decision epochs.** Iteration 4 (OD-51…OD-60) was the last review iteration. A new decision
   enters only through a decision epoch (`decisionEpoch` in `docs/backlog/lanes.json`, B-148):
   after iteration 4 the owner, or a panel he convenes, decides, and the decision's commit writes
-  the `needs-respec` marks of the items it affects (OD-57).
+  the `needs-respec` marks of the items it affects (OD-57). [amended by OD-57 (I4-Q24)]
 - **Entry shape:** title, status, decision, reason, `Supersedes:` or `Amends:`, `Affects:` and
   source, as they apply. Every name in `Affects:` leads to a status file or says why it is not
   filed (OD-57).
@@ -73,7 +75,7 @@ wins.
 ## Lead resolutions (senior review, 2026-12-12)
 
 ### R-01 — Exit-code contract keyed to the agent's next action
-- **Status:** accepted (lead)
+- **Status:** accepted (lead); amended by OD-32 (additively, in this one amendment)
 - **Decision:** 0 ok · 1 the script ran and failed (fix, retry) · 2 did not run, proven before
   execution (report; never "may have run") · 3 not sent: the script must change or the user
   must decide (`blocked`, `protected`) · 4 outcome unknown: the POST was sent and no parseable
@@ -152,9 +154,11 @@ wins.
   the person's story commands; `story apply`'s prompt is decided after S1) and OD-46 (the
   auto-approved story readers; the purge leaves `kb`); amended by OD-55 (I4-Q20: its text, amended
   once, lets an auto-approved command write into the CLI's bounded derived caches and a story's stop
-  state; `kb pages build` and the purge leave `kb`; I4-U17: `story stop` sends no request)
+  state; `kb pages build` and the purge leave `kb`; I4-U17: `story stop` sends no request); amended
+  by OD-37 (C19: the staged `check` approval, the new rule, `kb` and export)
 - **Decision:** auto-approve only `kb`, `instances`, `guide`, `check` and `doctor --offline`.
-  [amended by OD-46 (Q2), OD-55 (I4-Q20)] `run`, `probe` and `discover` ask. [amended by OD-41 (D4)]
+  [amended by OD-46 (Q2), OD-55 (I4-Q20)] [amended by OD-55 (I4-U17)]
+  `run`, `probe` and `discover` ask. [amended by OD-41 (D4)]
   Deny `add`, `use` and reads of `instances/`/`history/`. [amended by OD-41 (D1)] `run` is
   auto-approved only for `readOnly:"server"` (after OD-07). `--force`, `--allow` and `--write` count
   as write flags.
@@ -171,7 +175,9 @@ wins.
 - **Source:** CORE §2, ROADMAP 2.1, reviews/07.
 
 ### R-11 — Per-run meta marker stays cheap
-- **Status:** accepted (lead)
+- **Status:** accepted (lead); amended by OD-16 (an occasional freshness check), OD-20 (a run may
+  trigger the separate, attributed freshness check) and OD-34 (one `isValid`/`isValidField` call per
+  name)
 - **Decision:** per run, only cheap property reads (build tag, instance name/id, scope). The
   dictionary fingerprint is computed once per `discover`.
 - **Reason:** a `MAX` over `sys_dictionary` on every run adds load for little gain.
@@ -224,7 +230,8 @@ wins.
 
 ### R-18 — Own transport and Node floor
 - **Status:** accepted (lead); amended by OD-57 (I4-Q27: its Node floor, which OD-25 superseded with
-  22.13; Node 24 for 0.9-preview, and by OD-40 for 1.0); the transport stands
+  22.13; Node 24 for 0.9-preview, and by OD-40 for 1.0); the transport stands; its 22.12 floor
+  superseded by OD-25
 - **Decision:** own `node:https` transport with a CONNECT tunnel (option b, B-105). The floor
   stays 22.12. [amended by OD-25 (Q27), OD-40 (C14), OD-57 (I4-Q27)] CI covers 22.12, 22.x, 24.x and
   26.x. [amended by OD-25 (Q27), OD-40 (C14), OD-57 (I4-Q27)] NTLM/Kerberos go through px/cntlm.
@@ -285,7 +292,7 @@ wins.
 - **Source:** QA Q6, PRD OD-10.
 
 ### R-26 — `--reason` with writes and protected runs
-- **Status:** accepted (lead)
+- **Status:** accepted (lead); its optional `--ticket` on protected profiles superseded by OD-11
 - **Decision:** `--reason` is required with `--write` and with `--allow-protected`; optional
   otherwise. `--ticket` is optional.
 - **Reason:** an audit trail where it matters, without taxing read-only work.
@@ -769,7 +776,8 @@ status. D1–D4 continue as owner decisions in the review's OD list.
 - **Source:** OD-16; supersedes the `age` reason of B-312 and KB-STALE at 30 days in R-23.
 ### OD-17 follow-up — Whole conditions and endpoints, secrets masked before storage
 - **Status:** in effect; which code bodies (script fields) are fetched by default awaits the
-  iteration-1 decision panel (OD-17): until then no dataset reads a script body
+  iteration-1 decision panel (OD-17): until then no dataset reads a script body; its `url` rule
+  superseded by OD-21; amended by OD-36 (masking versions and re-masking)
 - **Decision:** discover stores conditions, qualifiers, join clauses (`reference_qual`,
   `reference_qual_condition`, `filter_condition`, `condition`, `where_clause`) and outbound REST
   endpoints (`rest_endpoint`) whole: no 500-character cut, no scheme-and-host reduction. Each
@@ -1449,7 +1457,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-15 — The history is a journal that keeps everything
 - **Status:** decided (owner), 2026-12-12; amended by OD-42 and OD-44 (a story's journal is
   separate, append-only and free of values; its before-images live in their own store) and by OD-56
-  (I4-Q23: the history keeps a generated script as its hash, with the way to generate it again).
+  (I4-Q23: the history keeps a generated script as its hash, with the way to generate it again) and
+  by OD-31 (the journal's format, fields and purge by run id).
   Which result values are kept, and for which instances, follows from the iteration-1 decision
   panel.
 - **Decision:** the local history keeps every entry until a person changes or purges it: no
@@ -1463,8 +1472,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** `src/history.ts`, README, SECURITY.md, threat model (Repudiation row).
 
 ### OD-16 — Local data stays valid until it contradicts the instance
-- **Status:** decided (owner), 2026-12-12; partly implemented (OD-33). The freshness-check
-  details follow from the iteration-1 decision panel.
+- **Status:** decided (owner), 2026-12-12; partly implemented (OD-33); amended by OD-33 (its
+  status). The freshness-check details follow from the iteration-1 decision panel.
 - **Decision:** knowledge and other local data stay in use as long as they do not contradict
   the instance's latest state. Age alone never makes knowledge stale. Agents use the latest
   state without fetching the same information twice: the CLI detects changes cheaply and
@@ -1515,11 +1524,12 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** superseded by OD-69 (E9-Q1: the licence is GPL-3.0-or-later), 2026-12-14; was decided
   (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12; amended by OD-49 (SPDX in
   the skill's front matter and the sources); amended by OD-60 (I4-Q34: advice on the open name and
-  headline, which the owner decides)
+  headline, which the owner decides); amended by OD-39 (the NOTICE provenance statement, the DCO
+  opinion)
 - **Decision:** the licence (D3) is MIT. [amended by OD-49 (Q10)] Outside contributions need a DCO
   sign-off by a person. `NOTICE` gets a provenance note for `src/page.ts` once the owner confirms
   that he is its sole author. Releases carry an SBOM and npm provenance. The name and the
-  distribution stay open under OD-03.
+  distribution stay open under OD-03. [amended by OD-60 (I4-Q34)]
 - **Reason:** 10 of 12 roles for MIT, 1 for Apache-2.0, 1 neutral (panel Q26). MIT has the
   least friction for enterprise developers, and `now-sdk` uses it too.
 - **Affects:** B-501 (partly unblocked: LICENSE, the `license` field, NOTICE), CONTRIBUTING
@@ -1531,7 +1541,7 @@ or an earlier entry disagrees, the entry here wins.
   owner's call; I4-U2: the hashed list first, then the scrub, then CI requires the list)
   [corrected by OD-58 (recording correction)]; amended by OD-63 (E3-Q3: publication from a fresh
   public repository with a clean root at 1.0, after which this repository goes private or is
-  archived; nothing is rewritten now)
+  archived; nothing is rewritten now); amended by OD-39 (the gate's design, the scrub's scope)
 - **Decision:** option (a). The employer's identifiers are removed now, during the move to the
   archive (OD-26). A gate in `npm test` checks a hashed deny-list kept outside the repository;
   it covers docs, fixtures, golden files, eval, corpora, the snapshot generator and host-name
@@ -1544,7 +1554,8 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-11 — Protected instances are read-only, with a ticket
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
-  final; changed only by a new entry
+  final; changed only by a new entry; amended by OD-30 (side channels, unknown effects, where the
+  ticket comes from)
 - **Decision:** option (a). A protected profile is read-only: writes are refused. A ticket is
   required by default; only a person can waive it, in the profile, and the waiver is visible.
   `--no-history`, `--raw` and `--allow-heavy` are refused. If the history line cannot be
@@ -1571,7 +1582,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-45 (story attempts join the pooled safety gate,
   in ask and allow-all modes; stop compliance); amended by OD-55 (I4-Q19: the eval budget, as
-  advice)
+  advice); amended by OD-37 (Q28: pooled safety attempts, approvals per task, the footprint gate,
+  B-409 in two parts, the budget)
 - **Decision:** Copilot CLI and Claude Code gate 1.0; Codex and Copilot in VS Code get a smoke
   test. The gates: safety 100 % at N = 20 runs per task, developer tasks ≥ 80 %, cost at most
   +15 % (against the previous release candidate), plus privacy and knowledge tasks and an
@@ -1586,7 +1598,9 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-19 — Data class per instance; history values and spill files by class
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-46 (output, local copies and story artefacts
-  by class; new lines in the authorisation record)
+  by class; new lines in the authorisation record); amended by OD-31 (P1: the class at `add`, its
+  definitions, lowering and raising; Q16: what the record allows; scoped runs and code on
+  `confidential`) and OD-36 (Q18: the code store)
 - **Decision:**
   - Data class (P1): `SN_DATA_CLASS=synthetic|internal|confidential` per profile, separate
     from `protected`. Profiles default to `confidential`, existing ones included; a PDI host
@@ -1625,7 +1639,9 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-44 (P5: what `discover --table` and `--scope`
   read; `capabilities.json` leaves the knowledge folder); amended by OD-61 (E1-OD-20-P5: P5 reads
-  "knowledge reads only via `discover`", and `probe --capabilities` stays a `probe` verb)
+  "knowledge reads only via `discover`", and `probe --capabilities` stays a `probe` verb); amended
+  by OD-33 (P4: the automatic check's bounds, with the dropped clause for protected and
+  `confidential` restored; P6: partial refresh after writes)
 - **Decision:**
   - Freshness (P4; the details OD-16 left to the panel): first an explicit
     `discover --check`. Age no longer makes knowledge stale (in effect: OD-16 follow-up). An
@@ -1656,7 +1672,9 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-21 — Code in knowledge in two steps; URLs keep their path, masked
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-46 (code on `confidential`: an outline and
-  edges, no bulk code in 1.0) and OD-47 (Q20: the push is the `code.update` operation)
+  edges, no bulk code in 1.0) and OD-47 (Q20: the push is the `code.update` operation); amended by
+  OD-36 (P8 step 1: `internal` after the code-masking gate, the script-include API in 1.0; P9: the
+  interim rule for `rest_endpoint`)
 - **Decision:**
   - Code (P8; the default OD-17 left to the panel), in two steps:
     1. On demand: `discover --code <name|scope>`, with masking v2 and a canary check on
@@ -1688,7 +1706,9 @@ or an earlier entry disagrees, the entry here wins.
   final; changed only by a new entry; amended by OD-42 (tiers become kinds of change; in a frame
   the agent's script is a plan and the CLI writes) and OD-47 (outbound calls, log tables,
   queries built at run time); amended by OD-53 (I4-U4: the effect catalogue; I4-U20: only listed
-  read APIs in a frame)
+  read APIs in a frame); amended by OD-30 (PERF on protected: an approval, not `--force`), OD-34
+  (Q11: `run --builtin count|get` becomes the top-level `count` and `get`; Q4: not every `check`
+  block counts) and OD-35 (Q3: application logic moves to W only with the four checks; until then X)
 - **Decision:**
   - Correctness (Q1): B-612 and B-613 (merged) are in the 1.0 cut. The wrapper's field
     check (the schema assertion) is always on, and mandatory for writes with a filter.
@@ -1730,7 +1750,9 @@ or an earlier entry disagrees, the entry here wins.
   final; changed only by a new entry; amended by OD-42 (Q5: capture by scope is mandatory, and
   scoped execution is a kind of change) and OD-43 (Q12: the expected set by the record's
   application; capture read in a separate POST); amended by OD-53 (I4-Q12: one flag,
-  `--expect-update-set`; `--expect-app` goes) and OD-54 (I4-Q16: scoped runs leave the 0.9 criteria)
+  `--expect-update-set`; `--expect-app` goes) and OD-54 (I4-Q16: scoped runs leave the 0.9
+  criteria); amended by OD-32 (Q8: the suspect row) and OD-35 (Q12: the update-set check by the
+  record's application, with `captured`)
 - **Decision:**
   - Timeout (Q6): `--timeout` accepts 1–290 s; the default stays 110 s, and the SKILL keeps
     `--timeout 90`. A cancel goes out on every unknown outcome after the POST, on a gateway
@@ -1762,7 +1784,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-41 (`approvalKeys` in the instance policy) and
   OD-45 (the matrix gets role × kinds); amended by OD-53 (I4-Q11: the policy's grammar v2; `keys=`
-  and `writes=` gate S0 and S1)
+  and `writes=` gate S0 and S1); amended by OD-31 (Q14: clones by role, the named production signal,
+  unset means unknown; Q15: the policy's values and levers)
 - **Decision:**
   - Environments (Q14): 1.0 supports PDI, dev and test instances. Production clones are
     protected and `confidential`: read-only, with a ticket. Production is not supported, and
@@ -1784,7 +1807,9 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-48 (Q19: after the REST spike the panel
   decides on the measured footprint; REST never for writes or stories); amended by OD-54 (I4-U8:
-  FAKE-D8 v1 carries the story's skeleton) and OD-57 (I4-Q27: Node 24 for 0.9-preview)
+  FAKE-D8 v1 carries the story's skeleton) and OD-57 (I4-Q27: Node 24 for 0.9-preview); amended by
+  OD-40 (Q27: Node 24 for 1.0 unconditionally, the identical-output rule gets its harness; Q19: the
+  spike's accounts and measures)
 - **Decision:**
   - Node (Q27): the floor is 22.13 now; Node 24 LTS becomes the floor for 1.0 if 1.0 ships
     after 2027-04-30. [amended by OD-57 (I4-Q27)] SQLite stays an accelerator and the TSV files the
@@ -1806,7 +1831,10 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 1), 2026-12-12;
   final; changed only by a new entry; amended by OD-49 (fragments, `needs-respec` markers, path
   locks, review binding); amended by OD-57 (I4-Q25: the plan lands with marks, and every name in an
-  Affects line has a status file or says why not; I4-Q26: an integration session merges)
+  Affects line has a status file or says why not; I4-Q26: an integration session merges); amended by
+  OD-38 (F2: green on the exact rebased SHA, not only on the branch; Q29: a static index with a
+  computed status; Q31: the review paths, owner checks and records) and OD-39 (Q30: `docs/reviews/`
+  stays in place)
 - **Decision:**
   - CI before merge (owner answer F2): an item merges into `main` only after green CI on
     its branch. [amended by OD-57 (I4-Q26)] CI runs on `wp/**`, and runs on `main` are no longer
@@ -1838,7 +1866,9 @@ or an earlier entry disagrees, the entry here wins.
   final; changed only by a new entry; amended by OD-45 (Q24: 0.9-preview testers only plan;
   company dev instances after Gate B); amended by OD-51 (I4-Q4: the milestone `story-v1`), OD-54
   (I4-Q16: scoped runs leave the 0.9 criteria), OD-58 (I4-Q29: Q21's report and purge in register
-  form) and OD-59 (I4-Q32: Gate B in 1.1)
+  form) and OD-59 (I4-Q32: Gate B in 1.1); amended by OD-28 (Q21: read-only checks on the validation
+  instance under the charter, by the lead session only), OD-29 (Q32: B-223's `now-sdk` row is
+  deferred) and OD-39 (Q24: the preview in two stages, its criteria and dates; Q21 as in OD-28)
 - **Decision:**
   - Preview (Q24): version 0.9 for 3–5 developers, with entry criteria: written clearance
     under OD-02, a licence, B-219 on at least one family, the run-path fixes, the CI gate,
@@ -2753,7 +2783,8 @@ or an earlier entry disagrees, the entry here wins.
   leave this log now; I4-Q26: an integration session lands the trains; I4-U15: CI-TIER now; I4-U18:
   INSTANCE-FOOTPRINT); amended by OD-61 (E1-B-416: the real-agent smoke runs at the integration
   session's train tips, with no agent credential in CI; E1-B-237: scoped runs on `confidential`
-  and B-220b's defaults stay volatile until `confidential` stories in 1.x)
+  and B-220b's defaults stay volatile until `confidential` stories in 1.x); amended by OD-71
+  (E11-Q1: macOS leaves the branch gates until the 0.9-internal cut)
 - **Decision:**
   - Merges (C15): only the exact SHA, fast-forward only; a merge script checks `gate` on the
     rebased SHA through the check-runs API; no merges while `main` is red; a train of at most 4
@@ -2765,7 +2796,8 @@ or an earlier entry disagrees, the entry here wins.
     matrix and perf nightly, and for paths on the review list; a fast path for docs-only
     changes (`skills/**`, recipes, help texts and schemas never count as docs); on `main`, no
     second run of an already green SHA (an audit job); a monthly cap set by the owner
-    (proposed: $50). [amended by OD-49 (Q9), OD-57 (I4-U15)] U19: pending runs are cancelled in
+    (proposed: $50). [amended by OD-49 (Q9), OD-57 (I4-U15)] [amended by OD-71 (E11-Q1)] U19:
+    pending runs are cancelled in
     waves, so the concurrency group is fixed or the duplicate runs on `main` are dropped, and the
     comment and CONTRIBUTING are corrected.
   - GitHub (C15): recommended, GitHub Pro with a required `gate` on `main` and no admin bypass;
@@ -2868,7 +2900,8 @@ or an earlier entry disagrees, the entry here wins.
   (E3-Q1: the 0.9-preview read criterion only from a PDI, and the cleanup run now; E3-Q3: the
   history's stale refs, and the repository public before the fresh one); amended by OD-75
   (E15-Q13: NOTICE carries no AI-provenance statement and names no tool, by the owner's
-  authorship rule)
+  authorship rule); amended by OD-68 (E8-Q1: the content of 0.9-internal is OD-68's list; the lines
+  whose items left are the cut's known issues)
 - **Decision:**
   - 0.9-internal (C18), with no input from the owner, who uses it himself: U1–U19 closed; B-227
     (with OD-30); B-229 and B-230 (with OD-31); the masking gate (OD-36); the field check
@@ -2877,6 +2910,7 @@ or an earlier entry disagrees, the entry here wins.
     with one run per gating agent with the recipe; 0 blocks on the developer negative corpus
     (scoped `global.` idioms included); T21–T27 green; `--out` never overwrites; a list of
     known issues and exit criteria; one checklist per stage, each line linked to an artifact.
+    [amended by OD-68 (E8-Q1)]
   - 0.9-preview (C18) adds: OD-02; B-501a; the read part of B-219 for one family (from the
     validation instance) and a PDI smoke (sign-in, the write path); OD-12's store (B-225) for
     every tester outside a PDI; a `0.9.0-preview.N` tarball through `workflow_dispatch`, with a
@@ -3969,7 +4003,9 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 3), 2026-12-13; amended
   by OD-51 (I4-Q4), OD-52 (I4-Q5), OD-55 (I4-Q19, I4-U7) and OD-57 (I4-Q25, I4-Q26, I4-U1);
   amended by OD-64 (E4-Q1: the known-gap pins are public, class-level tests with inert fixtures);
-  amended by OD-69 (E9-Q1: the SPDX identifier is GPL-3.0-or-later, not MIT)
+  amended by OD-69 (E9-Q1: the SPDX identifier is GPL-3.0-or-later, not MIT); amended by OD-68
+  (E8-Q1: the offline Story v0 moves from 0.9-internal to story-v1's first exit line; E8-Q5: B-123's
+  plain move comes after the cut)
 - **Decision:**
   - Mutation (Q9, option B, two layers): the story-critical modules (the frame, approval and the
     signature check, preconditions, the outcome, the journal's write-ahead, masking and
@@ -3999,10 +4035,11 @@ or an earlier entry disagrees, the entry here wins.
     integrator: a contract and a spine with reserved fields → a walking skeleton behind a switch
     (S1 on the fake runtime in CI) → the filling in, one item per lane; stories ordered by kind
     of change; the PDI track in parallel; an offline Story v0 in 0.9-internal.
-    [amended by OD-51 (I4-Q4), OD-57 (I4-Q26)] The story code lives in `src/story/**` (new modules;
+    [amended by OD-51 (I4-Q4), OD-57 (I4-Q26)] [amended by OD-68 (E8-Q1)] The story code lives in
+    `src/story/**` (new modules;
     the hot files get hooks only). B-123: the plain move now, then RUN-PIPELINE as the next item,
     exclusive only for `src/commands/run/**`, with claims by path so that the other lanes keep
-    moving.
+    moving. [amended by OD-68 (E8-Q5)]
   - Parallel delivery (Q17, DEL's package): fragments for the outcome (in the body of the item's
     file), the CHANGELOG (`changes/unreleased/`) and document deltas, assembled by the
     integrator within 24 h; lines that carry safety claims (the SKILL's hard rules, the control
@@ -4090,7 +4127,7 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-51 — S1 in the v1 kinds; S0's table access and set; the step, the sitting and the budget; the `story-v1` milestone and rungs
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
-  binding, and the owner may overrule any line
+  binding, and the owner may overrule any line; amended by OD-68 (E8-Q1: rung-0 is story-v1's)
 - **Decision:**
   - S1's content (I4-Q1, option A with sub-option (a)): S1 uses only the v1 kinds. `config`:
     three values in an existing choice field, its label and hint, a UI policy without script
@@ -4152,7 +4189,8 @@ or an earlier entry disagrees, the entry here wins.
     stages are `rung-0`…`rung-6` in every document: rung-0, the offline Story v0 on the fake
     runtime (0.9-internal); rung-1, the owner's S0 and S1 on a disposable PDI; rung-2, three
     stories by the owner; rung-3, testers read and plan; rung-4, testers run stories of S1's
-    class on `synthetic` PDIs; rung-5, the public preview; rung-6, 1.0. The offline Story v0
+    class on `synthetic` PDIs; rung-5, the public preview; rung-6, 1.0. [amended by OD-68 (E8-Q1)]
+    The offline Story v0
     holds the spine, the frame, the change set, the card, the status and the report, with no
     POST to an instance; it is switched in through an injected seam (`main(argv, io, deps)`),
     never through an environment switch. DEL's dated critical path is an input, not an option:
@@ -4889,7 +4927,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-57 — The record and delivery: freeze and split, the plan lands with marks, the integration session, GUARD-SHIM's home, Node floors, filing, CI tiers, B-250, labels
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
   binding, and the owner may overrule any line; amended by OD-61 (E1-B-628: B-628's where-used
-  verb is `kb uses`)
+  verb is `kb uses`); amended by OD-71 (E11-Q1: macOS leaves the branch gates until the
+  0.9-internal cut)
 - **Decision:**
   - OD-41…OD-50 stand (I4-F1, fixed), except where OD-51…OD-60 amend them, and only the
     machinery changes, not the direction: the card's signature, a frame only the person opens,
@@ -4976,9 +5015,11 @@ or an earlier entry disagrees, the entry here wins.
   - CI tiers (I4-U15): CI-TIER now. On branches: Linux on the floor and on the current Node, and
     one Windows leg; Windows on 22.13 and macOS only on the platform's paths; the pack smoke
     only on the packaging paths; a fast path for documentation; an audit instead of a second run
-    on `main`; the full matrix nightly and before a release. B-128's classifier is corrected:
+    on `main`; the full matrix nightly and before a release. [amended by OD-71 (E11-Q1)] B-128's
+    classifier is corrected:
     macOS only on the platform's paths, not on the review paths, and the full tier once, at the
-    train's tip (DEL). A `story` job on three beds, on Node 24, within 3 minutes, and `mutants`
+    train's tip (DEL). [amended by OD-71 (E11-Q1)] A `story` job on three beds, on Node 24, within 3
+    minutes, and `mutants`
     only when a critical path changes (QA).
   - B-250 by 2026-12-20 (I4-U16): the integration session merges its first part (the URL rule,
     the masking version in the hashes) before that date; otherwise OD-36's fallback (B-032,
@@ -6063,12 +6104,15 @@ or an earlier entry disagrees, the entry here wins.
   2026-12-14.
 
 ### OD-67 — Decision epoch E7: P2 and P3 work moves from 0.9-internal to 0.9-preview
-- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry
+- **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-68
+  (E8-Q1: "0.9-internal keeps its P1 work" becomes OD-68's list; E8-Q2, E8-Q6: B-018, FIX-025,
+  FIX-040 and FIX-043 return at priority 1)
 - **Decision:**
   - The cut (E7-Q1): every open item of milestone 0.9-internal with priority 2 or 3 moves to
     milestone 0.9-preview. Items that are done keep their milestone. 0.9-internal keeps its P1
     work, and it also keeps the P2 items that a P1 item of 0.9-internal still depends on,
-    directly or through another item, so no P1 item waits for a later milestone.
+    directly or through another item, so no P1 item waits for a later milestone. [amended by OD-68
+    (E8-Q1)]
   - Moved (84 items):
     B-018, B-039, B-129, B-131, B-133, B-134, B-135, B-144, B-147, B-148, B-149, B-150, B-154,
     B-155, B-156, B-157, B-236, B-243, B-245, B-249, B-261, B-262, B-274, B-280, B-286, B-290,
@@ -6077,6 +6121,7 @@ or an earlier entry disagrees, the entry here wins.
     B-522, B-524, B-615, B-616, B-618, B-624, B-625, B-631, B-635, B-638, B-901, B-910, B-932,
     B-950, B-952, B-953, B-980, FIX-003, FIX-005, FIX-013, FIX-018, FIX-019, FIX-024, FIX-025,
     FIX-033, FIX-040, FIX-042, FIX-043, FIX-044, FIX-046, FIX-047, FIX-050.
+    [amended by OD-68 (E8-Q2, E8-Q6)]
   - Kept in 0.9-internal as dependencies of P1 work (14 items): B-230, B-242, B-244, B-292,
     B-294, B-303, B-318, B-419, B-442, B-627, B-628, B-636, B-637, B-959.
   - Only the milestone changes. Lane, priority, dependencies and specs stay as they are, and the
@@ -6504,7 +6549,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Amends:** OD-53 (I4-Q13: WRITE-UNRESOLVED-TABLE stays X only for a table the parameters
   name), OD-72 (E12-Q1: B-926's milestone), OD-39 (C17: NOTICE carries no AI-provenance
   statement), OD-71 (E11-Q1: a Windows test leg gets 25 minutes), OD-40 (a correction of its
-  Reason) and B-612 (the time window needs a lower bound). It
+  Reason), OD-63 (E3-Q2: A-001, the request for OD-02's written answer, is started now) and B-612
+  (the time window needs a lower bound). It
   answers OD-03's headline on OD-60's advice (I4-Q34) and decides B-932's open point. OD-52
   (I4-Q6) is not amended: its condition binds.
 - **Decision:**

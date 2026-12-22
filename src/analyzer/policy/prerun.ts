@@ -58,6 +58,13 @@ export interface PolicyFinding extends Finding {
    * there whose field the KB rules cannot read (FIX-155).
    */
   certain?: boolean;
+  /**
+   * KB-CHOICE-VALUE or KB-REFERENCE-LITERAL on a literal written as a field's stored value that the
+   * knowledge proves wrong: a choice's label, or text that is no sys_id in a reference (B-029). In
+   * write mode, while the knowledge is neither stale nor unverified, it blocks before any request,
+   * and nothing lowers it (it becomes `certain`); otherwise it stays a warning, also on stale knowledge.
+   */
+  writtenValue?: boolean;
 }
 
 /** The flags that unlock capabilities; the same shape is recorded in history (§7.4). */
@@ -260,13 +267,18 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     if (f.action !== "warn") continue;
     if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule)) escalate(f, "fix");
     else if (writeMode && (KB_WRITE_REFUSAL.has(f.rule) || (f.certain === true && KB_CERTAIN_WRITE_REFUSAL.has(f.rule)))) escalate(f, "fix");
-    else if (hasWriteTier && RUNTIME_FAILURE_CORR.has(f.rule)) escalate(f, "fix");
+    else if (writeMode && f.writtenValue === true && !context.knowledgeStale && !context.kbUnverified) {
+      // B-029: a label or a display value written as the stored value, on current knowledge.
+      escalate(f, "fix");
+      f.certain = true;
+    } else if (hasWriteTier && RUNTIME_FAILURE_CORR.has(f.rule)) escalate(f, "fix");
   }
 
   // 3. Downgrades: knowledge findings that cannot be trusted become information (B-315),
-  // never on a protected instance, never a certain one, nor a --raw write refusal (B-253).
+  // never on a protected instance, never a certain one, nor a --raw write refusal (B-253). A
+  // label or a display value written as the stored value stays a warning (B-029).
   if ((context.knowledgeStale || context.kbUnverified) && !context.protected) {
-    for (const f of findings) if (f.rule.startsWith("KB-") && !f.certain && !f.never && !rawRefusal(f, context)) f.action = "info";
+    for (const f of findings) if (f.rule.startsWith("KB-") && !f.certain && !f.never && !f.writtenValue && !rawRefusal(f, context)) f.action = "info";
   }
 
   // 4. Inline suppressions, only for suppressible tier-R rules: never a certain finding or a

@@ -21,7 +21,7 @@ runtime.rows("incident");                              // current rows, for a gr
 
 | Export | What |
 |---|---|
-| `createRuntime({ seed, now, timeoutMs, es5Builtins, ecmaVersion })` | A fake instance. State (rows, properties, writes) lasts across runs. `now` fixes the clock (default 2026-01-02 03:04:05 UTC), `timeoutMs` (default 5000) stops a runaway script, `es5Builtins: false` keeps the ES2015+ built-ins, `ecmaVersion: 2021` compiles ES2021 syntax (default 5; the capability probe's tests, B-613). |
+| `createRuntime({ seed, now, timeoutMs, es5Builtins, ecmaVersion, glideQuery })` | A fake instance. State (rows, properties, writes) lasts across runs. `now` fixes the clock (default 2026-01-02 03:04:05 UTC), `timeoutMs` (default 5000) stops a runaway script, `es5Builtins: false` keeps the ES2015+ built-ins, `ecmaVersion: 2021` compiles ES2021 syntax (default 5; the capability probe's tests, B-613), `glideQuery: true` adds GlideQuery's writes (B-029). |
 | `runtime.run(script)` | Evaluates one posted script: `{ run, lines, output, writes, warnings, compileError?, error?, timedOut? }`. `lines` carry the `*** Script: ` prefix. |
 | `runtime.writes` | Every write so far, each with the `run` it happened in: `insert` (`values`), `update` (`changes: {field: {from, to}}`), `delete` (`values`), `setProperty` (`name`, `from`, `to`), `event` (`gs.eventQueue`). `workflow: false` marks `setWorkflow(false)`, `multiple: true` marks `updateMultiple`/`deleteMultiple`. |
 | `runtime.rows(table)`, `runtime.property(name)`, `runtime.runs` | Copies of the current rows (the table and its children), a property value, every evaluated script. |
@@ -62,6 +62,15 @@ runtime.rows("incident");                              // current rows, for a gr
   the first group only: a `MAX` without `setGroup(false)` is the smallest value. With
   `setGroup(false)`, or with only `COUNT` and no field, there is always one row (`COUNT` 0 when
   nothing matches).
+- **GlideQuery** (its writes only, B-029; only with `createRuntime({ glideQuery: true })`, so by
+  default the fake has no GlideQuery): `where` (two or three arguments), then `insert`,
+  `update` (the first row it selects) and `updateMultiple` (`{ rowCount }`), each given an object of
+  values by field; `insert` and `update` give an Optional (`isPresent`, `isEmpty`, `get`, `orElse`).
+  A field the table lacks, or a value of a choice field that is none of its stored values (a label,
+  say), throws and writes nothing, while GlideRecord stores such a value as it is given.
+  Provisional (verified: false): GlideQuery's check of a choice value, and `update` taking the first
+  row its conditions select (the platform may ask for a condition on the key), are not observed on an
+  instance.
 - **Also:** `GlideDateTime` (fixed clock), `GlideUpdateSet().get()`, `JSUtil.nil`/`notNil`.
   `Date` and `Math.random` are fixed too, so a run is deterministic.
 

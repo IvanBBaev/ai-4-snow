@@ -531,7 +531,9 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   // which reads the name it stopped at (FIX-308; `certain` marks it until it is stripped here).
   const stopped = new Set(visible.filter(isTypoBound).map((f) => f.message));
   const atBound = (f: Finding): boolean => f.rule === "CORR-UNDEFINED-VAR" && stopped.has(f.message);
-  const grouped = groupFindings(visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, ...finding }) => finding)).sort(
+  const grouped = groupFindings(
+    visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, writtenValue: _writtenValue, ...finding }) => finding),
+  ).sort(
     (a, b) =>
       (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
       Number(b.never === true) - Number(a.never === true) ||

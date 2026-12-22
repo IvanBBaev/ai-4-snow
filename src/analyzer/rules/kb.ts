@@ -35,6 +35,12 @@
 // (FIX-155). A field name with capitals is looked up in lower case: `Active` is reported against
 // `active` (FIX-010).
 //
+// A literal a write sets a plain field to (`setValue`, an assignment, the element's `setValue`, a
+// GlideMultipleUpdate's value, the objects GlideQuery writes) is judged by checkWriteValue (B-029):
+// a choice's label (KB-CHOICE-VALUE) or text that is no sys_id in a reference (KB-REFERENCE-LITERAL)
+// that the knowledge proves wrong is marked `writtenValue`, which the policy refuses in write mode
+// while the knowledge is current; a doubtful one, or a value that is neither a value nor a label, warns.
+//
 // A negated condition (`!=`, `NOT IN`, `NOT LIKE`, `DOES NOT CONTAIN`, and their encoded forms)
 // whose value the knowledge proves the field cannot hold (a value that is no sys_id, or cannot be
 // part of one, against a reference, a record's own sys_id or a document_id; a choice's label, or
@@ -151,6 +157,10 @@ interface FieldUse extends Use {
   caseOnly?: boolean;
   /** A field term of an encoded query written as a label: reported as KB-ENCODED-QUERY (FIX-034). */
   encoded?: true;
+  /** The literals a write may set the field to (B-029): `setValue`'s value, an assignment's, a GlideQuery object's. */
+  written?: string[];
+  /** An element's `setValue` the field's own use already checks (B-029): only its value is judged. */
+  valueOnly?: true;
 }
 
 const FIELD_PATH = /^[a-z0-9_]+(?:\.[a-z0-9_]+)*$/;
@@ -367,6 +377,8 @@ const MAYBE_KEYED_BY_NAME: ReadonlySet<string> = new Set(["sys_db_object"]);
  */
 const NAMED_SYS_IDS: ReadonlyArray<{ readonly id: string; readonly tables: readonly string[]; readonly whose: string }> = [
   { id: "global", tables: ["sys_package", "sys_scope"], whose: "the global scope's" },
+  // A domain-separated instance's global domain (B-029 review round 1).
+  { id: "global", tables: ["domain", "sys_domain"], whose: "the global domain's" },
 ];
 
 /** Field types whose column holds a whole number: no other text is stored in them. */
@@ -380,6 +392,101 @@ const NUMBER_TEXT = /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?\s*$/i;
  * a bulk write's negated condition stays a warning (FIX-095 review round 1).
  */
 export const MAX_CHOICE_TABLES = 2048;
+
+// ---------------------------------------------------------------------------------------
+// B-029: a literal written as a field's stored value
+
+/**
+ * What a literal written into a field as its stored value is, by the knowledge (B-029):
+ * - `label`: a label of the field's choices, written instead of `stored`, the value(s) it is the label of;
+ * - `display`: text that is no sys_id, written into a reference to `target`;
+ * - `unknown`: neither a stored value nor a label of the field's choices (`choices`, the table's list).
+ * `sure` (label and display): the knowledge proves the miss. A label is sure when it equals a label
+ * exactly and is no stored value of the table's list or of a child table's (whose rows the record
+ * may be), in any letter case or, in a whole-number field, as a number; text in a reference is
+ * sure unless the reference may hold names or a named sys_id (`global`), or it is a sys_id in
+ * capitals. `doubt` says why one is not sure. Undefined when the value may be stored as it is, the
+ * field has no choices and is no reference, or the knowledge does not know the field.
+ * The one place this check lives (OD-42): the change set's values reuse it.
+ */
+export type WriteValueCheck =
+  | { kind: "label"; sure: boolean; stored: string[]; doubt?: string }
+  | { kind: "display"; sure: boolean; target: string; doubt?: string }
+  | { kind: "unknown"; choices: ChoiceDef[] };
+
+export function checkWriteValue(table: string, field: string, value: string, schema: KnowledgeSchema): WriteValueCheck | undefined {
+  if (unchecked(value)) return undefined;
+  const def = schema.field(table, field);
+  if (!def) return undefined;
+  if (def.type.toLowerCase() === "reference") return writtenReference(def.reference, value, schema);
+  const choices = schema.choices(table, field);
+  if (!choices.length || choices.some((c) => c.value === value)) return undefined;
+  const lists = childChoiceLists(table, field, choices, schema);
+  const all = [choices, ...(lists ?? [])].flat();
+  if (all.some((c) => c.value === value)) return undefined;
+  const text = value.trim();
+  const exact = text === "" ? [] : choices.filter((c) => c.label.trim() === text);
+  const labelled = exact.length ? exact : choices.filter((c) => text !== "" && c.label.trim().toLowerCase() === text.toLowerCase());
+  if (!labelled.length) return { kind: "unknown", choices };
+  const stored = [...new Set(labelled.map((c) => c.value))];
+  const numeric = WHOLE_NUMBER_TYPES.has(def.type) && NUMBER_TEXT.test(value);
+  const doubt = !exact.length
+    ? "it equals a label only in other letter case"
+    : !lists
+      ? `${table} has more than ${MAX_CHOICE_TABLES} child tables, whose choices were not read`
+      : all.some((c) => c.value.toLowerCase() === value.toLowerCase())
+        ? "a stored value differs from it only in letter case"
+        : numeric && all.some((c) => NUMBER_TEXT.test(c.value) && Number(c.value) === Number(value))
+          ? "as a number it is a stored value"
+          : undefined;
+  return { kind: "label", sure: doubt === undefined, stored, ...(doubt ? { doubt } : {}) };
+}
+
+/** The child tables' choice lists of a field, by schema, table and field: read once a script (B-029 review round 1). */
+const childLists = new WeakMap<KnowledgeSchema, Map<string, ChoiceDef[][] | undefined>>();
+
+/**
+ * The choice lists of `table`'s child tables for `field` that `choices` (the table's own) is not:
+ * each list once, by the table it is stored on. Undefined past MAX_CHOICE_TABLES children.
+ */
+function childChoiceLists(table: string, field: string, choices: readonly ChoiceDef[], schema: KnowledgeSchema): ChoiceDef[][] | undefined {
+  let bySchema = childLists.get(schema);
+  if (!bySchema) childLists.set(schema, (bySchema = new Map()));
+  const key = `${table}\u0000${field}`;
+  if (bySchema.has(key)) return bySchema.get(key);
+  const below = schema.descendants(table);
+  let lists: ChoiceDef[][] | undefined;
+  if (below.length <= MAX_CHOICE_TABLES) {
+    const owners = new Set(choices.map((c) => c.table));
+    lists = [];
+    for (const child of below) {
+      const list = schema.choices(child, field);
+      const owner = list[0]?.table;
+      if (owner === undefined || owners.has(owner)) continue;
+      owners.add(owner);
+      lists.push(list);
+    }
+  }
+  bySchema.set(key, lists);
+  return lists;
+}
+
+/** A literal written into a reference to `target`: no finding for a sys_id or where the reference holds names. */
+function writtenReference(target: string, value: string, schema: KnowledgeSchema): WriteValueCheck | undefined {
+  if (SYS_ID.test(value) || KEYED_BY_NAME.has(target)) return undefined;
+  const ancestors = schema.ancestors(target);
+  const named = NAMED_SYS_IDS.find((n) => n.id === value.toLowerCase() && ancestors.some((t) => n.tables.includes(t)));
+  if (named && named.id === value) return undefined;
+  if (MAYBE_KEYED_BY_NAME.has(target) && schema.tableNames().some((t) => t === value)) return undefined;
+  const doubt = named
+    ? `in other letter case it is ${named.whose} sys_id '${named.id}'`
+    : /^[0-9a-f]{32}$/i.test(value)
+      ? "it is a sys_id in capitals"
+      : MAYBE_KEYED_BY_NAME.has(target)
+        ? `some references to ${target} hold a table's name`
+        : undefined;
+  return { kind: "display", sure: doubt === undefined, target, ...(doubt ? { doubt } : {}) };
+}
 
 // ---------------------------------------------------------------------------------------
 // FIX-095: the writes that reach a query's rows
@@ -813,7 +920,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     tables: string[],
     how: string,
     role: Role,
-    extra: { op?: string | undefined; value?: AnyNode | undefined; receiver?: AnyNode; open?: boolean } = {},
+    extra: { op?: string | undefined; value?: AnyNode | undefined; receiver?: AnyNode; open?: boolean; written?: AnyNode | undefined } = {},
   ): void => {
     if (!node) return;
     // Every literal the name may hold. One of several, or a name on a record whose table is not a
@@ -834,6 +941,8 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         const values = literals(extra.value, ctx, LIST_OPERATORS.has(op));
         if (values) Object.assign(use, { op, values });
       }
+      // B-029: the value `setValue` writes, on a plain name the call alone may hold.
+      if (extra.written && role === "write" && !possible) writtenInto(use, extra.written, ctx);
       if (role === "filter" && extra.receiver) {
         const binding = recordBindingKey(extra.receiver, ctx.scopes);
         if (binding !== undefined) use.binding = binding;
@@ -841,6 +950,22 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       }
       fieldUses.push(use);
     }
+  };
+
+  // B-029: the literals a write of a field sets it to, on a plain field name (no dot-walk, no
+  // label), when every value the analyzer reads is a literal.
+  const writtenInto = (use: FieldUse, value: AnyNode, ctx: WalkContext): void => {
+    if (!FIELD_PATH.test(use.path) || use.path.includes(".")) return;
+    const values = literals(value, ctx);
+    if (values?.length) use.written = values;
+  };
+
+  const elementWrite = (node: CallExpression, object: AnyNode, held: ValueSet, value: AnyNode, ctx: WalkContext): void => {
+    const [one] = held;
+    if (held.length !== 1 || one?.kind !== "Element" || one.table === null || one.doubted) return;
+    const use: FieldUse = { node, how: `${sourceName(object) || one.field}.setValue()`, tables: [one.table], path: one.field, role: "write", valueOnly: true };
+    writtenInto(use, value, ctx);
+    if (use.written) fieldUses.push(use);
   };
 
   // FIX-034: the labels of an encoded query, on any record, in every literal the query may hold. A
@@ -899,7 +1024,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     }
     const role = RECORD_FIELD_METHODS[method];
     if (role) {
-      field(ctx, args[0], tables, method, role, { receiver, open });
+      field(ctx, args[0], tables, method, role, { receiver, open, ...(method === "setValue" ? { written: args[1] } : {}) });
       return;
     }
     const aggregate = AGGREGATE_FIELD_METHODS[method];
@@ -940,8 +1065,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // A key with several values, or on a query whose table is not a literal, is read for its labels only (FIX-034).
       const possible = open || (held !== undefined && held.length > 1);
       for (const name of names)
-        if (labelAt(name) !== undefined || (!possible && FIELD_PATH.test(name)))
-          fieldUses.push({ node: key, how: `${method}() key '${name}'`, tables, path: name, role: "write" });
+        if (labelAt(name) !== undefined || (!possible && FIELD_PATH.test(name))) {
+          const use: FieldUse = { node: key, how: `${method}() key '${name}'`, tables, path: name, role: "write" };
+          if (!possible) writtenInto(use, property.value, ctx);
+          fieldUses.push(use);
+        }
     }
   };
 
@@ -1015,6 +1143,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     // that may also hold a value the analyzer cannot tell (`var gr = null`), is read for labels
     // only, and no check of it vouches for a table or a field (FIX-034).
     const receiver = ctx.valueOf(object);
+    // B-029: an element's setValue on an element the member walk does not see as one
+    // (`gr.getElement('state').setValue(v)`, `var e = gr.state; e.setValue(v)`).
+    if (method === "setValue" && object.type !== "MemberExpression" && first) elementWrite(node, object, receiver, first, ctx);
     const onRecord = receiverOf(receiver, "GR");
     if (onRecord) {
       const vouches = !onRecord.open && !onRecord.doubted;
@@ -1093,14 +1224,24 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     // (FIX-034); a read with capitals may be a method (FIX-010).
     const label = memberLabel(path, role);
     if (!label && (open || !FIELD_PATH.test(path.toLowerCase()))) return;
-    fieldUses.push({
+    const use: FieldUse = {
       node: node.property,
       how: sourceName(node) || path,
       tables,
       path,
       role,
       ...(path !== path.toLowerCase() && !label ? { caseOnly: true } : {}),
-    });
+    };
+    // B-029: the value a plain assignment writes (`gr.state = '7'`), and the element's `setValue` (`gr.state.setValue('7')`).
+    const call = ctx.ancestors[ctx.ancestors.length - 2];
+    const written =
+      parent?.type === "AssignmentExpression" && parent.left === node && parent.operator === "="
+        ? parent.right
+        : parent?.type === "MemberExpression" && staticPropertyName(parent) === "setValue" && call?.type === "CallExpression" && call.callee === parent
+          ? call.arguments[0]
+          : undefined;
+    if (!open && written && written.type !== "SpreadElement") writtenInto(use, written, ctx);
+    fieldUses.push(use);
   };
 
   // FIX-095: the writes that may reach a query's rows and the places where a record steps through
@@ -1427,6 +1568,8 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           schemaRef?: PolicyFinding["schemaRef"];
           /** `block`: blocks whatever the flags (B-253); `warn`: a warning that --write refuses (FIX-008, FIX-095). Nothing lowers either. */
           certain?: "block" | "warn";
+          /** A label or a display value written as the stored value (B-029): the policy refuses it in write mode on current knowledge. */
+          writtenValue?: true;
         } = {},
       ): void => {
         const line = use.node.loc!.start.line;
@@ -1440,6 +1583,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         if (more.confidence) finding.confidence = more.confidence;
         if (more.binding !== undefined) finding.binding = more.binding;
         if (more.schemaRef) finding.schemaRef = more.schemaRef;
+        if (more.writtenValue) finding.writtenValue = true;
         if (more.certain) {
           if (more.certain === "block") finding.action = "block";
           finding.certain = true;
@@ -1944,12 +2088,70 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         }
       };
 
+      // B-029: a literal a write sets a field to, judged by checkWriteValue. A sure label or display
+      // value is marked `writtenValue`: the policy refuses it in write mode while the knowledge is
+      // current (prerun.ts); one the knowledge does not prove, and a value that is neither a value
+      // nor a label, warn.
+      const checkWritten = (use: FieldUse, table: string, def: FieldDef): void => {
+        for (const value of use.written ?? []) {
+          const found = checkWriteValue(table, def.field, value, schema);
+          if (!found) continue;
+          const doubt = found.kind !== "unknown" && found.doubt ? ` It may be stored as it is: ${found.doubt}.` : "";
+          const sure = found.kind !== "unknown" && found.sure ? { writtenValue: true as const } : { confidence: "medium" as const };
+          if (found.kind === "label") {
+            const stored = found.stored.map((v) => `'${v}'`).join(" or ");
+            report(
+              "KB-CHOICE-VALUE",
+              use,
+              `${use.how}: '${value}' is the label of a choice of ${table}.${def.field}, not its stored value ${stored}, so the write does not set that choice.${doubt}`,
+              { suggestions: found.stored, fix: `Write the stored value ${stored}.`, ...sure },
+            );
+          } else if (found.kind === "display") {
+            report(
+              "KB-REFERENCE-LITERAL",
+              use,
+              `${use.how}: ${def.field} is a reference to ${found.target}, which stores a sys_id; '${value}' is not one, so the write points ${def.field} at no record.${doubt}`,
+              {
+                fix: `Write the sys_id of the ${found.target} record, or set it with setDisplayValue('${def.field}', …) on a GlideRecord, which looks the record up by its display value.`,
+                ...sure,
+              },
+            );
+          } else {
+            const listed = found.choices
+              .slice(0, 6)
+              .map((c) => `${c.value} (${c.label})`)
+              .join(", ");
+            report(
+              "KB-CHOICE-VALUE",
+              use,
+              `${use.how}: '${value}' is neither a choice value nor a label of ${table}.${def.field} in the knowledge (${built}).`,
+              {
+                suggestions: suggest(
+                  value,
+                  found.choices.map((c) => ({ name: c.value, label: c.label })),
+                  { spellingFrom: CHOICE_SPELLING },
+                ),
+                fix: `Write a stored value: ${listed}${found.choices.length > 6 ? ", …" : ""}.`,
+                confidence: "medium",
+              },
+            );
+          }
+        }
+      };
+
       const checkField = (use: FieldUse): void => {
         if (!use.caseOnly && labelAt(use.path) !== undefined) return;
         const results = use.tables.map((table) => resolve(table, use.path, use.node));
         const ok = results.find((r): r is Extract<Resolution, { ok: true }> => r.ok);
+        if (use.valueOnly) {
+          if (ok?.field) checkWritten(use, ok.table, ok.field);
+          return;
+        }
         if (ok) {
-          if (use.tables.length === 1 && ok.field) checkValues(use, ok.table, ok.field);
+          if (use.tables.length === 1 && ok.field) {
+            if (use.written) checkWritten(use, ok.table, ok.field);
+            else checkValues(use, ok.table, ok.field);
+          }
           return;
         }
         // No table the record may be on has the name: it is reported and checked on every one of

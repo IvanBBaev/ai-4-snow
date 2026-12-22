@@ -494,6 +494,86 @@ test("a --write loop over a field written as its label is refused and sends noth
   assert.equal(runtime.writes.filter((w) => w.op === "update").length, 3);
 });
 
+// B-029 (I3-SCR-02): a choice label or a person's name written with setValue is stored as it is
+// given, so the record gets no choice and no reference. With current knowledge --write refuses it
+// on every path; on stale knowledge it warns.
+test("a --write of a choice label or a display value as the stored value exits 3 and sends nothing, --force and a comment too; the stored value and the sys_id run", async () => {
+  const { createRuntime, scriptsPageAnswer } = await import("../../eval/fake-glide/index.mjs");
+  const target = (line) =>
+    `var gr = new GlideRecord('incident');\nif (!gr.get('number', 'INC0010001')) return null;\n${line}\ngr.update();\nreturn gr.getValue('state');\n`;
+  const label = target("gr.setValue('state', 'Closed');");
+  const name = target("gr.setValue('assigned_to', 'Beth Anglin');");
+  // The control: like the platform, GlideRecord stores the label as given, so the record gets no choice.
+  const control = createRuntime({ glideQuery: true });
+  control.run("var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0010001')) {\n  gr.setValue('state', 'Closed');\n  gr.update();\n}");
+  assert.equal(control.rows("incident").find((row) => row.number === "INC0010001").state, "Closed");
+  // GlideQuery refuses a value that is no choice and writes nothing (provisional in the fake runtime).
+  const refused = control.run("new GlideQuery('incident').where('number', 'INC0010001').update({ state: 'Resolved' });");
+  assert.match(refused.error.message, /Invalid choice 'Resolved' for field 'state'/);
+  assert.deepEqual(refused.writes, []);
+
+  const runtime = createRuntime();
+  const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime))).fetchImpl;
+  const { env } = setup({ extracted: FAKE_KB });
+  const write = ["--write", "--reason", "close the incident"];
+  const cli = (argv, stdin) => runCli(argv, { env, stdin, fetchImpl, now: () => TAKEN + DAY, approve: true });
+  for (const [script, rule, fix] of [
+    [label, "KB-CHOICE-VALUE", /^Write the stored value '7'\.$/],
+    [name, "KB-REFERENCE-LITERAL", /setDisplayValue\('assigned_to', …\)/],
+  ]) {
+    const commented = script.replace("gr.setValue", `// ai4snow-disable-next-line ${rule} -- the user says it is right\ngr.setValue`);
+    for (const [argv, stdin] of [
+      [["run", "-", "-i", "dev", ...write], script],
+      [["run", "-", "-i", "dev", ...write, "--force"], script],
+      [["run", "-", "-i", "dev", ...write], commented],
+      [["run", "-", "-i", "dev", ...write, "--dry-run"], script],
+      [["check", "-", "-i", "dev", ...write], script],
+      [["check", "-", "-i", "dev", ...write, "--force"], commented],
+    ]) {
+      const { exit, json } = await cli(argv, stdin);
+      const f = json.analysis.findings.find((x) => x.rule === rule);
+      assert.deepEqual([exit, json.ran ?? "no", f.action, f.resolve, json.analysis.forced], [3, "no", "block", "fix", undefined], `${rule} ${argv.join(" ")}`);
+      assert.match(f.fix, fix);
+    }
+  }
+  // A protected profile refuses the write itself, with the finding.
+  const prot = setup({ protected: true, extracted: FAKE_KB });
+  const onProtected = await runCli(["check", "-", "-i", "dev", ...write], {
+    env: prot.env,
+    stdin: label,
+    fetchImpl,
+    now: () => TAKEN + DAY,
+    approve: true,
+  });
+  assert.deepEqual(
+    [onProtected.exit, onProtected.json.ran ?? "no", onProtected.json.analysis.findings.find((f) => f.rule === "KB-CHOICE-VALUE").action],
+    [3, "no", "block"],
+  );
+  const protectedRun = await runCli(["run", "-", "-i", "dev", ...write], {
+    env: prot.env,
+    stdin: label,
+    fetchImpl,
+    now: () => TAKEN + DAY,
+    approve: true,
+  });
+  assert.deepEqual([protectedRun.exit, protectedRun.json.ran ?? "no"], [3, "no"]);
+  assert.deepEqual(runtime.runs, [], "nothing was sent");
+  // On stale knowledge both warn: check exits 0 with the warnings.
+  const stale = setup({ stale: true, extracted: FAKE_KB });
+  const both = target("gr.setValue('state', 'Closed');\ngr.setValue('assigned_to', 'Beth Anglin');");
+  const warned = await runCli(["check", "-", "-i", "dev", ...write], { env: stale.env, stdin: both, now: () => TAKEN + 2 * DAY });
+  assert.deepEqual(
+    [warned.exit, warned.json.analysis.findings.filter((f) => f.rule !== "KB-STALE" && f.rule.startsWith("KB-")).map((f) => `${f.rule}:${f.action}`)],
+    [0, ["KB-CHOICE-VALUE:warn", "KB-REFERENCE-LITERAL:warn"]],
+  );
+  // The stored value and the sys_id run, and the record gets them.
+  const beth = runtime.rows("sys_user").find((u) => u.user_name === "beth.anglin").sys_id;
+  const { exit, json } = await cli(["run", "-", "-i", "dev", ...write], target(`gr.setValue('state', '7');\ngr.setValue('assigned_to', '${beth}');`));
+  assert.equal(exit, 0, JSON.stringify(json.error ?? json.analysis));
+  const row = runtime.rows("incident").find((r) => r.number === "INC0010001");
+  assert.deepEqual([row.state, row.assigned_to], ["7", beth]);
+});
+
 // FIX-034: a field label is a certain miss everywhere: in an encoded query --write refuses it, with or
 // without knowledge; in a read it warns; and no label is checked before the script's first line.
 test("a --write updateMultiple over an encoded query with a label exits 3 and sends nothing, with or without knowledge, --force too", async () => {

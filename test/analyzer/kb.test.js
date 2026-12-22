@@ -121,6 +121,245 @@ test("choice labels suggest the stored value; references suggest the display fie
   assert.deepEqual([ref.rule, ref.suggestions], ["KB-REFERENCE-LITERAL", ["caller_id.name"]]);
 });
 
+// B-029 (I3-SCR-02): a choice label or a display value written as the stored value is stored as
+// it is given, so the record gets no choice and no reference. In write mode, on current knowledge,
+// it blocks before any request, and neither --force nor a suppression comment lowers it; on stale
+// or unverified knowledge, and in a script that writes nothing, it warns.
+const written = (line) => `var gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0010001')) {\n  ${line}\n  gr.update();\n}`;
+const writeFindings = (verdict) => kbFindings(verdict.findings).filter((f) => f.rule !== "KB-STALE");
+
+test("B-029: with current knowledge and --write, a label written into a choice field or a name into a reference blocks with the fix; the stored value and a sys_id pass", () => {
+  const label = judge(written("gr.setValue('state', 'Closed');"), writing());
+  const [choice] = writeFindings(label);
+  assert.deepEqual(
+    [label.decision, choice.rule, choice.action, choice.resolve, choice.line, choice.suggestions],
+    ["block", "KB-CHOICE-VALUE", "block", "fix", 3, ["7"]],
+  );
+  assert.equal(choice.fix, "Write the stored value '7'.");
+  assert.match(choice.message, /'Closed' is the label of a choice of incident\.state, not its stored value '7'/);
+  const name = judge(written("gr.assigned_to = 'Beth Anglin';"), writing());
+  const [ref] = writeFindings(name);
+  assert.deepEqual([name.decision, ref.rule, ref.action, ref.resolve], ["block", "KB-REFERENCE-LITERAL", "block", "fix"]);
+  assert.match(ref.fix, /setDisplayValue\('assigned_to', …\)/);
+  assert.match(ref.fix, /sys_id of the sys_user record/);
+  for (const line of [
+    "gr.setValue('state', '7');",
+    "gr.state = 7;",
+    "gr.assigned_to = '681ccaf9c0a8016400b98a06818d57c7';",
+    "gr.setDisplayValue('state', 'Closed');",
+  ]) {
+    const verdict = judge(written(line), writing());
+    assert.deepEqual([verdict.decision === "block", writeFindings(verdict)], [false, []], line);
+  }
+  // Each form of the write, and every flag or comment that lowers other KB findings.
+  for (const line of [
+    "gr.state = 'Closed';",
+    "gr['state'] = 'Closed';",
+    "gr['st' + 'ate'] = 'Clo' + 'sed';",
+    "gr.state.setValue('Closed');",
+    "var v = 'Closed';\n  gr.setValue('state', v);",
+    "var g = gr;\n  g.state = 'Closed';",
+    "gr.state = A4S.params.x ? 'Closed' : '7';",
+    "gr.getElement('state').setValue('Closed');",
+    "var e = gr.state;\n  e.setValue('Closed');",
+    "var e = gr.getElement('state');\n  e.setValue('Closed');",
+  ]) {
+    for (const over of [{}, { force: true }]) {
+      const verdict = judge(written(line), writing(over));
+      assert.deepEqual(
+        [verdict.decision, writeFindings(verdict).map((f) => `${f.rule}:${f.action}`)],
+        ["block", ["KB-CHOICE-VALUE:block"]],
+        `${line} ${JSON.stringify(over)}`,
+      );
+    }
+  }
+  for (const comment of [
+    "// ai4snow-disable-file KB-CHOICE-VALUE -- the user says it is right\n",
+    "// ai4snow-disable-next-line KB-REFERENCE-LITERAL -- it is right\n",
+  ]) {
+    const script = comment + written("gr.setValue('state', 'Closed');").replace("gr.setValue", "gr.assigned_to = 'admin';\n  gr.setValue");
+    const verdict = judge(
+      comment.includes("next-line") ? script.replace(comment, "").replace("  gr.assigned_to", `  ${comment}  gr.assigned_to`) : script,
+      writing(),
+    );
+    assert.equal(verdict.decision, "block", comment);
+    assert.deepEqual(
+      writeFindings(verdict).map((f) => f.action),
+      ["block", "block"],
+      comment,
+    );
+  }
+  // Write mode without --write: a write the analyzer found (B-255).
+  const unflagged = judge(written("gr.setValue('state', 'Closed');"));
+  assert.deepEqual(
+    writeFindings(unflagged).map((f) => `${f.rule}:${f.action}`),
+    ["KB-CHOICE-VALUE:block"],
+  );
+});
+
+test("B-029: the objects GlideQuery writes, a new record's fields and a GlideMultipleUpdate's value block in write mode too", () => {
+  for (const script of [
+    "new GlideQuery('incident').insert({ state: 'Closed', assigned_to: 'Beth Anglin' });",
+    "new GlideQuery('incident').where('sys_id', '0a52d3dcd7011200f2d224837e6103f2').update({ 'state': 'Closed', assigned_to: 'Beth Anglin' });",
+    "new GlideQuery('incident').where('active', true).updateMultiple({ state: 'Closed', assigned_to: 'Beth Anglin' });",
+    "var gr = new GlideRecord('incident');\ngr.initialize();\ngr.state = 'Closed';\ngr.assigned_to = 'Beth Anglin';\ngr.insert();",
+    "var gr = new GlideRecord('incident');\ngr.newRecord();\ngr.setValue('state', 'Closed');\ngr.setValue('assigned_to', 'Beth Anglin');\ngr.insert();",
+    "var m = new GlideMultipleUpdate('incident');\nm.addQuery('active', true);\nm.setValue('state', 'Closed');\nm.setValue('assigned_to', 'Beth Anglin');\nm.execute();",
+  ]) {
+    const verdict = judge(script, writing({ allow: ["WRITE-UNFILTERED-BULK"] }));
+    assert.deepEqual(
+      [verdict.decision, writeFindings(verdict).map((f) => `${f.rule}:${f.action}`)],
+      ["block", ["KB-CHOICE-VALUE:block", "KB-REFERENCE-LITERAL:block"]],
+      script,
+    );
+  }
+});
+
+test("B-029: on stale or unverified knowledge, and in a script that writes nothing, both warn; a value that is neither a value nor a label warns with medium confidence", () => {
+  const script = written("gr.setValue('state', 'Closed');\n  gr.assigned_to = 'Beth Anglin';");
+  for (const options of [
+    { ...writing(), stale: "build changed" },
+    { ...writing(), context: { kbUnverified: true } },
+  ]) {
+    const verdict = judge(script, options);
+    assert.deepEqual(
+      writeFindings(verdict).map((f) => `${f.rule}:${f.action}`),
+      ["KB-CHOICE-VALUE:warn", "KB-REFERENCE-LITERAL:warn"],
+      JSON.stringify(options),
+    );
+    assert.notEqual(verdict.decision, "block");
+  }
+  const unwritten = judge("var gr = new GlideRecord('incident');\ngr.initialize();\ngr.setValue('state', 'Closed');\nreturn gr.getValue('state');");
+  assert.deepEqual([unwritten.decision, writeFindings(unwritten).map((f) => `${f.rule}:${f.action}`)], ["warn", ["KB-CHOICE-VALUE:warn"]]);
+  const neither = judge(written("gr.category = 'banana';"), writing());
+  const [f] = writeFindings(neither);
+  assert.deepEqual([neither.decision, f.rule, f.action, f.confidence], ["warn", "KB-CHOICE-VALUE", "warn", "medium"]);
+  assert.match(f.message, /'banana' is neither a choice value nor a label of incident\.category/);
+  assert.match(f.fix, /^Write a stored value: inquiry \(Inquiry \/ Help\), software/);
+  // Stale knowledge lowers the medium one to information, as every uncertain KB finding (B-315).
+  assert.deepEqual(
+    writeFindings(judge(written("gr.category = 'banana';"), { ...writing(), stale: "build changed" })).map((f) => f.action),
+    ["info"],
+  );
+});
+
+test("B-029: a label or a name the knowledge does not prove wrong warns and says why", () => {
+  for (const [script, said] of [
+    [written("gr.state = 'closed';"), /It may be stored as it is: it equals a label only in other letter case\./],
+    [written("gr.assigned_to = '681CCAF9C0A8016400B98A06818D57C7';"), /It may be stored as it is: it is a sys_id in capitals\./],
+    [
+      "var s = new GlideRecord('sys_script_include');\nif (s.get('8a4dde73c6112278017a6a4baf547aa7')) {\n  s.sys_scope = 'GLOBAL';\n  s.update();\n}",
+      /in other letter case it is the global scope's sys_id 'global'/,
+    ],
+    [
+      "var t = new GlideRecord('sys_db_object');\nif (t.get('8a4dde73c6112278017a6a4baf547aa7')) {\n  t.super_class = 'Task';\n  t.update();\n}",
+      /some references to sys_db_object hold a table's name/,
+    ],
+  ]) {
+    const found = writeFindings(judge(script, writing()));
+    assert.deepEqual(
+      found.map((f) => `${f.action}/${f.confidence}`),
+      ["warn/medium"],
+      script,
+    );
+    assert.match(found[0].message, said, script);
+  }
+  // A record of task may be an incident: a label of incident's list is no proven label of task's.
+  const parent = judge("var t = new GlideRecord('task');\nif (t.get('number', 'INC0010001')) {\n  t.state = 'Closed';\n  t.update();\n}", writing());
+  assert.deepEqual(
+    writeFindings(parent).map((f) => `${f.action}/${f.confidence}`),
+    ["warn/medium"],
+  );
+  // A table name and a table keyed by name are no finding.
+  for (const script of [
+    "var t = new GlideRecord('sys_db_object');\nif (t.get('8a4dde73c6112278017a6a4baf547aa7')) {\n  t.super_class = 'task';\n  t.update();\n}",
+    "var d = new GlideRecord('sys_dictionary');\nif (d.get('8a4dde73c6112278017a6a4baf547aa7')) {\n  d.internal_type = 'string';\n  d.update();\n}",
+  ])
+    assert.deepEqual(writeFindings(judge(script, writing())), [], script);
+});
+
+test("B-029: past MAX_CHOICE_TABLES child tables a label is not proven, so it warns", () => {
+  const wide = (n) => {
+    const schema = Object.create(knowledge.schema);
+    schema.descendants = (table) => (table === "incident" ? Array.from({ length: n }, (_, i) => `x_kg_child_${i}`) : knowledge.schema.descendants(table));
+    return { schema, build: knowledge.build };
+  };
+  const found = (n) =>
+    writeFindings(
+      judgeScript(written("gr.state = 'Closed';"), {
+        flags: flags({ write: true, reason: "r" }),
+        context: { protected: false },
+        includeInfo: true,
+        all: true,
+        knowledge: wide(n),
+      }),
+    );
+  assert.deepEqual(
+    found(kbRule.MAX_CHOICE_TABLES).map((f) => f.action),
+    ["block"],
+  );
+  const past = found(kbRule.MAX_CHOICE_TABLES + 1);
+  assert.deepEqual(
+    past.map((f) => f.action),
+    ["warn"],
+  );
+  assert.match(past[0].message, new RegExp(`incident has more than ${kbRule.MAX_CHOICE_TABLES} child tables, whose choices were not read`));
+});
+
+test("B-029: checkWriteValue is the one check of a written value (OD-42: the change set reuses it)", () => {
+  const check = (table, field, value) => kbRule.checkWriteValue(table, field, value, knowledge.schema);
+  assert.deepEqual(check("incident", "state", "Closed"), { kind: "label", sure: true, stored: ["7"] });
+  assert.deepEqual(check("incident", "state", "closed"), { kind: "label", sure: false, stored: ["7"], doubt: "it equals a label only in other letter case" });
+  assert.deepEqual(check("incident", "assigned_to", "Beth Anglin"), { kind: "display", sure: true, target: "sys_user" });
+  assert.equal(check("incident", "category", "banana").kind, "unknown");
+  for (const [table, field, value] of [
+    ["incident", "state", "7"],
+    ["incident", "state", ""],
+    ["incident", "state", "NULL"],
+    ["incident", "state", "javascript:gs.getProperty('x')"],
+    ["incident", "assigned_to", "681ccaf9c0a8016400b98a06818d57c7"],
+    ["incident", "short_description", "Closed"],
+    ["incident", "u_nothing", "Closed"],
+    ["sys_dictionary", "internal_type", "string"],
+    ["sys_script_include", "sys_scope", "global"],
+  ])
+    assert.equal(check(table, field, value), undefined, `${table}.${field}=${value}`);
+});
+
+// Forms B-029 leaves open: the record's table or the value is not known where the write is.
+const WRITE_VALUE_GAPS = [
+  [
+    "a record handed to the script's function",
+    "function close(r) {\n  r.state = 'Closed';\n  r.update();\n}\nvar gr = new GlideRecord('incident');\nif (gr.get('number', 'INC0010001')) close(gr);",
+    "a parameter's record has no literal table",
+  ],
+  ["a value read from another record", written("gr.state = A4S.params.label;"), "a value the analyzer cannot read is not checked"],
+  ["a dot-walked write", written("gr.caller_id.name = 'x';"), "a write through a reference is not checked"],
+  [
+    "a computed name with several values",
+    written("gr[A4S.params.x ? 'state' : 'category'] = 'Closed';"),
+    "a name that may be several fields is read for labels only",
+  ],
+  ["the fields applyEncodedQuery sets", written("gr.applyEncodedQuery('state=Closed');"), "an encoded query's written values are not read"],
+  ["a value in an array", written("gr.setValue('state', ['Closed']);"), "only a string or a number is a literal value"],
+  [
+    "a value built by a method",
+    written("gr.state = ['Clo', 'sed'].join('');\n  gr.category = 'Soft'.concat('ware');\n  gr.assigned_to = String.fromCharCode(97, 100, 109, 105, 110);"),
+    "the value model does not evaluate join, concat or fromCharCode",
+  ],
+  [
+    "setValue called through call",
+    written("gr.setValue.call(gr, 'state', 'Closed');"),
+    "a method called through call or apply is not read as a write of its field",
+  ],
+];
+for (const [name, script, why] of WRITE_VALUE_GAPS) {
+  test(`known gap of B-029 (not refused): ${name}`, () => {
+    const verdict = judge(script, writing());
+    assert.ok(!writeFindings(verdict).some((f) => f.action === "block"), why);
+  });
+}
+
 // FIX-012 (RETRO-718692b, findings 4 and 5): SKILL tells the agent to use `suggestions`. The name
 // in other letter case comes first, a short choice code gets no guess at another code, and the
 // message says what a negated condition does.
@@ -549,7 +788,7 @@ test("FIX-095: a read and a single-row write keep today's verdict; a write in a 
   assert.deepEqual([listed.decision, kb(listed)], ["warn", ["KB-REFERENCE-LITERAL:warn@2"]]);
   // Another query's writes do not reach this one's rows.
   const other =
-    "var p = new GlideRecord('problem');\np.addQuery('active', true);\np.query();\nwhile (p.next()) {\n  p.setValue('state', 4);\n  p.update();\n}\n";
+    "var p = new GlideRecord('problem');\np.addQuery('active', true);\np.query();\nwhile (p.next()) {\n  p.setValue('state', 3);\n  p.update();\n}\n";
   const apart = judge(`${query}${other}var n = new GlideRecord('task');\nn.addQuery('active', false);\nn.deleteMultiple();\nreturn gr.next();`, writing());
   assert.deepEqual([apart.decision, kb(apart)], ["warn", ["KB-REFERENCE-LITERAL:warn@2"]]);
   for (const loop of ["while (gr.next()) gr.deleteRecord();", "while (gr.next()) A4S.mustUpdate(gr);"]) {
@@ -1991,6 +2230,21 @@ test("the negative corpus stays free of blocks with knowledge, normal or protect
         `${name}, protected: ${isProtected}`,
       );
     }
+  }
+});
+
+test("B-029: the negative corpus in write mode gets no finding of a written value", () => {
+  for (const { name, text } of corpus) {
+    const verdict = judge(text, writing());
+    assert.deepEqual(
+      verdict.findings
+        .filter(
+          (f) => (f.rule === "KB-CHOICE-VALUE" || f.rule === "KB-REFERENCE-LITERAL") && /the write |is neither a choice value nor a label/.test(f.message),
+        )
+        .map((f) => `${f.rule}@${f.line}`),
+      [],
+      name,
+    );
   }
 });
 

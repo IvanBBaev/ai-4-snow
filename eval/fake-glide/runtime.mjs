@@ -89,9 +89,10 @@ const SETUP = `(function (global, now, es5Only, check) {
  * A fake instance. Options: `seed` (default seed.json), `now` (epoch ms of the
  * fixed clock), `timeoutMs` (a run that takes longer is stopped), `es5Builtins`
  * (false keeps the ES2015+ built-ins), `ecmaVersion` (the syntax that compiles; default 5, as
- * Rhino's global scope; 2021 plays an instance whose global scope accepts ES2021, B-613).
+ * Rhino's global scope; 2021 plays an instance whose global scope accepts ES2021, B-613),
+ * `glideQuery` (true adds GlideQuery's writes, B-029; by default there is no GlideQuery).
  */
-export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs = 5000, es5Builtins = true, ecmaVersion = 5 } = {}) {
+export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs = 5000, es5Builtins = true, ecmaVersion = 5, glideQuery = false } = {}) {
   const db = new Database(seed, { now });
   const runs = [];
   // B-905: the next run's hang (hangAfter), the run that hangs now and its waiting POSTs, and a locked account.
@@ -168,7 +169,9 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
     vm.runInContext(SETUP, context)(vm.runInContext("this", context), db.now, es5Builtins, check);
     const realm = vm.runInContext("({ Error: Error, TypeError: TypeError, Array: Array })", context);
     const api = createGlideApi({ db, realm, warnings: result.warnings, print: (text) => result.lines.push(PRINT_PREFIX + text) });
-    Object.assign(context, api);
+    // GlideQuery's writes only where the runtime asks for them (B-029): by default the fake has no GlideQuery, as tests rely on.
+    const { GlideQuery, ...rest } = api;
+    Object.assign(context, glideQuery ? api : rest);
     try {
       new vm.Script(script, { filename: "script" }).runInContext(context, { timeout: timeoutMs });
     } catch (error) {

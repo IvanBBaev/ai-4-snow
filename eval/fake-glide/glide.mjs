@@ -490,6 +490,65 @@ export function createGlideApi({ db, print, realm, warnings }) {
     });
   }
 
+  // --- GlideQuery (its writes only, B-029) ----------------------------------
+
+  // `where`, then `insert`, `update` (the first row it selects) and `updateMultiple`, each given an
+  // object of values by field. GlideQuery checks the values before it writes: a field the table
+  // lacks, or a value of a choice field that is none of its stored values (a label, say), throws
+  // and writes nothing. Provisional: not verified on an instance (verified: false).
+  function GlideQuery(table) {
+    if (!(this instanceof GlideQuery)) return new GlideQuery(table);
+    const s = { table: String(table ?? ""), query: new Query() };
+    // A condition's field may be dot-walked (`caller_id.name`): its first segment is checked.
+    const named = (field) => {
+      if (!db.field(s.table, String(field).split(".")[0])) fail(`Unknown field '${field}' in table '${s.table}'`);
+      return String(field);
+    };
+    const checked = (values) => {
+      if (!db.hasTable(s.table)) fail(`Unknown table '${s.table}'`);
+      const out = {};
+      for (const [field, raw] of Object.entries(values ?? {})) {
+        if (field.includes(".")) fail(`A dot-walked field '${field}' cannot be written`);
+        const def = db.field(s.table, named(field));
+        const value = canon(s.table, field, toValue(raw));
+        if (def.choices && value !== "" && !Object.hasOwn(def.choices, value)) fail(`Invalid choice '${value}' for field '${field}' in table '${s.table}'`);
+        out[field] = value;
+      }
+      return out;
+    };
+    const optional = (row) => ({
+      isPresent: () => Boolean(row),
+      isEmpty: () => !row,
+      get: () => (row ? { ...row } : fail("Optional is empty")),
+      orElse: (other) => (row ? { ...row } : other),
+    });
+    const self = this;
+    this.where = function where(field, op, value) {
+      const two = arguments.length === 2;
+      const operator = two ? "=" : normaliseOperator(op);
+      if (!operator) fail(`Unknown operator ${op}`);
+      s.query.and({ field: named(field), op: operator, value: toValue(two ? op : value) });
+      return self;
+    };
+    this.insert = (values) => {
+      const row = db.insert(s.table, checked(values));
+      if (db.lastError) fail(db.lastError);
+      return optional(row);
+    };
+    this.update = (values) => {
+      const changes = checked(values);
+      const [row] = matching(s);
+      return optional(row ? db.update(row, changes) : undefined);
+    };
+    this.updateMultiple = (values) => {
+      const changes = checked(values);
+      const rows = matching(s);
+      for (const row of rows) db.update(row, { ...changes }, { multiple: true });
+      return { rowCount: rows.length };
+    };
+  }
+  Object.defineProperty(GlideQuery.prototype, Symbol.toStringTag, { value: "GlideQuery" });
+
   // --- GlideAggregate -------------------------------------------------------
 
   // Grouping follows the platform's API reference: an aggregate's field is "the field to group
@@ -777,5 +836,5 @@ export function createGlideApi({ db, print, realm, warnings }) {
     };
   }
 
-  return { gs, GlideRecord, GlideAggregate, GlideElement, GlideDateTime, GlideUpdateSet, JSUtil, TableUtils, ...domainApi };
+  return { gs, GlideRecord, GlideAggregate, GlideQuery, GlideElement, GlideDateTime, GlideUpdateSet, JSUtil, TableUtils, ...domainApi };
 }

@@ -1027,7 +1027,16 @@ do not stop the run; they come back in `analysis`.
   in any loop around a step of its record, around a call of a function that steps it, or in a
   function its stream calls per row, also through the script's functions; a write whose record
   the analyzer cannot tell, or one beside a step or callback it cannot place, counts) its
-  `KB-REFERENCE-LITERAL` or `KB-CHOICE-VALUE` is certain in the same way (FIX-095). A member of a
+  `KB-REFERENCE-LITERAL` or `KB-CHOICE-VALUE` is certain in the same way (FIX-095). A literal written as a field's stored value
+  (`setValue(f, v)`, `gr.f = v`, the element's `setValue`, also on `getElement(f)` and on an element
+  kept in a variable, a `GlideMultipleUpdate`'s value, the
+  objects GlideQuery's `insert`, `update` and `updateMultiple` write) is checked too (B-029): a choice's
+  label (`KB-CHOICE-VALUE`, whose fix names the stored value) and text that is no sys_id in a reference
+  (`KB-REFERENCE-LITERAL`, whose fix names the sys_id or `setDisplayValue`), but in a reference keyed by
+  name, are refused in write mode while the knowledge is current, and neither `--force` nor a
+  suppression comment lowers that; a value that is neither a value nor a label of the field warns
+  (medium confidence), as does one the knowledge does not prove wrong (a label in other letter case, a
+  sys_id in capitals); on stale knowledge both warn. SECURITY.md lists the forms it does not read. A member of a
   record taken under a key the analyzer cannot read (`gr[name]`) counts as a write only in a script
   with a write it cannot rule out, so a read keeps its verdict. A bulk write also reaches the
   query's rows where its own rows are selected by values read from them, or by values the analyzer

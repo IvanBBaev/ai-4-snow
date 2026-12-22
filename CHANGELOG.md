@@ -12,6 +12,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- A choice label or a display value written as a field's stored value (`setValue`, an assignment, the
+  element's `setValue`, also on `getElement(f)` or an element kept in a variable, a `GlideMultipleUpdate`'s value, the objects GlideQuery writes) is refused in
+  write mode while the knowledge is current (B-029): `KB-CHOICE-VALUE` names the stored value,
+  `KB-REFERENCE-LITERAL` the sys_id or `setDisplayValue`; neither `--force` nor a suppression comment
+  lowers it, and on stale knowledge it warns. A value that is neither a value nor a label warns.
 - A run whose identity check fails (`stale=identity`) records `staleIdentity` on its `finished` line, and the
   fingerprints of its `started` line, like a `v: 2` line's `scriptHmac` older than its key's binding, read
   `unknown` in `history show`, `list` and every comparer (FIX-161); nothing on disk is rewritten.

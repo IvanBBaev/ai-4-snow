@@ -248,10 +248,9 @@ await import(${JSON.stringify(bin)});
 process.emit("uncaughtException", new Error(readFileSync(${JSON.stringify(path.join(home, "text"))}, "utf8")));
 `,
   );
-  // bin.ts exits at once after its write, so only what the reader's socket took from that write arrives. spawnSync's
-  // pipe is a socket pair that this process makes: on macOS it takes 8 KiB when Node 22.13.0 makes it, and 64 KiB from
-  // 22.22.2 on, while Ubuntu's takes the whole line. So each crash prints its share of the set and its neighbours in a line
-  // of at most 6 KiB (FIX-210).
+  // bin.ts exits once its reader has taken the whole line (FIX-217). Each crash still prints its share of the set and its
+  // neighbours in a line of at most 6 KiB (FIX-210): under the 8 KiB that spawnSync's pipe, a socket pair this process
+  // makes, takes at once on macOS when Node 22.13.0 makes it, so the test does not rest on that wait.
   const prefix = "ai-4-snow: internal error: ";
   const shares = [[]];
   let size = Buffer.byteLength(`${prefix}\n`);

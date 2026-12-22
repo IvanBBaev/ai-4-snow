@@ -45,16 +45,51 @@ function invokedAs(script: string | undefined): { name: string; ownBin: boolean 
   return { name: name, ownBin: process.platform === "win32" ? given.toLowerCase() === own.toLowerCase() : given === own };
 }
 
-// Anything that escapes main() is a bug: report it with the internal envelope (70).
+// How long an internal error waits for its reader to take both lines (FIX-217).
+const DRAIN_MS = 5_000;
+let failing = false;
+
+// What a stream still holds that its reader has not taken; a destroyed one holds nothing it can hand over.
+function held(stream: NodeJS.WriteStream): number {
+  return stream.destroyed ? 0 : stream.writableLength;
+}
+
+// From now on the stream takes nothing more, so the envelope stays the one JSON document on stdout.
+function mute(stream: NodeJS.WriteStream): void {
+  stream.write = ((...args: unknown[]): boolean => {
+    const done = args.find((arg) => typeof arg === "function") as (() => void) | undefined;
+    if (done) process.nextTick(done);
+    return true;
+  }) as typeof stream.write;
+}
+
+// Anything that escapes main() is a bug: report it with the internal envelope (70). Node writes to a pipe or a socket
+// without blocking (it blocks only on a Windows pipe), so what the reader's buffer did not take is still queued when a
+// write returns, and an exit at once would cut the line there. The process exits once both lines are taken, or after
+// DRAIN_MS when the reader stops reading (FIX-217). Another error while it waits is not reported: the first one is.
 function internal(error: unknown): void {
+  if (failing) return;
+  failing = true;
+  process.exitCode = 70;
   const message = error instanceof Error ? error.message : String(error);
-  try {
-    process.stdout.write(`${asciiJson({ v: 1, command: "cli", ok: false, failure: "internal", message: message })}\n`);
-    process.stderr.write(stderrLine(`internal error: ${message}`));
-  } catch (ignored) {
-    /* the streams are gone; the exit code still tells */
+  const leave = (): void => {
+    if (held(process.stdout) === 0 && held(process.stderr) === 0) process.exit(70);
+  };
+  setTimeout(() => process.exit(70), DRAIN_MS);
+  const lines: [NodeJS.WriteStream, string][] = [
+    [process.stdout, `${asciiJson({ v: 1, command: "cli", ok: false, failure: "internal", message: message })}\n`],
+    [process.stderr, stderrLine(`internal error: ${message}`)],
+  ];
+  for (const [stream, line] of lines) {
+    try {
+      stream.write(line, leave);
+    } catch (ignored) {
+      /* the stream is gone; the exit code still tells */
+    }
   }
-  process.exit(70);
+  mute(process.stdout);
+  mute(process.stderr);
+  leave();
 }
 process.on("uncaughtException", internal);
 process.on("unhandledRejection", internal);
@@ -123,7 +158,8 @@ if (tooOld) {
         invokedAs: invokedAs(process.argv[1]),
       },
     ).then((code) => {
-      process.exitCode = code;
+      // After an internal error the exit stays 70, also when a signal's timer ends the wait (FIX-217).
+      if (!failing) process.exitCode = code;
     }),
   );
 }

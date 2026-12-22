@@ -735,6 +735,10 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
 
 ### Fixed
 
+- An internal error (exit 70) whose message is longer than its reader's pipe or socket buffer reaches the reader whole:
+  the process exits once both its JSON envelope and its stderr line are taken, or after 5 s when the reader stops
+  reading, and prints nothing more while it waits (FIX-217).
+
 - A field check in an unrelated branch no longer hides an unknown field or skips its
   pre-run schema assertion, including in filters for bulk writes (FIX-044).
 

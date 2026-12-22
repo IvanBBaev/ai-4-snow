@@ -339,6 +339,44 @@ test("the real bin ignores EPIPE and maps escaped errors to 70", async () => {
   assert.deepEqual(JSON.parse(crashed.stdout.trim().split("\n").at(-1)), { v: 1, command: "cli", ok: false, failure: "internal", message: "escaped" });
 });
 
+test("an internal error over 64 KiB reaches a pipe's reader as one whole JSON document and one whole stderr line, exit 70 (FIX-217)", () => {
+  const home = tempDir("ai4snow-drain-");
+  const message = Array.from({ length: 9000 }, (_, i) => `part ${i};`).join(" ");
+  assert.ok(Buffer.byteLength(message) > 64 * 1024);
+  writeFileSync(path.join(home, "text"), message);
+  const crash = path.join(home, "crash.mjs");
+  // A second error and later writes while bin.ts waits for its reader print nothing.
+  writeFileSync(
+    crash,
+    `import { readFileSync } from "node:fs";
+process.argv = [process.argv[0], "ai-4-snow", "--version"];
+await import(${JSON.stringify(pathToFileURL(bin).href)});
+process.emit("uncaughtException", new Error(readFileSync(${JSON.stringify(path.join(home, "text"))}, "utf8")));
+process.emit("uncaughtException", new Error("second"));
+process.stdout.write("more\\n");
+process.stderr.write("more\\n");
+`,
+  );
+  const expected = {
+    stdout: `${JSON.stringify({ v: 1, command: "cli", ok: false, failure: "internal", message })}\n`,
+    stderr: `ai-4-snow: internal error: ${message}\n`,
+  };
+  // The readers, on purpose: spawnSync's own pipe (a socket pair on macOS and Linux, that takes 8 KiB on macOS when Node
+  // 22.13.0 makes it and 64 KiB from 22.22.2 on), and a shell pipe into cat for each stream, whose buffer on macOS is
+  // 64 KiB at most. Windows has no sh, and Node writes to a pipe there with blocking writes.
+  const own = spawnSync(process.execPath, [crash], { encoding: "utf8", env: { PATH: process.env.PATH } });
+  assert.deepEqual({ status: own.status, stdout: own.stdout, stderr: own.stderr }, { status: 70, ...expected });
+  if (process.platform === "win32") return;
+  const shell = spawnSync("sh", ["-c", '{ { "$0" "$1"; echo $? > "$2/code"; } | cat > "$2/out"; } 2>&1 | cat > "$2/err"', process.execPath, crash, home], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH },
+  });
+  assert.equal(shell.status, 0, shell.stderr);
+  const read = (name) => readFileSync(path.join(home, name), "utf8");
+  assert.deepEqual({ status: Number(read("code")), stdout: read("out"), stderr: read("err") }, { status: 70, ...expected });
+  assert.deepEqual(JSON.parse(read("out")), JSON.parse(expected.stdout));
+});
+
 test("README and SKILL list exactly the codes of EXIT; exit 1 has its own row for a failed write (B-255)", () => {
   const codes = (file, header) => {
     const lines = readFileSync(path.join(root, file), "utf8").split("\n");

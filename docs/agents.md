@@ -136,8 +136,9 @@ and never turn on an approve-everything mode (Claude Code `bypassPermissions`, V
 `yolo`) in a session that has instance profiles.
 
 Whatever the recipe, `check` and `run` refuse to read ai-4-snow's own folders, every hidden
-entry directly below a home folder but `~/.ai4snow` and the working folder's own `.ai4snow/`
-(`~/.ssh`, `~/.aws`, `~/.config`, …), the credential stores and files (also below `%APPDATA%` on
+entry directly below a home folder (`~/.ssh`, `~/.aws`, `~/.config`, …) but `~/.ai4snow` and the
+working folder's own `.ai4snow/` (save what a hidden entry links to or is mounted at there), the
+credential stores and files (also below `%APPDATA%` on
 Windows, wherever `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`,
 `AWS_WEB_IDENTITY_TOKEN_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`, `REGISTRY_AUTH_FILE`,
 `PGPASSFILE`, `TF_CLI_CONFIG_FILE`, `NPM_CONFIG_USERCONFIG`, `DOCKER_CONFIG`, `GNUPGHOME`,

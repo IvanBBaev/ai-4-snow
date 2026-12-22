@@ -21,6 +21,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   recorded of the instance's `glide.installation.production`. A write run on a `confidential` instance of
   role `dev`, `test` or `clone` warns while its outbound e-mail (`glide.email.smtp.active`) is on or could not be
   read; it is never refused for that (FIX-158).
+- `check`, `run` and `run --file` refuse, in the working folder's own `.ai4snow/`, every file and folder
+  that a hidden entry of the home links to or is mounted at, and all of `.ai4snow/` when the entry leads
+  to that folder itself (FIX-184); such files were read. Any other file of `.ai4snow/` is read as before,
+  also in a project kept in a hidden folder of the home.
 - A choice label or a display value written as a field's stored value (`setValue`, an assignment, the
   element's `setValue`, also on `getElement(f)` or an element kept in a variable, a `GlideMultipleUpdate`'s value, the objects GlideQuery writes) is refused in
   write mode while the knowledge is current (B-029): `KB-CHOICE-VALUE` names the stored value,

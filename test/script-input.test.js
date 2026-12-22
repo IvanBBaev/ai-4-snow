@@ -544,6 +544,133 @@ test("a project kept in a hidden folder of the home keeps its own .ai4snow folde
   }
 });
 
+test("a hidden entry of the home that links into the working folder's .ai4snow folder, or to it, is refused there; one above it is not (FIX-184)", async () => {
+  const home = tempDir("ai4snow-home-");
+  const env = { ...devEnv(), HOME: home, USERPROFILE: home };
+  const work = tempDir("ai4snow-work-");
+  const scratch = path.join(work, ".ai4snow");
+  const own = put(path.join(scratch, "q.js"), "return 1;");
+  const token = put(path.join(scratch, "token.txt"), `return 1; // ${SECRET}\n`);
+  const inFolder = put(path.join(scratch, "sub", "deep", "data.txt"));
+  const link = (target, name, type) => made(() => symlinkSync(target, path.join(home, name), type));
+  const readable = async (file, cwd = work) => assert.equal((await runCli(["check", file], { env, cwd: () => cwd })).exit, 0, `${file} is read`);
+  const every = async (file, reason, cwd = work) => {
+    await refused(["check", file], env, reason, undefined, cwd);
+    await refused(["run", file, "-i", "dev", "--dry-run"], env, reason, undefined, cwd);
+    await refused(["run", ".ai4snow/q.js", "-i", "dev", "--file", `p=${file}`], env, reason, undefined, cwd);
+  };
+  await readable(".ai4snow/q.js");
+  await readable(".ai4snow/token.txt");
+
+  // An entry that links to a file of the folder: that file, by each of its paths, and no other.
+  if (link(token, ".tool-token")) {
+    const reason = /it is ~\/\.tool-token \(a hidden entry of the home folder\)$/;
+    for (const file of [".ai4snow/token.txt", token, path.join(home, ".tool-token")]) await every(file, reason);
+    const shouting = path.join(work, ".AI4SNOW", "TOKEN.txt");
+    if (existsSync(shouting)) await refused(["check", shouting], env, reason, undefined, work);
+    await readable(".ai4snow/q.js");
+    await readable(own);
+  }
+  // An entry that links to a folder in it: everything below that folder.
+  if (link(path.join(scratch, "sub"), ".tool-data", "junction")) {
+    const reason = /it is in ~\/\.tool-data \(a hidden entry of the home folder\)$/;
+    for (const file of [".ai4snow/sub/deep/data.txt", inFolder, path.join(home, ".tool-data", "deep", "data.txt")]) await every(file, reason);
+    await readable(".ai4snow/q.js");
+  }
+  // An entry that links to the project, or to a folder above it, holds the scratch folder: it is read,
+  // also by a path through that entry.
+  const parent = tempDir("ai4snow-parent-");
+  const project = path.join(parent, "app");
+  const mine = put(path.join(project, ".ai4snow", "q.js"), "return 1;");
+  if (link(project, ".app", "junction") && link(parent, ".projects", "junction")) {
+    for (const file of [".ai4snow/q.js", mine, path.join(home, ".app", ".ai4snow", "q.js"), path.join(home, ".projects", "app", ".ai4snow", "q.js")]) {
+      await readable(file, project);
+    }
+    await refused(["check", put(path.join(project, "q.js"))], env, /\(a hidden entry of the home folder\)$/, undefined, project);
+  }
+  // A project in a hidden folder of the home keeps its folder, but for what another entry links to.
+  const kept = path.join(home, ".local", "app");
+  put(path.join(kept, ".ai4snow", "q.js"), "return 1;");
+  await readable(".ai4snow/q.js", kept);
+  const session = put(path.join(kept, ".ai4snow", "session.txt"));
+  if (link(session, ".session")) {
+    await refused(["check", ".ai4snow/session.txt"], env, /it is ~\/\.session \(a hidden entry of the home folder\)$/, undefined, kept);
+    await readable(".ai4snow/q.js", kept);
+  }
+  // An entry that links to the scratch folder itself: all of it.
+  if (link(scratch, ".notes", "junction")) await every(".ai4snow/q.js", /it is in ~\/\.notes \(a hidden entry of the home folder\)$/);
+});
+
+test("a hidden entry of the home mounted at or in the working folder's .ai4snow folder is refused there; one mounted above it is not (FIX-184)", () => {
+  const home = tempDir("ai4snow-home-");
+  const env = { AI4SNOW_HOME: tempDir("ai4snow-cli-"), HOME: home, USERPROFILE: home };
+  const work = tempDir("ai4snow-work-");
+  const scratch = path.join(work, ".ai4snow");
+  const own = put(path.join(scratch, "q.js"), "return 1;");
+  const inFolder = put(path.join(scratch, "sub", "data.txt"));
+  put(path.join(home, ".notes", "x.txt"), "x");
+  const token = put(path.join(home, ".token"), "x");
+  const real = (file) => realpathSync.native(file);
+  // Stands in for a bind mount: the entry's resolved path stays its own, and its device and inode are
+  // those of the folder or file it is mounted at.
+  const read = (file, mounts = [], list = NODE_GUARD_FS.list, more = {}) => {
+    const at = new Map(mounts.map(([entry, target]) => [real(entry), real(target)]));
+    return readLocalFile(file, {
+      env,
+      platform: process.platform,
+      cwd: work,
+      fs: { ...NODE_GUARD_FS, list, stat: (name) => NODE_GUARD_FS.stat(at.get(name) ?? name), ...more },
+    }).bytes.toString();
+  };
+  const refuses = (reason) => (error) => error instanceof RefusedFileError && reason.test(error.reason);
+  const notes = path.join(home, ".notes");
+  const inNotes = refuses(/^it is in ~\/\.notes \(a hidden entry of the home folder\)$/);
+  assert.equal(read(own), "return 1;");
+  assert.throws(() => read(own, [[notes, scratch]]), inNotes, "at the folder");
+  assert.throws(() => read(inFolder, [[notes, path.join(scratch, "sub")]]), inNotes, "at a folder in it");
+  assert.equal(read(own, [[notes, path.join(scratch, "sub")]]), "return 1;", "beside that folder");
+  assert.throws(() => read(own, [[token, own]]), refuses(/^it is ~\/\.token \(a hidden entry of the home folder\)$/), "at a file in it");
+  // Above the scratch folder the entry holds the project, which keeps that folder.
+  assert.equal(read(own, [[notes, work]]), "return 1;", "at the working folder");
+  assert.equal(read(own, [[notes, path.dirname(work)]]), "return 1;", "above the working folder");
+  assert.throws(() => read(put(path.join(work, "q.js")), [[notes, work]]), inNotes, "outside the scratch folder");
+  // A store's link to the same folder above it is still found behind the entry that is passed over.
+  mkdirSync(path.join(home, ".kube"));
+  const vault = tempDir("ai4snow-vault-");
+  if (made(() => symlinkSync(vault, path.join(home, ".kube", "cache"), "junction"))) {
+    assert.throws(
+      () =>
+        read(own, [
+          [notes, work],
+          [vault, work],
+        ]),
+      refuses(/^it is in the target of a link in ~\/\.kube \(a credential store\)$/),
+    );
+  }
+  // An entry the listing did not return is still known by a path that goes through it.
+  const bare = (dir, limit) => (dir === home ? [] : NODE_GUARD_FS.list(dir, limit));
+  if (made(() => symlinkSync(path.join(scratch, "sub"), path.join(home, ".data"), "junction"))) {
+    const inData = refuses(/^it is in ~\/\.data \(a hidden entry of the home folder\)$/);
+    const through = path.join(home, ".data", "data.txt");
+    assert.throws(() => read(through, [], bare), inData);
+    // Nor is it passed over when where it leads cannot be found out.
+    const unresolved = (name) => {
+      if (name === path.join(home, ".data")) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      return NODE_GUARD_FS.realpath(name);
+    };
+    assert.throws(() => read(through, [], bare, { realpath: unresolved }), inData, "an entry that cannot be resolved");
+    // Where the file system gives no inode number, the resolved path alone refuses the link's target.
+    const noInode = (stat) => Object.create(stat, { ino: { value: 0n } });
+    const without = {
+      stat: (name) => noInode(NODE_GUARD_FS.stat(name)),
+      lstat: (name) => noInode(NODE_GUARD_FS.lstat(name)),
+      fstat: (fd) => noInode(NODE_GUARD_FS.fstat(fd)),
+    };
+    assert.throws(() => read(inFolder, [], NODE_GUARD_FS.list, without), inData, "without inode numbers");
+    assert.equal(read(own, [], NODE_GUARD_FS.list, without), "return 1;", "another file without inode numbers");
+  }
+});
+
 test("the hint, SECURITY.md, README, docs/agents.md and the threat model name every variable whose place the guard refuses (FIX-025)", async () => {
   const { CREDENTIAL_VARIABLES } = localFile;
   const env = devEnv();

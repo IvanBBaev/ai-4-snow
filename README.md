@@ -574,7 +574,8 @@ refuses with exit 64 (`failure: "input"`, nothing of the file printed or sent):
   absolute path an `AI4SNOW_*` variable holds;
 - anything in a hidden entry directly below a home folder (`~/.ssh`, `~/.aws`, `~/.config`,
   `~/.netrc`, …; the homes are `HOME`, `USERPROFILE`, on Windows `HOMEDRIVE`+`HOMEPATH`, and the
-  account's), except `~/.ai4snow` and the working folder's own `.ai4snow/` (FIX-025);
+  account's), except `~/.ai4snow` and the working folder's own `.ai4snow/` (FIX-025), but for what
+  a hidden entry links to or is mounted at there (FIX-184);
 - anything in the credential stores and files: `~/.ssh`, `~/.aws`, `~/.config/gcloud`,
   `~/.azure`, `~/.kube`, `~/.docker`, `~/.gnupg`, `~/.config/gh`, `~/.pypirc` and
   `~/.config/git/credentials`; on Windows `%APPDATA%\gcloud`, `%APPDATA%\gnupg` and

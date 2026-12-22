@@ -11,7 +11,8 @@
 //   - every hidden entry (a name that starts with ".") directly below a home folder, and all below
 //     it, but .ai4snow: the homes are HOME, USERPROFILE, on Windows HOMEDRIVE+HOMEPATH, and the
 //     account's, which no variable moves; the working folder's own .ai4snow folder is read in a
-//     hidden folder too (FIX-025);
+//     hidden folder too (FIX-025), but not what a hidden entry links to or is mounted at in it, nor
+//     that folder where it is such an entry's target or mount itself (FIX-184);
 //   - the credential stores ~/.ssh, ~/.aws, ~/.config/gcloud, ~/.azure, ~/.kube, ~/.docker,
 //     ~/.gnupg and ~/.config/gh, the credential files ~/.pypirc and ~/.config/git/credentials,
 //     the stores Windows keeps below %APPDATA% (gcloud, gnupg, GitHub CLI; where APPDATA points
@@ -533,6 +534,14 @@ function protectedRoots(io: GuardFs, options: FileGuardOptions, cwd: string): Pr
   return { roots, homes: users, cut: hidden.cut ?? walk.cut };
 }
 
+/**
+ * Whether the hidden entry resolved to `key` (folded) counts for a file in the working folder's
+ * .ai4snow folder, resolved to `scratch` (FIX-184): only an entry that is that folder or is in it.
+ * One above it holds the whole project, which keeps its .ai4snow folder. Undefined `scratch`: the
+ * file is not in that folder, and every hidden entry counts.
+ */
+const hiddenCounts = (key: string, scratch: string | undefined): boolean => scratch === undefined || isInside(key, fold(scratch));
+
 /** The first root that the file is or is below, by its resolved path or its path as given. */
 function rootOf(roots: readonly Root[], real: string, resolved: string): { root: Root; self: boolean } | undefined {
   for (const root of roots) {
@@ -542,21 +551,32 @@ function rootOf(roots: readonly Root[], real: string, resolved: string): { root:
   return undefined;
 }
 
-/**
- * The root that the file (`named`, its path's stat) or one of the folders above it is, by
- * device and inode: bind mounts, firmlinks, other spellings of a protected folder.
- */
-function rootAbove(io: GuardFs, file: string, named: BigIntStats, roots: readonly Root[]): { root: Root; self: boolean } | undefined {
+/** The roots by device and inode; the first of those with the same one. */
+function rootsById(roots: readonly Root[]): Map<string, Root> {
   const byId = new Map<string, Root>();
   for (const root of roots) {
     const id = idOf(root.stat);
     if (id !== undefined && !byId.has(id)) byId.set(id, root);
   }
+  return byId;
+}
+
+/**
+ * The root that the file (`named`, its path's stat) or one of the folders above it is, by
+ * device and inode: bind mounts, firmlinks, other spellings of a protected folder. For a file in
+ * the working folder's .ai4snow folder (`scratch`), a hidden entry counts up to that folder and not
+ * above it (FIX-184).
+ */
+function rootAbove(io: GuardFs, file: string, named: BigIntStats, roots: readonly Root[], scratch?: string): { root: Root; self: boolean } | undefined {
+  const byId = rootsById(roots);
+  // Its own map, so that a hidden entry passed over never hides another root of the same folder.
+  const above = scratch === undefined ? byId : rootsById(roots.filter((root) => root.kind !== HIDDEN));
   const own = byId.get(idOf(named) ?? "");
   if (own) return { root: own, self: true };
   for (let at = path.dirname(file); ;) {
     const stat = tryStat(io, at);
-    const root = stat && byId.get(idOf(stat) ?? "");
+    const from = hiddenCounts(fold(at), scratch) ? byId : above;
+    const root = stat && from.get(idOf(stat) ?? "");
     if (root) return { root, self: false };
     const up = path.dirname(at);
     if (up === at) return undefined;
@@ -566,22 +586,30 @@ function rootAbove(io: GuardFs, file: string, named: BigIntStats, roots: readonl
 
 const pathParts = (file: string): string[] => file.split(path.sep).filter(Boolean);
 
-/** The reason when `file` is, or is below, a hidden entry directly below `home` but .ai4snow (FIX-025); both absolute. */
-function hiddenBelow(file: string, home: string): string | undefined {
+/** The hidden entry directly below `home`, but .ai4snow, that `file` is or is below, and the reason (FIX-025); both absolute. */
+function hiddenBelow(file: string, home: string): { at: string; reason: string } | undefined {
   if (!isInside(fold(file), fold(home))) return undefined;
   const depth = pathParts(home).length;
   const name = pathParts(file)[depth];
   if (name === undefined || !name.startsWith(".") || fold(name) === SCRATCH) return undefined;
-  return describe({ place: `~/${name}`, kind: HIDDEN }, pathParts(file).length === depth + 1);
+  let at = file;
+  for (let below = pathParts(file).length - depth - 1; below > 0; below--) at = path.dirname(at);
+  return { at, reason: describe({ place: `~/${name}`, kind: HIDDEN }, at === file) };
 }
 
-/** The hidden entry of a home that the file is or is below, by its resolved path or its path as given, listed or not. */
-function hiddenEntry(io: GuardFs, users: readonly Home[], real: string, resolved: string): string | undefined {
+/**
+ * The hidden entry of a home that the file is or is below, by its resolved path or its path as given,
+ * listed or not; for a file in the working folder's .ai4snow folder (`scratch`), as `hiddenCounts` says.
+ */
+function hiddenEntry(io: GuardFs, users: readonly Home[], real: string, resolved: string, scratch?: string): string | undefined {
   for (const home of users) {
     const lexical = path.resolve(home.at);
     const homeReal = tryRealpath(io, lexical);
-    const reason = (homeReal === undefined ? undefined : hiddenBelow(real, homeReal)) ?? hiddenBelow(resolved, lexical);
-    if (reason) return reason;
+    for (const entry of [homeReal === undefined ? undefined : hiddenBelow(real, homeReal), hiddenBelow(resolved, lexical)]) {
+      if (!entry) continue;
+      const at = scratch === undefined ? undefined : tryRealpath(io, entry.at);
+      if (at === undefined || hiddenCounts(fold(at), scratch)) return entry.reason;
+    }
   }
   return undefined;
 }
@@ -614,15 +642,15 @@ function checkScratch(io: GuardFs, source: string, cwd: string, real: string): v
 }
 
 /**
- * True when `real` (resolved, with no link in it) is below the working folder's `.ai4snow`
- * folder, which must be a folder and no link, as the same resolver resolves it. Another
- * spelling the resolver keeps (a firmlink, a bind mount) shows no lines: the safe side.
+ * The working folder's `.ai4snow` folder, resolved, when `real` (resolved, with no link in it) is
+ * below it. It must be a folder and no link, as the same resolver resolves it. Another spelling
+ * the resolver keeps (a firmlink, a bind mount) shows no lines: the safe side.
  */
-function inScratch(io: GuardFs, real: string, cwd: string): boolean {
+function inScratch(io: GuardFs, real: string, cwd: string): string | undefined {
   const folder = path.join(cwd, SCRATCH);
-  if (!tryStat(io, folder, false)?.isDirectory()) return false;
+  if (!tryStat(io, folder, false)?.isDirectory()) return undefined;
   const folderReal = tryRealpath(io, folder);
-  return folderReal !== undefined && isInside(real, folderReal);
+  return folderReal !== undefined && isInside(real, folderReal) ? folderReal : undefined;
 }
 
 /** Devices and process files, refused by name before anything is opened: opening a device can have effects. */
@@ -684,21 +712,22 @@ export function readLocalFile(source: string, options: FileGuardOptions): LocalF
       throw changed();
     const { roots, homes: users, cut } = protectedRoots(io, options, cwd);
     // The working folder's own .ai4snow folder is read in a hidden folder of the home too, so a
-    // project kept there keeps its scratch folder (FIX-025); the stores, the places variables name
-    // and the targets of their links stay refused there.
+    // project kept there keeps its scratch folder (FIX-025). Only the hidden entries above that
+    // folder are passed over (FIX-184): one that links into it or is mounted there stays refused, as
+    // do the stores, the places variables name and the targets of their links.
     const scratch = inScratch(io, real, cwd);
-    const checked = scratch ? roots.filter((root) => root.kind !== HIDDEN) : roots;
-    const found = rootOf(checked, real, resolved) ?? rootAbove(io, real, named, checked);
+    const byPath = roots.filter((root) => root.kind !== HIDDEN || hiddenCounts(root.key, scratch));
+    const found = rootOf(byPath, real, resolved) ?? rootAbove(io, real, named, roots, scratch);
     if (found) throw new RefusedFileError(describe(found.root, found.self));
-    const hidden = scratch ? undefined : hiddenEntry(io, users, real, resolved);
+    const hidden = hiddenEntry(io, users, real, resolved, scratch);
     if (hidden) throw new RefusedFileError(hidden);
     checkScratch(io, source, cwd, real);
-    if (cut && !scratch) throw new RefusedFileError(cut.reason, cut.hint);
+    if (cut && scratch === undefined) throw new RefusedFileError(cut.reason, cut.hint);
     // One name only, counted at the open, at the path's re-check and now: a link made in between
     // (where the open follows a link in the last name, or a folder above it was swapped) shows.
     const names = [opened.nlink, named.nlink, again.nlink, io.fstat(fd).nlink].reduce((most, count) => (count > most ? count : most));
     if (names > 1n) throw new RefusedFileError(`it has other hard links (${names} names in all)`, COPY_HINT);
-    return { bytes: io.read(fd), scratch };
+    return { bytes: io.read(fd), scratch: scratch !== undefined };
   } finally {
     io.close(fd);
   }

@@ -573,7 +573,8 @@ These hold today, on `main`:
   file: ai-4-snow's own folders (also at their defaults, wherever `AI4SNOW_*`, `XDG_*` or
   `LOCALAPPDATA` point them), files the profiles link to and absolute paths in `AI4SNOW_*`
   variables; every hidden entry directly below a home folder and all below it, but `~/.ai4snow`
-  and the working folder's own `.ai4snow/`; the credential stores and files below the home, below
+  and the working folder's own `.ai4snow/` (but for what a hidden entry links to or is mounted at
+  there, FIX-184); the credential stores and files below the home, below
   `%APPDATA%` and where these variables put them: `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`,
   `AWS_CONFIG_FILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `GOOGLE_APPLICATION_CREDENTIALS`,
   `REGISTRY_AUTH_FILE`, `PGPASSFILE`, `TF_CLI_CONFIG_FILE`, `NPM_CONFIG_USERCONFIG`,
@@ -2774,11 +2775,13 @@ before anything of the file is printed or sent:
   The homes are `HOME`, `USERPROFILE`, on Windows also `HOMEDRIVE`+`HOMEPATH`, and the account's
   home, which no variable moves. That covers `~/.ssh`, `~/.aws`, `~/.config`, `~/.netrc`, shell
   histories and every tool's dotfolder, also one this list does not know; a hidden entry that is a
-  link protects where it points, except inside the working folder's own `.ai4snow/`. That folder is
-  read inside a hidden folder too, so a project kept there keeps its scratch folder, and it stays
-  readable even where a hidden home entry links into it or is mounted there: a secret reaches it
-  only by being put there. The stores, the variables' places and the targets of the stores' links
-  below stay refused there (FIX-025);
+  link protects where it points. In the working folder's own `.ai4snow/` an entry that is, links to
+  or is mounted at a folder above it does not count, so a project kept in a hidden folder keeps its
+  scratch folder (FIX-025); one that links to that folder or into it, or is mounted at it or in it,
+  is refused there as anywhere else (FIX-184). The stores, the variables' places and the targets of
+  the stores' links below stay refused there too (FIX-025). While a home cannot be listed whole
+  (below), an entry left out of the listing protects its target in `.ai4snow/` only on a path that
+  goes through that entry;
 - the credential stores, also where they are no hidden entry of a home: `~/.ssh`, `~/.aws`,
   `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.gnupg` and `~/.config/gh`; the
   credential files `~/.pypirc` and `~/.config/git/credentials`; on Windows `%APPDATA%\gcloud`,

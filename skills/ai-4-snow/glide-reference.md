@@ -33,6 +33,7 @@ return rows;
 - Always `setLimit`; on a large table (`task` and its children, `cmdb_ci*`, `sys_attachment`, …) a literal of at most 10000, never a
   variable. To page there: `setNoCount()`, then `chooseWindow(0, 1000)`. `CONTAINS`, `LIKE` and `ENDSWITH` scan it whatever the limit: add
   a selective field or time range the question names. `getRowCount()` reads every matching row: count with GlideAggregate.
+- `updateMultiple()`: `setValue('f', v)`, never `gr.f = v` (can hit the whole table); `'NULL'` clears, `''` does not; `setLimit`/`chooseWindow` do not cap it.
 - `gr.next()` reuses one object: push values (`getValue`, `getUniqueValue`), never `gr` or an element (`gr.sys_id`, `gr.caller_id`): all would be the last row.
 
 ## GlideAggregate: counts and groups
@@ -108,8 +109,7 @@ return { since: since.getValue(), now: new GlideDateTime().getDisplayValue(), cr
   with the display text. `GlideDateTime.subtract(a, b)` is a GlideDuration.
 - `addDaysUTC` / `addSeconds` move by UTC time; `addDaysLocalTime` keeps local clock time
   across a DST change. `gs.nowDateTime()` is a display value (user zone): avoid it.
-- A date-only field (`glide_date`) holds `yyyy-MM-dd` with no time zone: compare dates as
-  text there, or with `GlideDate`.
+- A date-only field (`glide_date`) holds `yyyy-MM-dd` with no time zone: compare dates as text there, or with `GlideDate`.
 
 ## Values: getValue, getDisplayValue, elements
 

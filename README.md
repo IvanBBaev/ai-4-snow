@@ -1155,7 +1155,14 @@ do not stop the run; they come back in `analysis`.
   expression, it is uncertain). In a script that does not parse the text scan reports it, and
   nothing lowers it, for a variable that holds only records made in place and that no
   `insert()`, `isValidRecord()`, or `get()` or `next()` whose result is used loads anywhere in the
-  text (FIX-088), and for a write on a record made in place (`new GlideRecord(t).update()`). With
+  text (FIX-088), and for a write on a record made in place (`new GlideRecord(t).update()`).
+  Before a GlideRecord's `updateMultiple()` (on its variable or a plain alias, in a
+  script that parses), a field set by direct assignment (`gr.f = v`) blocks with `resolve: "fix"`,
+  also with `--write` (`CORR-UM-ASSIGN`: the platform asks for `setValue('f', v)`, and a direct
+  assignment can update the whole table); `setLimit()` or `chooseWindow()` warns
+  (`CORR-UM-LIMIT`: they do not bound it; batch `update()` by `sys_id` instead), and so does
+  `setValue('f', '')` (`CORR-UM-CLEAR`: an empty string does not clear the field, `'NULL'` does).
+  The behaviour behind each is the platform documentation's, not yet observed on a PDI. With
   knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);

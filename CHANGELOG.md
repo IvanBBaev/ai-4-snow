@@ -365,6 +365,13 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `history show <object> --part <n>` reads one part within the stdout budget, marked untrusted. The default spill
   file holds the masked document, also after `--allow DATA-SECRET-FIELD`; the objects belong to the spill store
   and follow its expiry (B-242).
+- The `updateMultiple()` traps in the analyzer gate (read tier, no knowledge needed, B-030): a field
+  set by direct assignment (`gr.f = v`) on the record of a later `updateMultiple()` is blocked with
+  `resolve: "fix"`, also with `--write` (`CORR-UM-ASSIGN`; fix: `setValue('f', v)`; `--force` lowers
+  it to a warning); `setLimit()` or `chooseWindow()` on that record warns (`CORR-UM-LIMIT`; fix:
+  batches of `update()` ordered by `sys_id`), and so does `setValue('f', '')` (`CORR-UM-CLEAR`; fix:
+  `'NULL'`). They judge the record's own variable and its plain aliases in a script that parses; the
+  platform behaviour behind each is the documentation's, not yet observed on a PDI.
 - `ai-4-snow approval-key init|show` (B-913), the person's approval key for story-v1's signatures.
   `init` makes an Ed25519 key whose private half is stored only sealed: its PKCS#8 under
   AES-256-GCM with a key that scrypt derives from the passphrase (N = 2^17, r = 8, p = 1, `maxmem`

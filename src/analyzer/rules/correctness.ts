@@ -25,6 +25,8 @@
 // loaded inserts a new one. It escalates like the runtime failures, and its certain form (a record
 // made in place that no load call or hand-over may reach before the write) is a block that neither
 // --force nor a comment lowers.
+// The CORR-UM-* rules (B-030) judge the values an updateMultiple() writes: a field set by direct
+// assignment blocks (the platform asks for setValue()), a limit or window and an empty string warn.
 
 import type {
   AnyNode,
@@ -69,6 +71,9 @@ export const CORRECTNESS_RULES: readonly RuleDef[] = [
   { id: "CORR-AGG-IMPLICIT-GROUP", tier: "R", suppressible: true },
   { id: "CORR-GET-UNCHECKED", tier: "R", suppressible: true },
   { id: "CORR-UPDATE-UNLOADED", tier: "R", suppressible: true },
+  { id: "CORR-UM-ASSIGN", tier: "R", suppressible: true },
+  { id: "CORR-UM-LIMIT", tier: "R", suppressible: true },
+  { id: "CORR-UM-CLEAR", tier: "R", suppressible: true },
   { id: "CORR-NO-OUTPUT", tier: "R", suppressible: true },
   { id: "CORR-EMPTY-CATCH", tier: "R", suppressible: true },
   { id: "CORR-DOTWALK-UNKNOWN", tier: "R", suppressible: true },
@@ -925,6 +930,9 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
   let output = false;
   let lastStatement: AnyNode | undefined;
 
+  // B-030: the arms that cannot lead to code after them, and the statements that may skip code.
+  const paths: Paths = { choiceOf: new Map(), fallsOn: new Set(), leaving: new Set(), skippable: [], jumps: [] };
+
   const report = (ctx: WalkContext | FinishContext, r: Reported): void => {
     const { line, column } = r.position;
     // One finding per occurrence: an earlier finding of the rule elsewhere on the line never hides it.
@@ -1738,6 +1746,7 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     if (typoBound) report(ctx, typoBound);
     for (const use of undefinedUses) if (!guarded.has(use.name)) report(ctx, use);
     for (const record of tracker.records(ctx)) recordRules(record, ctx);
+    for (const finding of bulkUpdateTraps(tracker, paths, ctx)) report(ctx, finding);
     for (const finding of unloaded.findings(ctx)) report(ctx, finding);
     if (!output && !options.raw) {
       const at = lastStatement ?? ctx.program;
@@ -1874,6 +1883,22 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     }
   };
 
+  /** B-030: what a jump leaves (a break, a continue), or its function (a return, a throw). */
+  function visitJump(node: AnyNode, ctx: WalkContext): void {
+    let from: AnyNode | undefined;
+    if (node.type === "BreakStatement" || node.type === "ContinueStatement")
+      for (let i = ctx.ancestors.length - 1; i >= 0 && !from; i--) {
+        const p = ctx.ancestors[i]!;
+        if (
+          node.label
+            ? p.type === "LabeledStatement" && p.label.name === node.label.name
+            : isLoop(p) || (node.type === "BreakStatement" && p.type === "SwitchStatement")
+        )
+          from = p;
+      }
+    paths.jumps.push({ start: node.start, fn: ctx.fn.node, from });
+  }
+
   const own: WalkRule = {
     name: "correctness",
     // A member read by reflection is that member (FIX-112).
@@ -1883,9 +1908,41 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       CallExpression: visitCall,
       AssignmentExpression: visitAssignment,
       BinaryExpression: visitBinary,
-      ReturnStatement: visitReturn,
+      ReturnStatement(node, ctx) {
+        visitJump(node, ctx);
+        visitReturn(node, ctx);
+      },
       CatchClause: visitCatch,
       MemberExpression: visitMember,
+      IfStatement(node, ctx) {
+        for (const arm of [node.consequent, node.alternate]) {
+          if (!arm) continue;
+          paths.choiceOf.set(arm, node);
+          if (leavesFunction(arm) && inPlainBlocks(ctx.ancestors)) paths.leaving.add(arm);
+        }
+      },
+      ConditionalExpression(node) {
+        paths.choiceOf.set(node.consequent, node);
+        paths.choiceOf.set(node.alternate, node);
+      },
+      SwitchStatement(node) {
+        for (const arm of node.cases) {
+          paths.choiceOf.set(arm, node);
+          if (!arm.consequent.some((statement) => exits(statement))) paths.fallsOn.add(arm);
+        }
+      },
+      TryStatement(node) {
+        paths.skippable.push(node.block);
+      },
+      LabeledStatement(node) {
+        if (!isLoop(node.body)) paths.skippable.push(node);
+      },
+      DoWhileStatement(node) {
+        paths.skippable.push(node.body);
+      },
+      BreakStatement: visitJump,
+      ContinueStatement: visitJump,
+      ThrowStatement: visitJump,
       ObjectPattern(node, ctx) {
         if (options.raw) return;
         // `var { __parent__: p } = f` reads f.__parent__; the source is unknown in a parameter.
@@ -1932,6 +1989,356 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     finish,
   };
   return composeRules("correctness", [tracker.rule, own, unloaded.rule]);
+}
+
+// ---------------------------------------------------------------------------------------
+// CORR-UM-* (B-030; OD-34 Q6): the traps of GlideRecord's updateMultiple()
+//
+// updateMultiple() writes every record its query matches with the values set on the record
+// before it. Three ways to set them give another result than the script means (I3-SCR-08):
+// - CORR-UM-ASSIGN, a block: a field set by direct assignment (`gr.f = v`, `gr[f] = v`). The
+//   platform's documentation asks for setValue() with updateMultiple(): a direct assignment can
+//   update every record of the table, not the ones the query matches.
+// - CORR-UM-LIMIT, a warning: setLimit() or chooseWindow() does not bound updateMultiple(), which
+//   the documentation says not to combine with them. The fix is keyset batches of update().
+// - CORR-UM-CLEAR, a warning: setValue(f, '') does not clear the field; 'NULL' does.
+// A record is the variable of a GlideRecord or GlideRecordSecure the record tracker follows, with
+// its plain aliases (`var g = gr`, `var gr = g2 = new GlideRecord(t)`), through a chain of any
+// length whose variables are each written once: an alias of a variable written again may hold
+// another record, so it is not joined. A member use counts for an updateMultiple() it may come before:
+// - in the same function, earlier in the text, on a path that may lead to it: not in the other
+//   branch of one `if` or `?:`, nor in another `case` of one `switch` that ends before it, nor in a
+//   branch of an `if` that ends in return or throw (outside a loop, a switch and a try) before it.
+//   Where the same record may come round again, those count too: in a loop around both, and in a
+//   function that may run again on a record from outside it, with no new value before the
+//   updateMultiple() each time. A new value of the record's variables that always comes between the
+//   two ends it; one that a condition (`gr ||= …` too), a jump, a try, a do-while or a label may
+//   skip does not;
+// - in another function, which may run first, unless each of the two functions always gives the
+//   variable its own value before. A function made after the updateMultiple() counts too.
+// updateMultiple() counts in any form the tracker sees by its name (`gr['updateMultiple']()`,
+// `gr.updateMultiple.call(gr)`). A variable that may hold a helper's record in doubt is judged too
+// (FIX-142): these rules only add findings. One that is also given its own value again (`gr = gr`)
+// has no type, so it is not followed. --force or a comment lowers the block.
+
+const UM_LIMITS: ReadonlySet<string> = new Set(["setLimit", "chooseWindow"]);
+
+/** Which arms (see {@link MemberUse.arms}) cannot lead to code after them. */
+interface Paths {
+  /** The `if`, `?:` or `switch` each arm is a choice of: one run takes one of its arms. */
+  readonly choiceOf: Map<AnyNode, AnyNode>;
+  /** The cases of a switch that may fall through to the next one. */
+  readonly fallsOn: Set<AnyNode>;
+  /** The arms of an `if` that always leave the function, so nothing after them runs. */
+  readonly leaving: Set<AnyNode>;
+  /** The statements the code after them may follow though they did not run to their end: a try's block, a labelled statement, a do-while's body. */
+  readonly skippable: AnyNode[];
+  /** The jumps, in source order: the statement a break or a continue leaves, undefined for a return or a throw. */
+  readonly jumps: Array<{ readonly start: number; readonly fn: AnyNode; readonly from: AnyNode | undefined }>;
+}
+
+/** True when the statement is, or holds at its top level, a return or a throw. */
+const leavesFunction = (node: AnyNode): boolean =>
+  node.type === "ReturnStatement" || node.type === "ThrowStatement" || (node.type === "BlockStatement" && node.body.some(leavesFunction));
+
+/** True when only blocks and `if`s are around a node in its function: no loop, switch, try or label to go on from. */
+function inPlainBlocks(ancestors: readonly AnyNode[]): boolean {
+  let i = ancestors.length - 1;
+  while (i >= 0 && (ancestors[i]!.type === "BlockStatement" || ancestors[i]!.type === "IfStatement")) i--;
+  return i < 0 || ancestors[i]!.type === "Program" || isFunction(ancestors[i]!);
+}
+
+/** A new value of a record's variables: a use before it does not reach an updateMultiple() after it. */
+interface NewValue {
+  readonly start: number;
+  /** Where the innermost statement around it that may end early ends: past it, the value may be missing. */
+  readonly end: number;
+  /** The last jump before it that may skip it; `lastExit` counts a return or a throw too. */
+  readonly lastJump: number;
+  readonly lastExit: number;
+}
+
+/** The ends of the innermost of nested `parts` around a position; Infinity outside them. */
+function innermostEnds(parts: readonly AnyNode[]): (position: number) => number {
+  const edges: Array<{ start: number; end: number }> = [];
+  const open: AnyNode[] = [];
+  const close = (position: number): void => {
+    while (open.length && open[open.length - 1]!.end <= position) {
+      const { end } = open.pop()!;
+      edges.push({ start: end, end: open[open.length - 1]?.end ?? Infinity });
+    }
+  };
+  for (const part of [...parts].sort(byStart)) {
+    close(part.start);
+    edges.push({ start: part.start, end: part.end });
+    open.push(part);
+  }
+  close(Infinity);
+  return (position) => edges[firstFrom(edges, position + 1) - 1]?.end ?? Infinity;
+}
+
+/** The expressions one of which gives `expr`'s value, through ?:, ||, &&, sequences and assignments; undefined past MAX_GUARD_DEPTH. */
+function valueLeaves(expr: AnyNode, depth = 0): AnyNode[] | undefined {
+  if (depth > MAX_GUARD_DEPTH) return undefined;
+  const e = valueNode(expr);
+  const parts =
+    e.type === "ConditionalExpression"
+      ? [e.consequent, e.alternate]
+      : e.type === "LogicalExpression"
+        ? [e.left, e.right]
+        : e.type === "AssignmentExpression"
+          ? LOGICAL_ASSIGNMENTS.has(e.operator)
+            ? [e.left, e.right]
+            : [e.right]
+          : undefined;
+  if (!parts) return [e];
+  const out: AnyNode[] = [];
+  for (const part of parts) {
+    const leaves = valueLeaves(part, depth + 1);
+    if (!leaves) return undefined;
+    for (const leaf of leaves) out.push(leaf);
+  }
+  return out;
+}
+
+/** Where the part of a loop that runs on every pass starts: after a for loop's init and a for-in's object. */
+const repeatedFrom = (loop: AnyNode): number =>
+  loop.type === "ForStatement"
+    ? (loop.init?.end ?? loop.start)
+    : loop.type === "ForInStatement" || loop.type === "ForOfStatement"
+      ? loop.body.start
+      : loop.start;
+
+/** The new values looked at for one use and updateMultiple(), per arm; past them the use counts. */
+const MAX_NEW_VALUES = 64;
+
+/** How many of their first elements two lists share. */
+function sharedStart(a: readonly AnyNode[], b: readonly AnyNode[]): number {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return i;
+}
+
+/** The CORR-UM-* findings of the tracker's records (B-030). */
+function bulkUpdateTraps(tracker: RecordTracker, paths: Paths, ctx: FinishContext): Reported[] {
+  const tracked = new Map<Binding, RecordUse>();
+  for (const record of tracker.records(ctx)) if (record.cls !== "GlideAggregate") tracked.set(record.binding, record);
+  // The records joined by plain aliases (`var g = gr`), by union-find: linear in the variables,
+  // whatever the length of a chain, and a cycle of aliases ends.
+  const parent = new Map<Binding, Binding>();
+  const find = (binding: Binding): Binding => {
+    let root = binding;
+    while (parent.get(root) !== undefined && parent.get(root) !== root) root = parent.get(root)!;
+    for (let b = binding; b !== root;) {
+      const next = parent.get(b)!;
+      parent.set(b, root);
+      b = next;
+    }
+    return root;
+  };
+  // Every variable counts, so a chain goes on through a variable whose members nothing uses.
+  for (const binding of ctx.scopes.bindings) parent.set(binding, binding);
+  for (const binding of ctx.scopes.bindings) {
+    const target = plainAlias(binding, ctx.scopes);
+    if (target?.definitions.length === 1 && parent.has(target)) parent.set(find(binding), find(target));
+  }
+  const skippedFrom = innermostEnds(paths.skippable);
+  const jumpsOf = new Map<AnyNode, Paths["jumps"]>();
+  for (const jump of paths.jumps) {
+    const list = jumpsOf.get(jump.fn);
+    if (list) list.push(jump);
+    else jumpsOf.set(jump.fn, [jump]);
+  }
+  // The function each variable of a group lives in, by the group's root; null when they differ, or
+  // when one may hold a record from elsewhere: only a record of its own function is new on each run.
+  const homes = new Map<Binding, AnyNode | null>();
+  for (const binding of ctx.scopes.bindings) {
+    const root = find(binding);
+    let scope: Scope | null = binding.scope;
+    while (scope && !(scope.node && isFunction(scope.node))) scope = scope.parent;
+    const known = homes.get(root);
+    const own = binding.definitions.every(
+      (d) =>
+        d.value !== undefined &&
+        valueLeaves(d.value)?.every((leaf) => {
+          if (leaf.type !== "Identifier") return leaf.type !== "MemberExpression";
+          const held = ctx.scopes.resolve(leaf);
+          return held ? find(held) === root : leaf.name === "undefined";
+        }),
+    );
+    homes.set(root, own && scope?.node && (known === undefined || known === scope.node) ? scope.node : null);
+  }
+  const groups = new Map<Binding, RecordUse[]>();
+  for (const record of tracked.values()) {
+    const root = find(record.binding);
+    const group = groups.get(root) ?? [];
+    group.push(record);
+    groups.set(root, group);
+  }
+
+  const out: Reported[] = [];
+  for (const [root, group] of groups) {
+    const uses = group.flatMap((record) => record.members.map((use) => ({ record, use })));
+    const bulk = uses.filter(({ use }) => use.name === "updateMultiple" && !use.assigned);
+    if (bulk.length === 0) continue;
+    // Where each function gives one of the record's variables a new value, by the innermost arm around
+    // it (undefined: none), in source order; a plain alias's own definition holds the same record.
+    const values = new Map<AnyNode, Map<AnyNode | undefined, NewValue[]>>();
+    for (const { binding } of group) {
+      const target = plainAlias(binding, ctx.scopes);
+      if (target && target !== binding && find(target) === root) continue;
+      for (const { node, operator } of binding.definitions) {
+        const write = tracker.writeAt(node);
+        if (!write || LOGICAL_ASSIGNMENTS.has(operator ?? "")) continue;
+        const byArm = values.get(write.fn) ?? new Map<AnyNode | undefined, NewValue[]>();
+        values.set(write.fn, byArm);
+        const jumps = jumpsOf.get(write.fn) ?? [];
+        let lastExit = -1;
+        let i = firstFrom(jumps, node.start) - 1;
+        for (; i >= 0; i--) {
+          const { start, from } = jumps[i]!;
+          if (!from) lastExit = Math.max(lastExit, start);
+          else if (from.start <= node.start && node.end <= from.end) break;
+        }
+        const lastJump = jumps[i]?.start ?? -1;
+        const arm = write.arms[write.arms.length - 1];
+        const list = byArm.get(arm);
+        const made: NewValue = { start: node.start, end: skippedFrom(node.start), lastJump, lastExit: Math.max(lastExit, lastJump) };
+        if (list) list.push(made);
+        else byArm.set(arm, [made]);
+      }
+    }
+    for (const byArm of values.values()) for (const list of byArm.values()) list.sort((a, b) => a.start - b.start);
+    /** Where the last new value before `use` in its function that always comes before it starts; -1 when there is none. */
+    const lastValue = (use: MemberUse): number => {
+      const byArm = values.get(use.fn);
+      let last = -1;
+      if (byArm)
+        for (const arm of [undefined, ...use.arms]) {
+          const list = byArm.get(arm);
+          if (!list) continue;
+          let i = firstFrom(list, use.member.start) - 1;
+          while (i >= 0 && list[i]!.start > last && list[i]!.end <= use.member.start) i--;
+          if (i >= 0) last = Math.max(last, list[i]!.start);
+        }
+      return last;
+    };
+    // Per function, its updateMultiple() uses by place: the innermost arm, loop and skippable part
+    // around them. Of the ones of one place after a use, the use reaches the first if it reaches any.
+    interface Place {
+      readonly uses: Array<{ readonly start: number; readonly value: number; readonly at: (typeof bulk)[number] }>;
+      readonly arms: readonly AnyNode[];
+      readonly loops: readonly AnyNode[];
+    }
+    const placesOf = new Map<AnyNode, Place[]>();
+    const placeAt = new Map<AnyNode | undefined, Map<string, Place>>();
+    for (const at of [...bulk].sort((a, b) => a.use.member.start - b.use.member.start)) {
+      const { use } = at;
+      const arm = use.arms[use.arms.length - 1];
+      const inArm = placeAt.get(arm) ?? new Map<string, Place>();
+      placeAt.set(arm, inArm);
+      const loops = use.loops.filter((loop) => inside(use.fn, loop));
+      const key = `${use.fn.start}:${skippedFrom(use.member.start)}:${loops[loops.length - 1]?.start ?? -1}`;
+      let place = inArm.get(key);
+      if (!place) {
+        inArm.set(key, (place = { uses: [], arms: use.arms, loops }));
+        const list = placesOf.get(use.fn);
+        if (list) list.push(place);
+        else placesOf.set(use.fn, [place]);
+      }
+      place.uses.push({ start: use.member.start, value: lastValue(use), at });
+    }
+    const inOrder = [...placesOf].map(([fn, places]) => ({ fn, uses: places.flatMap((place) => place.uses).sort(byStart) }));
+    const first = inOrder.map(({ uses: list }) => list[0]!.at);
+    const handed = inOrder.flatMap(({ uses: list }) => list.find(({ value }) => value < 0)?.at ?? []);
+    /** The updateMultiple() of its own function that `use` may come before, if any. */
+    const beforeInFunction = (use: MemberUse): (typeof bulk)[number] | undefined => {
+      const end = use.member.end;
+      const byArm = values.get(use.fn);
+      const own = byArm ? use.arms.flatMap((arm) => [byArm.get(arm) ?? []]) : [];
+      /** True when a new value on the use's own path always comes after it and before `to`, whatever jumps between. */
+      const renewed = (to: number, jump: "lastJump" | "lastExit"): boolean =>
+        [byArm?.get(undefined) ?? [], ...own].some((list) => {
+          const from = firstFrom(list, end);
+          const until = Math.min(list.length, from + MAX_NEW_VALUES);
+          for (let i = from; i < until && list[i]!.start < to; i++) if (list[i]![jump] < end && to < list[i]!.end) return true;
+          return false;
+        });
+      let left = use.arms.length - 1;
+      while (left >= 0 && !paths.leaving.has(use.arms[left]!)) left--;
+      const loops = use.loops.filter((loop) => inside(use.fn, loop));
+      const runsAgain = use.fn.type !== "Program" && homes.get(root) !== use.fn;
+      let found: Place["uses"][number] | undefined;
+      for (const place of placesOf.get(use.fn) ?? []) {
+        const to = place.uses[firstFrom(place.uses, end)];
+        if (!to || (found && found.start < to.start) || to.value >= end) continue;
+        // The first arm they do not share.
+        const shared = sharedStart(use.arms, place.arms);
+        const mine = use.arms[shared];
+        const other = place.arms[shared];
+        const choice = mine && paths.choiceOf.get(mine);
+        const apart = left >= shared || (choice !== undefined && other !== undefined && paths.choiceOf.get(other) === choice && !paths.fallsOn.has(mine!));
+        if (apart || renewed(to.start, "lastJump")) {
+          // Not on one run of the code around both, but a next run of it may start with the same record.
+          const loop = place.loops[sharedStart(loops, place.loops) - 1];
+          const nextPass = loop !== undefined && to.value < repeatedFrom(loop) && !renewed(loop.end - 1, "lastJump");
+          if (!nextPass && (!runsAgain || to.value >= 0 || renewed(use.fn.end - 1, "lastExit"))) continue;
+        }
+        found = to;
+      }
+      return found?.at;
+    };
+    // The updateMultiple() that `use` may come before, if any.
+    const before = (use: MemberUse): (typeof bulk)[number] | undefined =>
+      beforeInFunction(use) ?? (lastValue(use) < 0 ? first : handed).find(({ use: u }) => u.fn !== use.fn);
+    for (const { record, use } of uses) {
+      const at = before(use);
+      if (!at) continue;
+      const name = record.binding.name;
+      const bulkCall = `${at.record.binding.name}.updateMultiple()`;
+      if (use.assigned) {
+        out.push({
+          rule: "CORR-UM-ASSIGN",
+          action: "block",
+          message:
+            `${name}.${use.name ?? "[…]"} = … sets ${use.name === undefined ? "a field" : `the field ${use.name}`} by direct assignment before ${bulkCall}: ` +
+            "the platform's documentation asks for setValue() with updateMultiple(), and a direct assignment can update every record " +
+            "of the table instead of the records the query matches.",
+          position: positionOf(use.member),
+          fix: `Set it with ${name}.setValue('${use.name ?? "field"}', value) before ${bulkCall}.`,
+        });
+        continue;
+      }
+      // Called, or taken to be run another way (`gr.setLimit.call(gr, 10)`).
+      if (UM_LIMITS.has(use.name ?? "")) {
+        out.push({
+          rule: "CORR-UM-LIMIT",
+          action: "warn",
+          message:
+            `${name}.${use.name}() does not bound ${bulkCall}, which the platform's documentation says not to combine with ` +
+            "setLimit() or chooseWindow(): it may update every record the query matches.",
+          position: positionOf(use.member.property),
+          fix:
+            "Update in keyset batches instead: orderBy('sys_id'), addQuery('sys_id', '>', the last sys_id of the batch before), " +
+            "setLimit(n), query(), then update() each record in a next() loop.",
+        });
+      }
+      if (use.call && use.name === "setValue") {
+        const [fieldArg, valueArg] = use.call.arguments;
+        if (!valueArg || valueArg.type === "SpreadElement" || ctx.values.stringOf(valueArg) !== "") continue;
+        const field = fieldArg && fieldArg.type !== "SpreadElement" ? ctx.values.stringOf(fieldArg) : undefined;
+        const shown = field === undefined ? "the field" : field;
+        out.push({
+          rule: "CORR-UM-CLEAR",
+          action: "warn",
+          message: `${name}.setValue(${field === undefined ? "…" : `'${field}'`}, '') before ${bulkCall} does not clear ${shown}: an empty string leaves it as it is.`,
+          position: positionOf(use.member.property),
+          fix: `${name}.setValue(${field === undefined ? "…" : `'${field}'`}, 'NULL');`,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2375,7 +2782,7 @@ function exits(node: AnyNode, depth = 0): boolean {
   }
 }
 
-const byStart = (a: Point, b: Point): number => a.start - b.start;
+const byStart = (a: { readonly start: number }, b: { readonly start: number }): number => a.start - b.start;
 
 /** The index of the first point at or after `position` in points sorted by start. */
 function firstFrom(points: ReadonlyArray<{ readonly start: number }>, position: number): number {

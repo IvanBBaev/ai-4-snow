@@ -2239,8 +2239,8 @@ reviewed repository code).
   `gs.info('[{"token":"<value>"}]')`, a name of more than 64 characters before `:` or `=`, a
   second or later argument: `token = gr.get('u_x', '<value>')`, `gr.addQuery('u_x', '=', '<value>')`) that no
   reading places as a non-secret part is masked whole, its content one marker, in the journal's script,
-  in conditions and in log lines; a getter's key (`token = gs.getProperty('x.api_key')`) is hidden
-  too, which exposes nothing. That costs over-masking, never a block. Measured with
+  in conditions and in log lines; a getter's key (`token = gs.getProperty('x.api_key')`) was hidden
+  too until version 25 (FIX-241, below). That costs over-masking, never a block. Measured with
   `test/support/mask-corpus.mjs`: in FIX-002's families (3 seeds each of `gluedfrag` and `glued14`, 6
   of `gluedlog`, 3,600 texts, which plant calls in secrets' values on purpose) 7 literals are made
   whole in the journal's script, 45 in conditions and 50 in log lines, and in the query family (3
@@ -2374,6 +2374,23 @@ reviewed repository code).
   the tracked text files, each text read three ways: 236,775 distinct lines gain no marker, and 322,188 distinct windows of three
   lines gain 2 (0.0006%), both from the comment rule, in comments of the sources; the other three rules gain none; the 2% line
   of FIX-284 is far off. Masking only adds, so version 24 relaxes nothing.
+  Masking version 25 (FIX-241) narrows FIX-147's and FIX-148's catch-alls where they hid no value, in the journal's script,
+  conditions and log lines. Where only FIX-147's catch-all masked a call's literal in a secret's value whole, three forms print
+  as written: a literal a reading masked in part whose rest is only names, each right before `:`, `=`, `!=`, `<` or `>` and a
+  marker after it, with quotes, brackets and separators (`{"key":"[REDACTED:secret]"}`); as the first argument of a message call
+  (`gs.info`, `gs.warn`, `gs.error`, `gs.addErrorMessage`, …), prose of two to twelve words of letters whose last word, or last
+  two, name a secret as whole words, then at most one `:`, `?`, `.` or `!` (`var token =` and then
+  `gs.info('Enter your password')`); and the key of `gs.getProperty('…')` with a property name's shape that FIX-157's shapes do
+  not judge random (`token = gs.getProperty('x_acme.api.token')`). And a 40-hex commit id after the word `commit`, in a
+  literal that names no secret (`gs.info('deployed commit <40 hex digits>')`), is no longer read by FIX-148's shapes in a
+  condition or a log line. One word alone (it may be the value itself), prose in any other call, a digit, a sign or a word
+  after the secret's name, any other word or sign beside a marker, and a key of any other shape stay masked whole, as before.
+  Every other reading is merged as before, so what FIX-248's line rule (version 20) masks stays masked: prose that names a
+  secret with `:` after it (`gs.info('Enter your password:')`) and, on a line that names a secret, a getter's key that names none.
+  Measured against version 24: in the generated families of `test/support/mask-corpus.mjs` (13,800 texts, three readings)
+  no planted value that version 24 hides shows, masking twice changes nothing, and 1,232 readings print fewer markers;
+  of 259,317 distinct ordinary lines (the tracked text files) 8,181 are masked in a reading before and after, and 6 print
+  fewer markers, none more. It shows text version 24 hid, so version 25 relaxes.
   FIX-149's comparison with `<`, `>` and in a `case` on one line, and FIX-207's branch in a block comment, a template's text and a
   literal joined by `+` before the first masked one, are masked by version 20 already (the catch-all for a line that names
   a secret); `test/mask-residue.test.js` pins each. **Limits (D1: a form no rule masks without masking plain words), each

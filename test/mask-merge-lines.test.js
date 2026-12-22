@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { maskLogLine, maskScript, maskText } from "../build/mask/index.js";
 import { readingsOf, unionOf } from "../build/mask/text.js";
 import { afterGroup, comparedLiteral, gluedPieces, mulberry32, queryArguments, showing, ternarySecrets } from "./support/mask-corpus.mjs";
-import { readNow, readV19 } from "./support/mask-merge.mjs";
+import { readNow, readV19, readV24 } from "./support/mask-merge.mjs";
 
 const families = () => [
   ...[1, 2].flatMap((seed) => ["gluedfrag", "glued14", "gluedlog"].map((family) => gluedPieces(seed, family))),
@@ -85,6 +85,7 @@ test("version 20 hides what version 19 hid over generated and mutated texts, sho
   const lost = [];
   const changed = [];
   const hiddenLess = [];
+  let narrowed = 0;
   let planted = 0;
   let texts = 0;
   for (const next of families()) {
@@ -96,7 +97,14 @@ test("version 20 hides what version 19 hid over generated and mutated texts, sho
         for (const [reading, mask] of Object.entries(readNow)) {
           const now = mask(text);
           const before = readV19[reading](text);
-          if (unionOf(text, [now, before]).value !== unionOf(text, [now]).value) hiddenLess.push(`${reading}: ${text} => ${now} (${before})`);
+          // What version 25 shows of what version 19 hid is FIX-241's narrowing (a getter's key, prose, a literal masked in part, a
+          // commit id): there version 24, which FIX-248 made, is held to version 19, and the texts are counted, so that the
+          // narrowing cannot grow unseen; the planted values are held to version 19 below whatever the version.
+          if (unionOf(text, [now, before]).value !== unionOf(text, [now]).value) {
+            narrowed++;
+            const v24 = readV24[reading](text);
+            if (unionOf(text, [v24, before]).value !== unionOf(text, [v24]).value) hiddenLess.push(`${reading}: ${text} => ${v24} (${before})`);
+          }
           for (const value of showing(now, values)) if (!before.includes(value)) lost.push(`${reading}: ${value} in ${text} => ${now}`);
           const again = reading === "the journal's script" ? maskScript(now, true).value : reading === "a log line" ? maskLogLine(now).value : maskText(now);
           if (again !== now) changed.push(`${reading}: ${text} => ${now} => ${again}`);
@@ -106,6 +114,7 @@ test("version 20 hides what version 19 hid over generated and mutated texts, sho
   }
   assert.ok(texts > 3000 && planted > 6000, `${texts} texts, ${planted} values planted`);
   assert.deepEqual(hiddenLess.slice(0, 5), []);
+  assert.equal(narrowed, 174);
   assert.deepEqual(lost.slice(0, 5), []);
   assert.deepEqual(changed.slice(0, 5), []);
 });

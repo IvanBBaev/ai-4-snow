@@ -106,6 +106,11 @@
       "version": 24,
       "relaxes": false,
       "what": "FIX-295: in a secret's value, a quoted literal in a `//` comment on its own line after a line that ends in `?` or `:`, and the literals of a `{` that starts the line after one (keys too); the literals of a line that starts with `/` after a line of a secret that leaves a quote open; a bare value or literal after a line that starts with `+`, `||` or `??` and follows a group."
+    },
+    {
+      "version": 25,
+      "relaxes": true,
+      "what": "FIX-241: where only FIX-147's catch-all masked a call's literal in a secret's value whole, a literal a reading masked in part whose rest is only names right before an operator and a marker, and as a call's first argument prose of two words or more that ends in a secret's name with no value after it (a message call's only) and the key of `gs.getProperty('…')` with a property name's shape, stay as written; a 40-hex commit id after the word `commit`, in a literal that names no secret, is no longer masked by FIX-148's shapes in a condition or a log line."
     }
   ],
   "fieldNames": [

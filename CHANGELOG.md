@@ -22,6 +22,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   of it at any depth, FIX-272). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
+- The masking, now version 25, keeps what FIX-147's and FIX-148's catch-alls hid with no value in it: in a call in a
+  secret's value, a literal a reading masked in part whose rest is only names before an operator and a marker, prose of two
+  words or more that ends in a secret's name with no value after it as a message call's first argument, and the key of
+  `gs.getProperty('…')` with a property name's shape; and a 40-hex commit id after the word `commit` in a condition's or a
+  log line's literal that names no secret. A value beside each stays masked, and what the line rule of version 20 masks
+  stays masked (FIX-241).
 - The masking, now version 24, masks in a secret's value a quoted literal in a `//` comment on its own line after a line that
   ends in `?` or `:`, the literals of a `{` that starts the line after one (keys too), the literals of a line that starts with
   `/` after a line of a secret that leaves a quote open, and a bare value of one to three characters after a line that starts

@@ -126,3 +126,24 @@ test("a ternary's branches in a secret's value and a literal joined to a masked 
     ])
       assertLinear((text) => (mask("x"), mask(text)), input, sizes, 10, `${name} as ${what}`);
 });
+
+test("a literal of many 40-hex runs is read by its shape in time linear in its length, after the word `commit` too, in a condition and a log line (FIX-241)", () => {
+  const hex = (i) => (i * 2654435761 + 40503).toString(16).padStart(8, "0").repeat(5).slice(0, 40);
+  const fill = (unit) => (size) => {
+    let text = "";
+    for (let i = 0; text.length < size; i++) text += unit(i);
+    return text;
+  };
+  const shapes = {
+    "40-hex runs": (size) => `gs.info('${fill((i) => `${hex(i)} `)(size)}')`,
+    "commit ids": (size) => `gs.info('${fill((i) => `commit ${hex(i)} `)(size)}')`,
+    "commit ids in a literal that names a secret": (size) => `gs.info('token ${fill((i) => `commit ${hex(i)} `)(size)}')`,
+  };
+  // Sizes 32 times apart: a scan of the literal for each run in it costs per unit many times what one pass does.
+  for (const [name, input] of Object.entries(shapes))
+    for (const [what, mask] of [
+      ["a condition", (text) => maskText(text)],
+      ["a log line", (text) => maskLogLine(text).value],
+    ])
+      assertLinear((text) => (mask("x"), mask(text)), input, [1 << 14, 1 << 19], 10, `${name} as ${what}`);
+});

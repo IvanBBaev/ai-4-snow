@@ -48,7 +48,8 @@ test("the ternary branches and joined literals in a secret's value show in no re
   assert.deepEqual(extraIn, TERNARY_MARKERS);
 });
 
+// Version 24 put 627 / 1,258 / 1,329 and 2,959 / 3,408 / 3,224; FIX-241 keeps a getter's key there.
 const TERNARY_MARKERS = {
-  "the older families": { "the journal's script": 627, "a condition": 1258, "a log line": 1329 },
-  "the ternary family": { "the journal's script": 2959, "a condition": 3408, "a log line": 3224 },
+  "the older families": { "the journal's script": 625, "a condition": 1248, "a log line": 1319 },
+  "the ternary family": { "the journal's script": 2895, "a condition": 3341, "a log line": 3157 },
 };

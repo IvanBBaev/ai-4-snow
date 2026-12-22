@@ -646,3 +646,52 @@ export function bracedAndCookieForms(seed) {
   const text = forms[int(forms.length)]();
   return { text, values };
 }
+
+/**
+ * FIX-241's shapes, each beside a planted value: prose that names a secret in a call's literal on the line after a secret's
+ * name, a JSON literal a reading masked in part (a key shaped as an AWS access key id, also planted), the key of
+ * `gs.getProperty('…')` with a property name's shape, and a 40-hex commit id after the word `commit`. Per seed, a text, its
+ * planted values and the parts that print as written (`kept`).
+ */
+export function narrowedShapes(seed) {
+  const rnd = mulberry32(seed);
+  const int = (n) => Math.floor(rnd() * n);
+  const pick = (xs) => xs[int(xs.length)];
+  const AL = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
+  const word = (n) => Array.from({ length: n }, () => AL[int(AL.length)]).join("");
+  const values = [];
+  const v = () => {
+    const x = `Zq${word(5)}${int(90) + 10}${word(3)}`;
+    values.push(x);
+    return x;
+  };
+  const aws = () => {
+    const x = `AKIA${Array.from({ length: 16 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[int(32)]).join("")}`;
+    values.push(x);
+    return x;
+  };
+  const hex = () => Array.from({ length: 40 }, () => "0123456789abcdef"[int(16)]).join("");
+  const name = () => pick(["token", "password", "api_key", "u_secret"]);
+  const join = () => pick([" + ", " || ", " ?? "]);
+  const forms = [
+    () => {
+      const prose = pick(["Enter your password", "Wrong API key.", "Please give the passphrase", "Your access token?", "Check the client secret"]);
+      return { text: `var ${name()} =\n  gs.info('${prose}')${join()}'${v()}'`, kept: [`'${prose}'`] };
+    },
+    () => ({ text: `var ${name()} =\n  gs.info('{"key":"${aws()}"}')${join()}'${v()}'`, kept: [`'{"key":"[REDACTED:secret]"}'`] }),
+    () => {
+      const property = pick(["x_acme.api.token", "x.api_key", "x_acme.client_secret", "glide.oauth.token"]);
+      return pick([
+        { text: `${name()} = gs.getProperty('${property}')${join()}'${v()}'`, kept: [`'${property}'`] },
+        { text: `var ${name()} = gs.getProperty("${property}", "${v()}");`, kept: [`"${property}"`] },
+      ]);
+    },
+    () => {
+      const id = hex();
+      const lead = pick(["deployed commit ", "Commit: ", "at commit #", "built from commit "]);
+      return { text: `gs.info('${lead}${id}');\n${name()} = '${v()}';`, kept: [`'${lead}${id}'`] };
+    },
+  ];
+  const { text, kept } = forms[int(forms.length)]();
+  return { text, values, kept };
+}

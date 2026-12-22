@@ -16,6 +16,7 @@ import https from "node:https";
 import net, { isIP, type Socket } from "node:net";
 import tls from "node:tls";
 import type { Env } from "./config.js";
+import { ipv6Literal, unbracketed } from "./ipv6.js";
 import type { FetchLike } from "./session.js";
 
 export interface TransportOptions {
@@ -47,20 +48,41 @@ export interface ProxyRoute {
   auth?: string;
 }
 
-/** NO_PROXY matching: `*`, exact host, domain suffix (`.example.com` or `example.com`), optional `:port`. */
+/** A NO_PROXY entry as host and port; an IPv6 literal (`[::1]`, `[::1]:8443` or a bare `::1`) as its shortest form. */
+function noProxyEntry(entry: string): { ipv6?: string; name: string; port?: string } {
+  const bracketed = /^\[([^\]]*)\](?::([^:]*))?$/.exec(entry);
+  // Two colons or more outside brackets are an address, never a host and a port: `::1:443` is one address.
+  if (bracketed || entry.split(":").length > 2) {
+    const ipv6 = ipv6Literal(bracketed ? (bracketed[1] ?? "") : entry);
+    return { name: "", ipv6, port: bracketed?.[2] };
+  }
+  const [name = "", port] = entry.replace(/^\*?\./, ".").split(":");
+  return { name: name.replace(/^\./, ""), port };
+}
+
+/**
+ * NO_PROXY matching: `*`, exact host, domain suffix (`.example.com` or `example.com`), optional
+ * `:port`. An IPv6 literal host (`::1`, as `host` or as `[::1]`) is matched only by an entry that
+ * names the same address, bracketed or bare, with a port only in brackets (`[::1]:8443`); an
+ * entry that does not read as an address, or names no host, matches nothing, and no suffix
+ * applies to an address.
+ */
 export function bypassesProxy(host: string, port: number, noProxy: string | undefined): boolean {
   if (!noProxy) return false;
   const target = host.toLowerCase();
+  const targetIpv6 = ipv6Literal(target);
   return noProxy
     .split(/[,\s]+/)
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean)
     .some((entry) => {
       if (entry === "*") return true;
-      const [name = "", entryPort] = entry.replace(/^\*?\./, ".").split(":");
+      const { ipv6, name, port: entryPort } = noProxyEntry(entry);
       if (entryPort && Number(entryPort) !== port) return false;
-      const bare = name.replace(/^\./, "");
-      return target === bare || target.endsWith(`.${bare}`);
+      if (targetIpv6 !== undefined || ipv6 !== undefined) return ipv6 !== undefined && ipv6 === targetIpv6;
+      // An entry with no host name (`.`, `*.`, `:443`, or one that does not read as an address) names nothing.
+      if (!name) return false;
+      return target === name || target.endsWith(`.${name}`);
     });
 }
 
@@ -136,9 +158,6 @@ export function proxyFor(url: URL, env: Env): ProxyRoute | undefined {
   if (setting?.problem) throw fetchError(setting.problem, "EPROXY");
   return setting?.route;
 }
-
-/** A URL's host name as a connection takes it: an IPv6 literal without its brackets. */
-const unbracketed = (hostname: string): string => hostname.replace(/^\[(.*)\]$/, "$1");
 
 /**
  * The certificate check of an IPv6 host. Node's own takes the address for a host name in several

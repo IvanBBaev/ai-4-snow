@@ -235,8 +235,9 @@ SN_PROTECTED=false
 - With no `-i` and no default, nothing runs: the CLI never guesses the instance.
 - The host is a bare `https` host: no user info, path, query, fragment or port other than 443.
   A rejected host is never echoed, as it may hold a password: a message shows at most its
-  parsed host name, and only a plain dotted one (a value that is itself a dotted host name
-  shows); `instances` shows it empty, with the `problem`.
+  parsed host name, and only a plain dotted one or an IPv6 address in its shortest form (a value
+  that is itself a dotted host name or an address shows); `instances` shows it empty, with the
+  `problem`.
   A host outside `*.service-now.com` / `*.servicenowservices.com` needs `add --custom-domain`,
   which stores `SN_CUSTOM_DOMAIN=true`; `instances` shows it as `customDomain`. A bare name without
   a dot is read as `<name>.service-now.com`, so `add` writes a host without a dot (a custom domain
@@ -244,7 +245,9 @@ SN_PROTECTED=false
   as that host. A custom domain named without a dot or a scheme (`SN_CUSTOM_DOMAIN=true` with
   `SN_INSTANCE=intranet`, as an older `add` wrote it, or `add --host intranet --custom-domain`) is
   refused by every command but `doctor`, which reports it: its full URL
-  (`SN_INSTANCE=https://intranet`) is written instead (FIX-245).
+  (`SN_INSTANCE=https://intranet`) is written instead (FIX-245). So is an IPv6 address without
+  its scheme (`SN_INSTANCE=[2001:db8::1]`, `[2001:db8::1]:443` or `2001:db8::1`), which no command reads: the message
+  names the address and the hint its full URL, `https://[2001:db8::1]` (FIX-247).
 - Instance names are lower-cased by `add` and `use`, may not be Windows device names (`con`,
   `nul`, `com1`, …) and may not differ from an existing name only by case. A profile is exactly a
   file named `<name>.env`: another file that the file system opens by that path, such as `b.ENV`,
@@ -1351,7 +1354,8 @@ comes without `edits`.
 ai-4-snow uses its own HTTPS client (no dependency). Behind a proxy, set `HTTPS_PROXY`
 (`http://[user:password@]proxy:port`, the user name and password percent-encoded, e.g. `%40` for
 `@`) and, for hosts to reach directly, `NO_PROXY` (`*`, exact hosts, domain suffixes, optional
-`:port`); NTLM/Kerberos proxies need a local helper such as px or cntlm. Only an http proxy is
+`:port`; an IPv6 address bracketed or bare, `[2001:db8::1]:443` or `2001:db8::1`, with a port only
+in brackets, names that address in any spelling and never a suffix); NTLM/Kerberos proxies need a local helper such as px or cntlm. Only an http proxy is
 used, with a plain CONNECT: an `https://` or `socks5://` setting, or one that is not a URL, has
 a malformed `%`-escape or an unencoded `/`, `?`, `#` or `@` in its user name or password, makes
 `run`, `probe` and `discover` exit 64 (`config`) before any request, unless `NO_PROXY` covers

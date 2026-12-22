@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { commandNames } from "../../build/cli.js";
-import { addInstance, describeInstances, profileHost } from "../../build/config.js";
+import { addInstance, describeInstances, normalizeBaseUrl, profileHost } from "../../build/config.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 
 // FIX-245: two profiles whose hosts differ never share an instance key. An IPv6 host is given with
@@ -245,4 +245,39 @@ test("add refuses a custom domain given without a dot or a scheme and writes not
   assert.match(out.json.message, /^--host names a custom domain without a dot or a scheme/);
   assert.match(out.json.hint, /--host https:\/\/<host> for a custom domain/);
   assert.equal(existsSync(path.join(env.AI4SNOW_HOME, "instances", "x.env")), false);
+});
+
+test("a profile or --host that names an IPv6 address without a scheme is refused with a message that names the address, not a host under service-now.com (FIX-247)", async () => {
+  for (const host of ["[2001:DB8:0::1]", "2001:db8::1", "[::1]", "::1", "[::1]:443", "[2001:db8::1]:8443"]) {
+    const address = host.includes("2001") ? "2001:db8::1" : "::1";
+    const env = testEnv();
+    writeInstance(env, "a", { host: "dev.example.com", customDomain: true });
+    writeInstance(env, "v6", { host, customDomain: true });
+    const out = await runCli(["instances"], { env });
+    assert.equal(out.exit, 64, `${host}: ${out.stderr}`);
+    assert.equal(out.json.failure, "config", host);
+    assert.equal(
+      out.json.message,
+      `Instance "v6": SN_INSTANCE names the IPv6 address [${address}] without a scheme, which no reader takes as a host: an IPv6 address is read only with its https://. No command but doctor runs while it is configured`,
+      host,
+    );
+    assert.match(
+      out.json.hint,
+      new RegExp(`^the user writes the address's full URL into SN_INSTANCE: SN_INSTANCE=https://\\[${address}\\] \\(.*v6\\.env\\)$`),
+      host,
+    );
+    assert.doesNotMatch(`${out.json.message} ${out.json.hint}`, /service-now\.com/, host);
+    const doctor = await runCli(["doctor"], { env });
+    const check = doctor.json.checks.find((c) => c.check === "profile" && c.instance === "v6");
+    assert.equal(check.status, "fail", host);
+    assert.match(check.detail, new RegExp(`^SN_INSTANCE names the IPv6 address \\[${address}\\] without a scheme`), host);
+
+    const added = await runCli(["add", "x", "--host", host, "--custom-domain", "--user", "admin"], { env: testEnv() });
+    assert.equal(added.exit, 64, `${host}: ${added.stderr}`);
+    assert.equal(added.json.failure, "config", host);
+    assert.match(added.json.message, new RegExp(`^--host names the IPv6 address \\[${address}\\] without a scheme`), host);
+    assert.equal(added.json.hint, `give the address's full URL: --host https://[${address}]`, host);
+  }
+  // With its scheme, the address is read as itself.
+  assert.equal(normalizeBaseUrl("https://[2001:DB8:0::1]", { customDomain: true }), "https://[2001:db8::1]");
 });

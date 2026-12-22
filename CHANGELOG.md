@@ -738,6 +738,13 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
 - An internal error (exit 70) whose message is longer than its reader's pipe or socket buffer reaches the reader whole:
   the process exits once both its JSON envelope and its stderr line are taken, or after 5 s when the reader stops
   reading, and prints nothing more while it waits (FIX-217).
+- A `NO_PROXY` entry names an IPv6 address as it names any other host: bracketed or bare
+  (`[2001:db8::1]`, `[2001:db8::1]:443`, `2001:db8::1`), in any spelling of the address, with a port
+  only in brackets; it splits no longer at the address's `:`, so a request to an address an entry
+  names goes direct and one it does not name goes through the proxy. An entry that names no host
+  (`.`, `*.`, `:443`) no longer sends a host with a trailing dot direct. A profile or `add --host` that
+  gives an IPv6 address without its scheme, a bracketed one with a port included, is refused with a message that names the address and the
+  hint `https://[<address>]`, no longer one about an instance under service-now.com (FIX-247).
 
 - A field check in an unrelated branch no longer hides an unknown field or skips its
   pre-run schema assertion, including in filters for bulk writes (FIX-044).

@@ -35,6 +35,7 @@ src/mask/**                                                            security
 src/local-file.ts                                                      security
 src/fs/**                                                              security
 src/identity.ts                                                        security
+src/ipv6.ts                                                            security
 src/approval/**                                                        security
 src/never/**                                                           security
 # The history's other files, by name: what show and list print, masked (FIX-119), how far a file is

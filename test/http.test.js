@@ -634,3 +634,79 @@ test("with NODE_USE_ENV_PROXY=1 the transport never uses a proxy setting the par
     assert.equal(refused, out.control === "failed" ? 1 : 0, `${label}: only Node's own agent reached the refused proxy (${JSON.stringify(out)})`);
   }
 });
+
+// FIX-247: a NO_PROXY entry names an IPv6 literal host as it names any other host.
+const IPV6_NAMING = ["2001:db8::1", "[2001:db8::1]", "[2001:db8::1]:443", "2001:DB8:0:0:0:0:0:1", "[2001:db8:0::1]:443", "other.example, [2001:db8::1]"];
+const IPV6_NOT_NAMING = [
+  "2001:db8::2",
+  "[2001:db8::2]",
+  "[2001:db8::1]:8443",
+  "2001:db8::1:443",
+  "db8::1",
+  "1",
+  ".1",
+  "[2001:db8::1%25en0]",
+  "[2001:db8::1]x",
+  "[]",
+  "example.com",
+];
+
+test("NO_PROXY names an IPv6 literal host bracketed or bare, with a port or without; any other entry sends it through the proxy (FIX-247)", () => {
+  const env = { HTTPS_PROXY: "http://proxy.example:3128" };
+  for (const noProxy of IPV6_NAMING) {
+    assert.equal(proxyFor(new URL("https://[2001:db8::1]/"), { ...env, NO_PROXY: noProxy }), undefined, noProxy);
+    assert.equal(bypassesProxy("2001:db8::1", 443, noProxy), true, noProxy);
+  }
+  for (const noProxy of IPV6_NOT_NAMING) {
+    assert.deepEqual(proxyFor(new URL("https://[2001:db8::1]/"), { ...env, NO_PROXY: noProxy }), { host: "proxy.example", port: 3128 }, noProxy);
+  }
+  // An address is no domain: no entry names a host by an address, nor an address by a suffix.
+  for (const [host, noProxy] of [
+    ["db8.example.com", "[2001:db8::1]"],
+    ["1.example.com", "2001:db8::1"],
+    ["127.0.0.1", "[127.0.0.1]"],
+  ]) {
+    assert.equal(bypassesProxy(host, 443, noProxy), false, `${host} / ${noProxy}`);
+  }
+  // An entry that names no host, or does not read as an address, sends a host by name through the proxy too, one
+  // with a trailing dot included (review round 1).
+  for (const noProxy of ["[]", "[foo]", "[%25en0]", "[::1]x", "a:b:c", "foo.com:443:x", ".", "*.", ":443", "2001:db8::1"]) {
+    for (const host of ["intranet.corp.", "intranet.corp"]) {
+      assert.deepEqual(proxyFor(new URL(`https://${host}/`), { ...env, NO_PROXY: noProxy }), { host: "proxy.example", port: 3128 }, `${host} / ${noProxy}`);
+    }
+  }
+  assert.equal(bypassesProxy("intranet.corp.", 443, "intranet.corp."), true);
+  // The forms of other hosts read as before.
+  assert.equal(bypassesProxy("dev.example.com", 8443, "dev.example.com:8443"), true);
+  assert.equal(bypassesProxy("dev.example.com", 443, "dev.example.com:8443"), false);
+  // A proxy setting the transport refuses is no problem for an IPv6 instance NO_PROXY names.
+  const refused = { HTTPS_PROXY: "socks5h://proxy.example:1080", NO_PROXY: "[2001:db8::1]" };
+  assert.equal(proxyProblem(refused, new URL("https://[2001:db8::1]")), undefined);
+  assert.match(proxyProblem(refused, new URL("https://[2001:db8::2]")) ?? "", /socks5h/);
+});
+
+test("a request to an IPv6 host that NO_PROXY names goes direct, and one it does not name goes through the proxy, for each entry form (FIX-247)", async (t) => {
+  const received = [];
+  const server = await ipv6Server(["::1"], received);
+  if (!server) return t.skip("no IPv6 loopback on this machine");
+  const { key, cert } = selfSigned(["::1"]);
+  const connects = [];
+  const proxy = answeringProxy(
+    https.createServer({ key, cert }, (_req, res) => res.end("through")),
+    connects,
+  );
+  const proxyEnv = { HTTPS_PROXY: `http://127.0.0.1:${await listen(proxy)}` };
+  const url = `https://[::1]:${server.port}/x`;
+  for (const noProxy of ["::1", "[::1]", `[::1]:${server.port}`, "0:0:0:0:0:0:0:1", `[0::1]:${server.port}`]) {
+    const response = await createTransport({ env: { ...proxyEnv, NO_PROXY: noProxy }, ca: server.cert })(url);
+    assert.equal(await response.text(), "direct", noProxy);
+  }
+  assert.equal(received.length, 5);
+  assert.deepEqual(connects, [], "no request went through the proxy");
+  for (const noProxy of ["::2", "[::2]", `[::1]:${server.port + 1}`, "1", ".1", "localhost"]) {
+    const response = await createTransport({ env: { ...proxyEnv, NO_PROXY: noProxy }, ca: cert })(url);
+    assert.equal(await response.text(), "through", noProxy);
+  }
+  assert.deepEqual(connects, Array(6).fill({ target: `[::1]:${server.port}`, auth: "" }));
+  assert.equal(received.length, 5, "nothing else went direct");
+});

@@ -22,6 +22,7 @@ import { grantsBroadAccess, systemAclReader, type AclReader } from "./acl.js";
 import { ConfigError } from "./errors.js";
 import { writeFileAtomic } from "./fs/atomic.js";
 import { sharedKey } from "./identity.js";
+import { ipv6Literal } from "./ipv6.js";
 import { isDeviceName } from "./knowledge/paths.js";
 import { parseAuthRecord, type AuthorisationView, type AuthRecord } from "./mandate.js";
 import { resolvePaths, type Paths } from "./paths.js";
@@ -199,7 +200,8 @@ function shownHost(hostname: string): string {
 /**
  * A custom domain named without a dot or a scheme (FIX-245): every reader would take it as `<value>.service-now.com`,
  * another instance than the custom domain it means, and send the password there. `add` never writes it; an older
- * `add --custom-domain` wrote it for a host without a dot.
+ * `add --custom-domain` wrote it for a host without a dot. An IPv6 address without a scheme, which no reader takes, gets
+ * the same refusal, with a message that names the address (FIX-247).
  */
 export class AmbiguousHostError extends ConfigError {}
 
@@ -208,7 +210,7 @@ export class AmbiguousHostError extends ConfigError {}
  * 443 and hosts outside the ServiceNow domains unless `customDomain` is set. `label` names the
  * value's source in the messages (SN_INSTANCE, or `--host` for `add`). A message never repeats
  * the value as written, which may hold a password (FIX-014): it shows at most the parsed host
- * name, and only when that is a plain DNS name.
+ * name, and only when that is a plain DNS name or an IPv6 address, in the URL parser's form.
  */
 export function normalizeBaseUrl(instance: string, options: { customDomain?: boolean; label?: string } = {}): string {
   const label = options.label ?? "SN_INSTANCE";
@@ -216,6 +218,17 @@ export function normalizeBaseUrl(instance: string, options: { customDomain?: boo
   if (!trimmed) throw new ConfigError(`${label} is empty`);
   if (trimmed.includes("@")) throw new ConfigError(`${label} must not contain user info ("@"); give the instance host only`);
   if (options.customDomain && !/^[a-z]+:\/\//i.test(trimmed) && !trimmed.includes(".")) {
+    // A bracketed address may carry a port (`[::1]:443`); the address alone is named.
+    const ipv6 = ipv6Literal(trimmed.replace(/^(\[[^\]]*\]):\d*$/, "$1"));
+    if (ipv6 !== undefined) {
+      // No reader takes an IPv6 address without its scheme; the parser's shortest form of it is safe to show.
+      throw new AmbiguousHostError(
+        `${label} names the IPv6 address [${ipv6}] without a scheme, which no reader takes as a host: an IPv6 address is read only with its https://`,
+        label === "SN_INSTANCE"
+          ? `the user writes the address's full URL into SN_INSTANCE: SN_INSTANCE=https://[${ipv6}]`
+          : `give the address's full URL: ${label} https://[${ipv6}]`,
+      );
+    }
     throw new AmbiguousHostError(
       `${label} names a custom domain without a dot or a scheme, which would be read as an instance under service-now.com, another instance than the custom domain (the value is not shown)`,
       label === "SN_INSTANCE"

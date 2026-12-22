@@ -7,9 +7,10 @@
 // `check` also holds OD-57's rule (B-143): every name in a decision's Affects line leads to a
 // status file or says why not. A status file may name the migration jobs its item delivers in an
 // optional `jobs:` field (B-158; OD-48, OD-60); `jobs` lists them per job, and `check` holds them
-// against the item lists of eval/jobs.json.
+// against the item lists of eval/jobs.json. It also refuses a `done <sha>` that HEAD's history
+// lacks (CHORE-004), and skips that part, with a note, in a shallow clone.
 //
-//   node scripts/backlog.mjs check [--date D]        validate the files, the table, the Affects names and the jobs
+//   node scripts/backlog.mjs check [--date D]        validate the files, the table, the Affects names, the jobs and the done SHAs
 //   node scripts/backlog.mjs table [--write]         print or write the ROADMAP table
 //   node scripts/backlog.mjs jobs [--json]           the items that name each migration job
 //   node scripts/backlog.mjs ready [--lane L]        claimable items, in the order to take them
@@ -496,16 +497,21 @@ export function writeTable(root, items = loadItems(root)) {
 }
 
 /**
- * Validation errors, a stale table, the Affects names that lead nowhere and the jobs that
- * eval/jobs.json and the status files disagree on, for `check` and the test. `today` is the clock of OD-57's seven days: the checked commit's committer date.
+ * Validation errors, a stale table, the Affects names that lead nowhere, the jobs that
+ * eval/jobs.json and the status files disagree on and the done SHAs that HEAD's history lacks, for
+ * `check` and the test. `today` is the clock of OD-57's seven days: the checked commit's committer
+ * date. A part that was skipped, such as the done SHAs in a shallow clone, adds its note to `notes`.
  */
-export function checkRepository(root, { today = commitDate(root) } = {}) {
+export function checkRepository(root, { today = commitDate(root), notes = [] } = {}) {
   const items = loadItems(root);
   const errors = validate(items, { anchors: specAnchors(root) });
   const roadmap = readFileSync(roadmapFile(root), "utf8");
   if (withTable(roadmap, renderTable(items)) !== roadmap) errors.push("docs/ROADMAP.md: the table is stale: run `node scripts/backlog.mjs table --write`");
   errors.push(...checkAffects({ entries: readLog(root), items, affects: loadAffects(root), rules: ruleIds(root), today }));
   errors.push(...checkJobs({ items, jobs: loadJobs(root) }));
+  const done = checkDoneCommits(root, items);
+  errors.push(...done.errors);
+  if (done.skipped) notes.push(done.skipped);
   return errors;
 }
 
@@ -706,6 +712,9 @@ const namesItem = (text, id) => new RegExp(`(?:^|[^\\w-])${id}(?!\\d)`).test(tex
 /** What follows `<ID>: ` in the subject of a commit that marks an item done or records its review or Outcome, not its work. */
 const NOT_WORK = /^(?:mark done|review record|outcome)\b/i;
 
+/** Whether a commit is the item's own work commit, as `done` picks it: `<ID>: …`, not its mark done, review record or Outcome. */
+const isOwnWorkCommit = (subject, id) => subject.startsWith(`${id}: `) && !NOT_WORK.test(subject.slice(id.length + 2));
+
 /**
  * Whether a commit is the item's work commit: its own `<ID>: …` commit, or the work commit of one
  * of its dependencies whose closing parenthesis names it, where its code landed (FIX-162's in
@@ -713,10 +722,73 @@ const NOT_WORK = /^(?:mark done|review record|outcome)\b/i;
  * commit.
  */
 function isWorkCommit(subject, item) {
-  if (subject.startsWith(`${item.id}: `)) return !NOT_WORK.test(subject.slice(item.id.length + 2));
+  if (subject.startsWith(`${item.id}: `)) return isOwnWorkCommit(subject, item.id);
   const carrier = item.depends.find((dep) => subject.startsWith(`${dep}: `));
   if (!carrier || NOT_WORK.test(subject.slice(carrier.length + 2))) return false;
   return namesItem(/\(([^()]*)\)$/.exec(subject)?.[1] ?? "", item.id);
+}
+
+const LARGE = { maxBuffer: 256 * 1024 * 1024 };
+
+/**
+ * Every commit of a revision's history, newest first, keyed by its full SHA, with its short SHA,
+ * as `done` writes it, and its subject; and `find`, the commits of it that a SHA prefix names.
+ */
+function historyOf(root, revision) {
+  const commits = new Map();
+  for (const line of git(root, ["log", "--format=%H %h %s", revision], LARGE).split("\n").filter(Boolean)) {
+    const [full, short] = line.split(" ", 2);
+    commits.set(full, { short, subject: line.slice(full.length + short.length + 2) });
+  }
+  const byPrefix = new Map();
+  for (const full of commits.keys()) byPrefix.set(full.slice(0, 7), [...(byPrefix.get(full.slice(0, 7)) ?? []), full]);
+  const find = (commit) => (byPrefix.get(commit.slice(0, 7)) ?? []).filter((full) => full.startsWith(commit));
+  return { commits, find };
+}
+
+/** The subject of a commit this clone holds, reachable or not; undefined when it holds none. */
+const subjectOf = (root, commit) =>
+  spawnSync("git", ["log", "-1", "--format=%s", `${commit}^{commit}`, "--"], { cwd: root, encoding: "utf8" }).stdout?.trim() || undefined;
+
+/**
+ * The done SHAs that HEAD's history lacks (CHORE-004). `done` names the branch's work commit when
+ * it runs, so a rebase after it leaves a SHA that never lands. Each error names the item, the SHA
+ * and HEAD's work commit of the item, as `done` picks it (of the stale commit's own subject when
+ * this clone still holds that commit), or says that HEAD has none. A shallow clone holds only part
+ * of the history and cannot tell: nothing is checked and `skipped` says so; CI's `check` job, which
+ * fetches every commit, checks them.
+ */
+export function checkDoneCommits(root, items) {
+  const shallow = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: root, encoding: "utf8" });
+  if (shallow.status !== 0) return { errors: ["done SHAs: not a git repository, so HEAD's history cannot be read"] };
+  if (shallow.stdout.trim() === "true") {
+    return { errors: [], skipped: "done SHAs not checked: a shallow clone holds only part of HEAD's history (CI's check job fetches every commit)" };
+  }
+  let history;
+  try {
+    history = historyOf(root, "HEAD");
+  } catch {
+    return { errors: ["done SHAs: HEAD's history cannot be read (no commit yet?)"] };
+  }
+  const errors = [];
+  for (const item of items.values()) {
+    const sha = /^done ([0-9a-f]{7,40})$/.exec(item.status)?.[1];
+    if (!sha) continue;
+    const found = history.find(sha);
+    if (found.length === 1) continue;
+    if (found.length > 1) {
+      const named = found.map((full) => history.commits.get(full).short).join(", ");
+      errors.push(`${item.id}: done ${sha} names more than one commit of HEAD's history (${named}): write the longer SHA of its work commit`);
+      continue;
+    }
+    const work = [...history.commits.values()].filter((commit) => isOwnWorkCommit(commit.subject, item.id));
+    const own = subjectOf(root, sha);
+    const same = work.filter((commit) => commit.subject === own);
+    const named = (same.length ? same : work).map((commit) => `${commit.short} ("${commit.subject}")`).join(", ");
+    const fix = work.length ? `HEAD's work commit of ${item.id} is ${named}` : `HEAD has no "${item.id}: …" work commit`;
+    errors.push(`${item.id}: done ${sha} is no commit of HEAD's history (a rebase after \`done\`?); ${fix}`);
+  }
+  return { errors };
 }
 
 /**
@@ -746,16 +818,8 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
   } catch {
     throw new BacklogError(`HEAD and ${remote}/main have no merge base: fetch ${remote} first`);
   }
-  const large = { maxBuffer: 256 * 1024 * 1024 };
   // Every commit of the cut SHA's history: its short SHA, as `done` writes it, and its subject. A short SHA resolves by prefix.
-  const commits = new Map();
-  for (const line of git(root, ["log", "--format=%H %h %s", sha], large).split("\n")) {
-    const [full, short] = line.split(" ", 2);
-    commits.set(full, { short, subject: line.slice(full.length + short.length + 2) });
-  }
-  const byPrefix = new Map();
-  for (const full of commits.keys()) byPrefix.set(full.slice(0, 7), [...(byPrefix.get(full.slice(0, 7)) ?? []), full]);
-  const onCut = (commit) => (byPrefix.get(commit.slice(0, 7)) ?? []).filter((full) => full.startsWith(commit));
+  const { commits, find: onCut } = historyOf(root, sha);
   const absent = (commit) => {
     const found = onCut(commit);
     if (found.length > 1) return `${commit} names more than one commit of the cut SHA's history`;
@@ -763,7 +827,7 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
   };
   // What fixes a stale done SHA: the commit of the cut SHA's history with the same subject, as a rebase leaves it.
   const sameSubject = (commit) => {
-    const subject = spawnSync("git", ["log", "-1", "--format=%s", `${commit}^{commit}`, "--"], { cwd: root, encoding: "utf8" }).stdout?.trim();
+    const subject = subjectOf(root, commit);
     if (!subject) return "this clone has no such commit";
     const same = [...commits.values()].filter((other) => other.subject === subject).map((other) => other.short);
     return same.length ? `the commit of its subject there is ${same.join(", ")}` : "no commit there has its subject";
@@ -806,7 +870,7 @@ export function cut(root, milestone, { remote = "origin", final = false, reposit
 
   // HEAD's files with their modes: a symbolic link (120000) or a submodule (160000) is no artifact.
   const tracked = new Map();
-  for (const entry of git(root, ["ls-tree", "-r", "-z", "HEAD"], large).split("\0").filter(Boolean)) {
+  for (const entry of git(root, ["ls-tree", "-r", "-z", "HEAD"], LARGE).split("\0").filter(Boolean)) {
     tracked.set(entry.slice(entry.indexOf("\t") + 1), entry.slice(0, entry.indexOf(" ")));
   }
   const escaped = repository?.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -1011,10 +1075,12 @@ export function main(argv, { out = process.stdout } = {}) {
       // The clock is HEAD's committer date unless --date sets another (a date, or today).
       const today = values.date === "today" ? localDate() : (values.date ?? commitDate(root));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new BacklogError(`--date ${today}: not YYYY-MM-DD or today`);
-      const errors = checkRepository(root, { today });
-      for (const error of errors) print(error);
+      const notes = [];
+      const errors = checkRepository(root, { today, notes });
+      for (const line of [...notes, ...errors]) print(line);
       if (errors.length) return 1;
-      print(`backlog ok: ${loadItems(root).size} status files, table current, every Affects name leads to a status file or says why not (on ${today})`);
+      const done = notes.length ? "" : "every done SHA in HEAD's history, ";
+      print(`backlog ok: ${loadItems(root).size} status files, table current, ${done}every Affects name leads to a status file or says why not (on ${today})`);
       return 0;
     }
     case "table":

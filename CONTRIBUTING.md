@@ -384,7 +384,11 @@ generated from it. The full rules are in
    sets `done <sha>` in the item's status file, regenerates the table and commits
    `<ID>: mark done` (re-run it after a later rebase; it amends that commit only while it is
    the branch's tip). It refuses a dirty tree, reads your local `origin/main` and validates
-   nothing: fetch first, and run `node scripts/backlog.mjs check` yourself. Before you ask for a
+   nothing: fetch first, and run `node scripts/backlog.mjs check` yourself. `check` refuses a
+   `done <sha>` that HEAD's history lacks, as a rebase after `done` leaves it, and names HEAD's
+   `<ID>: …` work commit of the item (or says that HEAD has none): run `done` again. A shallow
+   clone cannot tell, so there `check` skips that part with a note; CI's `check` job fetches every
+   commit and runs it (CHORE-004). Before you ask for a
    review, read [What reviews keep finding](docs/BACKLOG.md#what-reviews-keep-finding).
 6. Push the branch and wait for its `gate` to pass ([CI](#ci); OD-26). Its `review` job (B-120)
    needs an independent review record when the item's class is `security` or `contract`, or when

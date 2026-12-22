@@ -10,6 +10,7 @@ import {
   TABLE_START,
   affectsResolver,
   checkAffects,
+  checkDoneCommits,
   checkJobs,
   checkRepository,
   checklistLines,
@@ -75,6 +76,8 @@ function fixtureRepo(items) {
   writeFileSync(path.join(seed, "docs", "backlog", "lanes.json"), JSON.stringify({ default: 1, total: 6, milestones: {}, lanes: {} }));
   writeFileSync(path.join(seed, "docs", "ROADMAP.md"), `# Roadmap\n\n${TABLE_START}\n${TABLE_END}\n`);
   writeTable(seed, items);
+  // As in the repository: a checkout keeps LF where git's autocrlf is on, so the table still compares equal.
+  writeFileSync(path.join(seed, ".gitattributes"), "* text=auto eol=lf\n");
   git(seed, "add", "-A");
   git(seed, "commit", "--quiet", "-m", "seed");
   git(seed, "push", "--quiet", "origin", "main");
@@ -100,7 +103,10 @@ function runScript(cwd, args) {
 }
 
 test("the repository's backlog is valid and the ROADMAP table is generated from it (B-118); every Affects name leads somewhere on 2026-12-20 too (B-143)", () => {
-  assert.deepEqual(checkRepository(root), []);
+  const notes = [];
+  assert.deepEqual(checkRepository(root, { notes }), []);
+  // A test leg's shallow checkout skips the done SHAs (CHORE-004); a full clone checks them.
+  if (git(root, "rev-parse", "--is-shallow-repository") === "false") assert.deepEqual(notes, []);
   const items = loadItems(root);
   assert.ok(items.size > 200);
   const roadmap = readFileSync(path.join(root, "docs", "ROADMAP.md"), "utf8");
@@ -121,7 +127,8 @@ test("a status file round-trips, and a status change without table --write is ca
   assert.equal(parseItem(withOutcome).notes, "## Outcome\n\n- **Status:** in effect.");
   assert.equal(serializeItem({ ...parseItem(withOutcome), status: "done abc1234" }), withOutcome.replace("status: todo", "status: done abc1234"));
 
-  const { base } = fixtureRepo(backlog(item("B-100", { status: "done abc1234" }), entry));
+  // B-100 is not done: the fixture holds no commit abc1234, which check refuses (CHORE-004).
+  const { base } = fixtureRepo(backlog(item("B-100"), entry));
   const clone = path.join(base, "seed");
   writeFileSync(path.join(clone, "docs", "BACKLOG.md"), "# Backlog\n\n### B-100 — Item\n\n### B-101 — Item\n");
   assert.deepEqual(checkRepository(clone), []);
@@ -219,7 +226,8 @@ test("the optional jobs: field: absent or J1, J10 parses and is written after de
 
 test("jobs --json lists, per job J1…J11, the items that name it with status, milestone and priority; eval/jobs.json's item lists must match the jobs: fields (B-158)", async () => {
   const items = backlog(
-    item("B-100", { status: "done abc1234", jobs: ["J3"] }),
+    // Not done: the fixture holds no commit for a done SHA (CHORE-004).
+    item("B-100", { status: "blocked-owner", jobs: ["J3"] }),
     item("B-101", { milestone: "0.9-preview", priority: "1", jobs: ["J1", "J10"] }),
     item("B-102", { jobs: ["J3"], wave: "W0" }),
     item("B-103"),
@@ -238,14 +246,14 @@ test("jobs --json lists, per job J1…J11, the items that name it with status, m
   assert.deepEqual(of("J1"), [{ id: "B-101", status: "todo", milestone: "0.9-preview", priority: "1" }]);
   assert.deepEqual(of("J3"), [
     { id: "B-102", status: "todo", milestone: "0.9-internal", priority: "2" },
-    { id: "B-100", status: "done abc1234", milestone: "0.9-internal", priority: "2" },
+    { id: "B-100", status: "blocked-owner", milestone: "0.9-internal", priority: "2" },
   ]);
   assert.deepEqual(of("J10"), of("J1"));
   assert.deepEqual(of("J2"), []);
   assert.deepEqual(jobs, jobsOf(items));
   const text = await runScript(clone, ["jobs"]);
   assert.equal(text.code, 0, text.output);
-  assert.match(text.output, /^J3 {2}B-102 \(todo, 0\.9-internal, P2\), B-100 \(done abc1234, 0\.9-internal, P2\)$/m);
+  assert.match(text.output, /^J3 {2}B-102 \(todo, 0\.9-internal, P2\), B-100 \(blocked-owner, 0\.9-internal, P2\)$/m);
   assert.match(text.output, /^J2 {2}no item names it$/m);
 
   // No eval/jobs.json: nothing to compare. A file that agrees passes; a job without items is not compared.
@@ -396,6 +404,78 @@ test("done marks the item on its branch and amends that commit after a rebase; i
   assert.equal(git(clone, "log", "--format=%s", "origin/main..HEAD"), "B-001: mark done\nB-001: the feature");
   assert.equal(loadItems(clone).get("B-001").status, `done ${second.sha}`);
   assert.match(readFileSync(statusFile, "utf8"), /\n\n## Outcome\n\n- \*\*Decision:\*\* the feature\.\n$/);
+});
+
+test("check refuses a done SHA that HEAD's history lacks and names HEAD's work commit of the item; a shallow clone skips with a note (CHORE-004)", async () => {
+  const items = backlog(item("B-001"), item("B-002"), item("B-003"));
+  const { base, remote } = fixtureRepo(items);
+  const clone = cloneOf(remote, path.join(base, "work"));
+  const short = (dir, rev) => git(dir, "log", "-1", "--format=%h", rev);
+  writeFileSync(path.join(clone, "docs", "BACKLOG.md"), `# Backlog\n\n${[...items.keys()].map((id) => `### ${id} — Item\n`).join("\n")}`);
+  git(clone, "add", "-A");
+  git(clone, "commit", "--quiet", "-m", "B-001: an earlier part");
+  git(clone, "push", "--quiet", "origin", "main");
+  const earlier = short(clone, "HEAD");
+
+  // A current SHA passes: done names the branch's work commit, not its review record.
+  git(clone, "switch", "--quiet", "-c", "wp/b-001");
+  writeFileSync(path.join(clone, "feature.txt"), "one\n");
+  git(clone, "add", "feature.txt");
+  git(clone, "commit", "--quiet", "-m", "B-001: the feature");
+  git(clone, "commit", "--quiet", "--allow-empty", "-m", "B-001: review record");
+  const first = markDone(clone, "B-001");
+  assert.deepEqual(checkRepository(clone), []);
+
+  // Main moves and the branch is rebased without a new done: its SHA names a commit that never lands.
+  const other = cloneOf(remote, path.join(base, "other"));
+  git(other, "commit", "--quiet", "--allow-empty", "-m", "B-002: something else");
+  git(other, "push", "--quiet", "origin", "main");
+  git(clone, "fetch", "--quiet", "origin");
+  git(clone, "rebase", "--quiet", "origin/main");
+  const rebased = short(clone, "HEAD~2");
+  assert.notEqual(rebased, first.sha);
+  const stale = `B-001: done ${first.sha} is no commit of HEAD's history (a rebase after \`done\`?); HEAD's work commit of B-001 is`;
+  // This clone still holds the old commit, so only HEAD's commit of its subject is named.
+  assert.deepEqual(checkRepository(clone), [`${stale} ${rebased} ("B-001: the feature")`]);
+  const failed = await runScript(clone, ["check"]);
+  assert.equal(failed.code, 1, failed.output);
+  assert.ok(failed.output.includes(`${stale} ${rebased} ("B-001: the feature")`), failed.output);
+  assert.doesNotMatch(failed.output, /backlog ok/);
+
+  // A fresh clone, as CI's, never holds the old commit: every B-001 work commit on HEAD is named, newest first.
+  git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/wp/b-001");
+  const fresh = path.join(base, "fresh");
+  execFileSync("git", ["clone", "--quiet", "--branch", "wp/b-001", remote, fresh], { stdio: "ignore" });
+  assert.deepEqual(checkRepository(fresh), [`${stale} ${short(fresh, "HEAD~2")} ("B-001: the feature"), ${earlier} ("B-001: an earlier part")`]);
+
+  // A missing commit, and an item with no work commit on HEAD; a re-run of done after the rebase passes.
+  assert.equal(markDone(clone, "B-001").amended, true);
+  assert.deepEqual(checkRepository(clone), []);
+  writeItem(clone, { ...items.get("B-003"), status: "done 0000000" });
+  writeTable(clone);
+  assert.deepEqual(checkRepository(clone), [
+    `B-003: done 0000000 is no commit of HEAD's history (a rebase after \`done\`?); HEAD has no "B-003: …" work commit`,
+  ]);
+
+  // A shallow clone holds only part of the history: the done SHAs are skipped with a note, the rest is checked.
+  const shallow = path.join(base, "shallow");
+  execFileSync("git", ["clone", "--quiet", "--depth", "1", "--branch", "wp/b-001", pathToFileURL(remote).href, shallow], { stdio: "ignore" });
+  assert.equal(git(shallow, "rev-parse", "--is-shallow-repository"), "true");
+  const notes = [];
+  assert.deepEqual(checkRepository(shallow, { notes }), []);
+  assert.deepEqual(notes, ["done SHAs not checked: a shallow clone holds only part of HEAD's history (CI's check job fetches every commit)"]);
+  const skipped = await runScript(shallow, ["check"]);
+  assert.equal(skipped.code, 0, skipped.output);
+  assert.match(skipped.output, /^done SHAs not checked: a shallow clone/m);
+  assert.match(skipped.output, /^backlog ok: 3 status files, table current, every Affects name/m);
+  writeItem(shallow, { ...items.get("B-002"), status: "blocked-owner" });
+  assert.match(checkRepository(shallow).join("\n"), /the table is stale/);
+
+  // Outside a repository, or before its first commit, there is no history to read: that is an error, not a skip.
+  const empty = tempDir("ai4snow-backlog-");
+  assert.deepEqual(checkDoneCommits(empty, items), { errors: ["done SHAs: not a git repository, so HEAD's history cannot be read"] });
+  git(empty, "init", "--quiet", "-b", "main");
+  assert.deepEqual(checkDoneCommits(empty, items), { errors: ["done SHAs: HEAD's history cannot be read (no commit yet?)"] });
 });
 
 test("the one-time migration reads the hand-kept table, escaped pipes included", () => {

@@ -10,10 +10,12 @@ import {
   TABLE_START,
   affectsResolver,
   checkAffects,
+  checkJobs,
   checkRepository,
   checklistLines,
   claimedId,
   cut,
+  jobsOf,
   loadAffects,
   loadItems,
   markDone,
@@ -177,6 +179,112 @@ test("story-v1 comes between the two stages of 0.9, and 1.1 (Gate B) between 1.0
     validate(items).filter((error) => /milestone/.test(error)),
     [],
   );
+});
+
+test("the optional jobs: field: absent or J1, J10 parses and is written after decisions only when not empty; J12, j1, a repeat and a decision's jobs fail (B-158)", () => {
+  const plain = item("B-101");
+  const text = serializeItem(plain);
+  assert.doesNotMatch(text, /^jobs:/m);
+  assert.equal("jobs" in parseItem(text), false);
+  const withJobs = item("B-102", { decisions: ["OD-01"], jobs: ["J1", "J10"] });
+  const written = serializeItem(withJobs);
+  assert.match(written, /^decisions: OD-01\njobs: J1, J10\ntouches:/m);
+  assert.deepEqual(parseItem(written), withJobs);
+  // An empty jobs: line parses to none and is not written back.
+  const empty = parseItem(text.replace("touches:", "jobs: —\ntouches:"));
+  assert.deepEqual(empty.jobs, []);
+  assert.equal(serializeItem(empty), text);
+  assert.throws(() => parseItem(written.replace("touches:", "jobs: J2\ntouches:")), /field "jobs" repeated/);
+
+  const errors = validate(
+    backlog(
+      item("OD-01", { status: "decided 2026-12-12" }),
+      withJobs,
+      item("B-103", { jobs: ["J12", "j1", "J0", "J3", "J3"] }),
+      item("OD-02", { status: "decided 2026-12-12", jobs: [] }),
+    ),
+  );
+  assert.deepEqual(
+    errors.filter((error) => /job/.test(error)),
+    [
+      "B-103: unknown job J12: jobs are J1…J11",
+      "B-103: unknown job j1: jobs are J1…J11",
+      "B-103: unknown job J0: jobs are J1…J11",
+      "B-103: job J3 repeated",
+      "OD-02: a decision names no jobs: drop its jobs: field",
+    ],
+  );
+  assert.deepEqual(validate(backlog(item("OD-01", { status: "decided 2026-12-12" }), withJobs)), []);
+});
+
+test("jobs --json lists, per job J1…J11, the items that name it with status, milestone and priority; eval/jobs.json's item lists must match the jobs: fields (B-158)", async () => {
+  const items = backlog(
+    item("B-100", { status: "done abc1234", jobs: ["J3"] }),
+    item("B-101", { milestone: "0.9-preview", priority: "1", jobs: ["J1", "J10"] }),
+    item("B-102", { jobs: ["J3"], wave: "W0" }),
+    item("B-103"),
+  );
+  const { base } = fixtureRepo(items);
+  const clone = path.join(base, "seed");
+  writeFileSync(path.join(clone, "docs", "BACKLOG.md"), `# Backlog\n\n${[...items.keys()].map((id) => `### ${id} — Item\n`).join("\n")}`);
+  const listed = await runScript(clone, ["jobs", "--json"]);
+  assert.equal(listed.code, 0, listed.output);
+  const { jobs } = JSON.parse(listed.output);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ["J1", "J2", "J3", "J4", "J5", "J6", "J7", "J8", "J9", "J10", "J11"],
+  );
+  const of = (id) => jobs.find((job) => job.id === id).items;
+  assert.deepEqual(of("J1"), [{ id: "B-101", status: "todo", milestone: "0.9-preview", priority: "1" }]);
+  assert.deepEqual(of("J3"), [
+    { id: "B-102", status: "todo", milestone: "0.9-internal", priority: "2" },
+    { id: "B-100", status: "done abc1234", milestone: "0.9-internal", priority: "2" },
+  ]);
+  assert.deepEqual(of("J10"), of("J1"));
+  assert.deepEqual(of("J2"), []);
+  assert.deepEqual(jobs, jobsOf(items));
+  const text = await runScript(clone, ["jobs"]);
+  assert.equal(text.code, 0, text.output);
+  assert.match(text.output, /^J3 {2}B-102 \(todo, 0\.9-internal, P2\), B-100 \(done abc1234, 0\.9-internal, P2\)$/m);
+  assert.match(text.output, /^J2 {2}no item names it$/m);
+
+  // No eval/jobs.json: nothing to compare. A file that agrees passes; a job without items is not compared.
+  assert.deepEqual(checkRepository(clone), []);
+  mkdirSync(path.join(clone, "eval"), { recursive: true });
+  const writeJobs = (data) => writeFileSync(path.join(clone, "eval", "jobs.json"), typeof data === "string" ? data : JSON.stringify(data));
+  writeJobs({ jobs: [{ id: "J1", items: ["B-101"] }, { id: "J3", items: ["B-100", "B-102"] }, { id: "J10" }] });
+  assert.deepEqual(checkRepository(clone), []);
+  // A list that disagrees with a jobs: field fails, both ways, naming the job and the item.
+  writeJobs({
+    jobs: [
+      { id: "J1", items: ["B-101", "B-103"] },
+      { id: "J3", items: ["B-100"] },
+      { id: "J10", items: ["B-101", "B-404"] },
+    ],
+  });
+  assert.deepEqual(checkRepository(clone), [
+    "eval/jobs.json: J1 lists B-103, whose jobs: field does not name J1",
+    "eval/jobs.json: J3 does not list B-102, whose jobs: field names J3",
+    "eval/jobs.json: J10 lists B-404, which has no status file",
+  ]);
+  const check = await runScript(clone, ["check"]);
+  assert.equal(check.code, 1, check.output);
+  assert.match(check.output, /J3 does not list B-102/);
+  // A file of another shape, an unknown or repeated job and a bad items list fail; unreadable JSON stops check.
+  assert.deepEqual(checkJobs({ items, jobs: [] }), ['eval/jobs.json: "jobs" is a list of objects, each with an "id"']);
+  assert.deepEqual(
+    checkJobs({ items, jobs: { jobs: [{ id: "J12", items: [] }, { id: "J1", items: ["B-101"] }, { id: "J1" }, { id: "J2", items: "B-101" }] } }),
+    ['eval/jobs.json: job "J12" is not one of J1…J11', "eval/jobs.json: job J1 repeated", `eval/jobs.json: J2's "items" is not a list of IDs`],
+  );
+  writeJobs("{ not json");
+  assert.throws(() => checkRepository(clone), /eval\/jobs\.json: /);
+});
+
+test("the seeded jobs (B-158): J10 on B-304 (OD-60), J3 on B-615, B-616 and B-618 (OD-48)", () => {
+  const jobs = jobsOf(loadItems(root));
+  const named = (id) => jobs.find((job) => job.id === id).items.map((entry) => entry.id);
+  assert.ok(named("J10").includes("B-304"));
+  for (const id of ["B-615", "B-616", "B-618"]) assert.ok(named("J3").includes(id), id);
 });
 
 test("ready honours dependencies, claims, WIP limits, the global rule and the order; a parked item holds no milestone open", () => {

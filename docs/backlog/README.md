@@ -7,8 +7,8 @@ generated from these files.
 
 ## Fields
 
-A front matter of `key: value` lines, every field present, lists comma-separated; `—` or an empty
-value means none.
+A front matter of `key: value` lines, every field present but `jobs`, lists comma-separated; `—`
+or an empty value means none.
 
 | Field | Values |
 |---|---|
@@ -22,6 +22,7 @@ value means none.
 | `depends` | IDs that must be `done` (a decision: `decided`); `milestone:<m>` means every other item of that milestone is done or parked (OD-75 E15-Q11) |
 | `protection` | the protective counterparts of an item that keeps, stores or shows more data, or grants more permission; they are in `depends` too, and the table says `waits for protection` until they are done |
 | `decisions` | the owner decisions the item implements |
+| `jobs` | optional: the migration jobs of the MCP landscape the item delivers, `J1`…`J11` (OD-48: J1 live data, J2 schema, J3 code and automation, J4 compare and promote, J5 safe changes, J6 service desk, J7 inner loop, J8 operate, J9 persist knowledge, J10 several instances, J11 enterprise sign-in); each job once, never on a decision; written after `decisions`, and only when not empty (OD-60, B-158) |
 | `touches` | the files the item changes, for planning parallel work |
 | `review` | `security` or `contract`: an independent review before merge (OD-26); `global`: runs alone, nothing else in flight; `standard` |
 | `stability` | `stable`; `volatile` when its decision may change in the next review iteration |
@@ -93,6 +94,18 @@ already gives; a `notItems` or `deferred` name that a status file or a title now
 `deferred` reason whose quote is not in its decision; and an entry that no Affects line names. A
 decision's own commit files its names, gives the titles their working names, or adds the entries.
 
+## Migration jobs
+
+The `jobs:` fields are the data behind the migration guide's table of jobs (OD-48 Q11, OD-60
+I4-U22). `node scripts/backlog.mjs jobs --json` prints, for each job `J1`…`J11` in that order,
+the items that name it with their status, milestone and priority:
+`{ "jobs": [{ "id": "J3", "items": [{ "id": "B-615", "status": "todo", "milestone": "0.9-preview", "priority": "2" }] }] }`;
+B-440's `scripts/jobs-table.mjs` reads it. When `eval/jobs.json` exists, `check` reads its
+`"jobs"` list of objects, each with an `"id"` and, where it lists them, the job's `"items"` (IDs);
+for each job with `items`, that list and the `jobs:` fields must agree both ways, and each
+difference fails with the job and the item. A job without `items` is not compared; an unknown or
+repeated job, an item without a status file, or a file of another shape fails.
+
 ## Commands
 
 | Command | What it does |
@@ -103,4 +116,5 @@ decision's own commit files its names, gives the titles their working names, or 
 | `node scripts/backlog.mjs status [ID]` | open items, or one item, with dependencies and live claims |
 | `node scripts/backlog.mjs done <ID>` | on the item's branch: `status: done <sha>`, the table, and the commit `<ID>: mark done` (amended when it is already the tip) |
 | `node scripts/backlog.mjs table [--write]` | prints or writes the ROADMAP table |
-| `node scripts/backlog.mjs check [--date <YYYY-MM-DD>]` | validates the files, the table and the names in decisions' Affects lines, as the test does; the clock is HEAD's committer date, and `--date` sets another (a date, or `today`, in the local zone) |
+| `node scripts/backlog.mjs jobs [--json]` | per migration job, the items whose `jobs:` field names it, with status, milestone and priority |
+| `node scripts/backlog.mjs check [--date <YYYY-MM-DD>]` | validates the files, the table, the names in decisions' Affects lines and the jobs of `eval/jobs.json`, as the test does; the clock is HEAD's committer date, and `--date` sets another (a date, or `today`, in the local zone) |

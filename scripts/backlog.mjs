@@ -5,10 +5,13 @@
 // Specs stay in docs/BACKLOG.md. A claim is a pushed wp/<id> branch: `claim` creates it with an
 // empty lease, so of two sessions racing for one item exactly one wins.
 // `check` also holds OD-57's rule (B-143): every name in a decision's Affects line leads to a
-// status file or says why not.
+// status file or says why not. A status file may name the migration jobs its item delivers in an
+// optional `jobs:` field (B-158; OD-48, OD-60); `jobs` lists them per job, and `check` holds them
+// against the item lists of eval/jobs.json.
 //
-//   node scripts/backlog.mjs check [--date D]        validate the files, the table and the Affects names
+//   node scripts/backlog.mjs check [--date D]        validate the files, the table, the Affects names and the jobs
 //   node scripts/backlog.mjs table [--write]         print or write the ROADMAP table
+//   node scripts/backlog.mjs jobs [--json]           the items that name each migration job
 //   node scripts/backlog.mjs ready [--lane L]        claimable items, in the order to take them
 //   node scripts/backlog.mjs claim <ID> [--dir D]    push wp/<id>, then add its worktree
 //   node scripts/backlog.mjs release <ID>            drop a claim that has no commits
@@ -35,12 +38,17 @@ export const FIELDS = [
   "depends",
   "protection",
   "decisions",
+  "jobs",
   "touches",
   "review",
   "stability",
   "spec",
 ];
-const LIST_FIELDS = new Set(["depends", "protection", "decisions", "touches"]);
+const LIST_FIELDS = new Set(["depends", "protection", "decisions", "jobs", "touches"]);
+/** Fields a status file may leave out; the serializer writes them only when they are not empty. */
+const OPTIONAL_FIELDS = new Set(["jobs"]);
+/** The migration jobs of the MCP landscape (OD-48): J1 live data … J11 enterprise sign-in. */
+export const JOBS = Array.from({ length: 11 }, (_, index) => `J${index + 1}`);
 export const LANES = ["PLAN", "INFRA", "CORE", "DATA", "KNOWLEDGE", "ANALYZER", "WRAPPER", "AGENT", "DOCS", "PDI", "STORY"];
 // OD-39: 0.9 ships in two stages; 0.9-internal needs no input from the owner.
 /** In delivery order (OD-51 I4-Q4, OD-59): `story-v1` between the two stages of 0.9, `1.1` (Gate B) after 1.0. */
@@ -78,7 +86,7 @@ export function parseItem(text, file = "<item>") {
     if (key in item) throw new BacklogError(`${file}: field "${key}" repeated`);
     item[key] = LIST_FIELDS.has(key) ? splitList(raw) : raw.trim();
   }
-  const missing = FIELDS.filter((key) => !(key in item));
+  const missing = FIELDS.filter((key) => !(key in item) && !OPTIONAL_FIELDS.has(key));
   if (missing.length) throw new BacklogError(`${file}: missing ${missing.join(", ")}`);
   const notes = notesOf(match[2]);
   if (notes) item.notes = notes;
@@ -96,7 +104,7 @@ function notesOf(body) {
 }
 
 export function serializeItem(item) {
-  const lines = FIELDS.map((key) => {
+  const lines = FIELDS.filter((key) => !OPTIONAL_FIELDS.has(key) || item[key]?.length).map((key) => {
     const value = LIST_FIELDS.has(key) ? item[key].join(", ") : item[key];
     return value === "" ? `${key}:` : `${key}: ${value}`;
   });
@@ -180,6 +188,10 @@ export function validate(items, { anchors } = {}) {
       if (!item.depends.includes(guard)) fail(item, `protection ${guard} is not in depends`);
     }
     for (const decision of item.decisions) if (!items.has(decision)) fail(item, `unknown decision ${decision}`);
+    if (isDecision && "jobs" in item) fail(item, "a decision names no jobs: drop its jobs: field");
+    const jobs = item.jobs ?? [];
+    for (const job of jobs.filter((job) => !JOBS.includes(job))) fail(item, `unknown job ${job}: jobs are J1…J11`);
+    for (const job of jobs.filter((job, index) => jobs.indexOf(job) === index && jobs.indexOf(job, index + 1) >= 0)) fail(item, `job ${job} repeated`);
     if (anchors && !anchors.has(item.spec)) fail(item, `spec ${item.spec} names no heading`);
   }
   for (const cycle of findCycles(items)) errors.push(`dependency cycle: ${cycle.join(" → ")}`);
@@ -366,6 +378,70 @@ export function checkAffects({ entries, items, affects, rules = new Set(), today
   return errors;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The migration jobs (B-158; OD-48 Q11, OD-60 I4-U22)
+
+const JOBS_FILE = "eval/jobs.json";
+
+/**
+ * Per job J1…J11, in that order, the items whose `jobs:` field names it, each with its status,
+ * milestone and priority, in table order: what `jobs --json` prints and B-440's table reads.
+ */
+export function jobsOf(items) {
+  const named = [...items.values()].filter((item) => item.jobs?.length).sort(byPosition);
+  return JOBS.map((id) => ({
+    id,
+    items: named.filter((item) => item.jobs.includes(id)).map(({ id: item, status, milestone, priority }) => ({ id: item, status, milestone, priority })),
+  }));
+}
+
+/** eval/jobs.json as parsed JSON (B-440 writes it); undefined when the file is absent. */
+export function loadJobs(root) {
+  const file = path.join(root, ...JOBS_FILE.split("/"));
+  if (!existsSync(file)) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new BacklogError(`${JOBS_FILE}: ${error.message}`);
+  }
+}
+
+/**
+ * Where eval/jobs.json lists items for a job (`{ "jobs": [{ "id": "J3", "items": ["B-615", …] }] }`),
+ * that list and the status files' `jobs:` fields agree both ways; each difference names the job
+ * and the item. A job without `items` is not compared. A file of another shape, an unknown or
+ * repeated job, or an item without a status file fails too.
+ */
+export function checkJobs({ items, jobs }) {
+  if (jobs === undefined) return [];
+  const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isObject(jobs) || !Array.isArray(jobs.jobs) || !jobs.jobs.every(isObject)) return [`${JOBS_FILE}: "jobs" is a list of objects, each with an "id"`];
+  const errors = [];
+  const seen = new Set();
+  for (const job of jobs.jobs) {
+    if (!JOBS.includes(job.id)) {
+      errors.push(`${JOBS_FILE}: job ${JSON.stringify(job.id)} is not one of J1…J11`);
+      continue;
+    }
+    if (seen.has(job.id)) errors.push(`${JOBS_FILE}: job ${job.id} repeated`);
+    seen.add(job.id);
+    if (job.items === undefined) continue;
+    if (!Array.isArray(job.items) || !job.items.every((id) => typeof id === "string")) {
+      errors.push(`${JOBS_FILE}: ${job.id}'s "items" is not a list of IDs`);
+      continue;
+    }
+    for (const id of job.items) {
+      if (!items.has(id)) errors.push(`${JOBS_FILE}: ${job.id} lists ${id}, which has no status file`);
+      else if (!items.get(id).jobs?.includes(job.id)) errors.push(`${JOBS_FILE}: ${job.id} lists ${id}, whose jobs: field does not name ${job.id}`);
+    }
+    for (const item of [...items.values()].sort(byPosition)) {
+      if (item.jobs?.includes(job.id) && !job.items.includes(item.id))
+        errors.push(`${JOBS_FILE}: ${job.id} does not list ${item.id}, whose jobs: field names ${job.id}`);
+    }
+  }
+  return errors;
+}
+
 /** Today's date (YYYY-MM-DD) in the local zone, as `%cs` gives a commit's date in its committer's zone. */
 export function localDate(now = new Date()) {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, "0")).join("-");
@@ -420,8 +496,8 @@ export function writeTable(root, items = loadItems(root)) {
 }
 
 /**
- * Validation errors, a stale table and the Affects names that lead nowhere, for `check` and the
- * test. `today` is the clock of OD-57's seven days: the checked commit's committer date.
+ * Validation errors, a stale table, the Affects names that lead nowhere and the jobs that
+ * eval/jobs.json and the status files disagree on, for `check` and the test. `today` is the clock of OD-57's seven days: the checked commit's committer date.
  */
 export function checkRepository(root, { today = commitDate(root) } = {}) {
   const items = loadItems(root);
@@ -429,6 +505,7 @@ export function checkRepository(root, { today = commitDate(root) } = {}) {
   const roadmap = readFileSync(roadmapFile(root), "utf8");
   if (withTable(roadmap, renderTable(items)) !== roadmap) errors.push("docs/ROADMAP.md: the table is stale: run `node scripts/backlog.mjs table --write`");
   errors.push(...checkAffects({ entries: readLog(root), items, affects: loadAffects(root), rules: ruleIds(root), today }));
+  errors.push(...checkJobs({ items, jobs: loadJobs(root) }));
   return errors;
 }
 
@@ -898,7 +975,7 @@ export function migrate(root, { force = false } = {}) {
 // ---------------------------------------------------------------------------------------------
 // Command line
 
-const usage = `usage: node scripts/backlog.mjs <check [--date D] | table [--write] | ready [--lane L] | claim <ID> [--dir D] | release <ID> | status [ID] | done <ID> | cut <milestone> [--final] | migrate [--force]> [--remote R]`;
+const usage = `usage: node scripts/backlog.mjs <check [--date D] | table [--write] | jobs [--json] | ready [--lane L] | claim <ID> [--dir D] | release <ID> | status [ID] | done <ID> | cut <milestone> [--final] | migrate [--force]> [--remote R]`;
 
 function repositoryRoot() {
   return git(process.cwd(), ["rev-parse", "--show-toplevel"]);
@@ -917,6 +994,7 @@ export function main(argv, { out = process.stdout } = {}) {
     allowPositionals: true,
     options: {
       write: { type: "boolean" },
+      json: { type: "boolean" },
       force: { type: "boolean" },
       final: { type: "boolean" },
       lane: { type: "string" },
@@ -943,6 +1021,14 @@ export function main(argv, { out = process.stdout } = {}) {
       if (values.write) print(writeTable(root) ? "docs/ROADMAP.md: table written" : "docs/ROADMAP.md: table already current");
       else print(renderTable(loadItems(root)));
       return 0;
+    case "jobs": {
+      const jobs = jobsOf(loadItems(root));
+      if (values.json) print(JSON.stringify({ jobs }, null, 2));
+      else
+        for (const job of jobs)
+          print(`${job.id}  ${job.items.map((item) => `${item.id} (${item.status}, ${item.milestone}, P${item.priority})`).join(", ") || "no item names it"}`);
+      return 0;
+    }
     case "ready": {
       const items = loadItems(root);
       const claims = remoteClaims(root, values.remote);

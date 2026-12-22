@@ -17,6 +17,12 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   write mode while the knowledge is current (B-029): `KB-CHOICE-VALUE` names the stored value,
   `KB-REFERENCE-LITERAL` the sys_id or `setDisplayValue`; neither `--force` nor a suppression comment
   lowers it, and on stale knowledge it warns. A value that is neither a value nor a label warns.
+- The journal's sweep and `history` keep only the members each kind of line has, of the type this CLI writes them with,
+  and write each line as `JSON.stringify` writes its value (scrub version 5), so a member given twice or one no kind has (an own `__proto__`) is neither kept nor shown, and a line
+  of no kind this CLI writes (another `v`, a value that is no object) is dropped and not shown; a line nested deeper than
+  512 levels is never parsed whole; a temporary file that appears in the old layout's folder after its sweep is still
+  removed, and an entry of that name that is no file or link warns once and no longer keeps that folder's sweep from
+  completing (FIX-186).
 - A run whose identity check fails (`stale=identity`) records `staleIdentity` on its `finished` line, and the
   fingerprints of its `started` line, like a `v: 2` line's `scriptHmac` older than its key's binding, read
   `unknown` in `history show`, `list` and every comparer (FIX-161); nothing on disk is rewritten.

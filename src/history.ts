@@ -22,6 +22,12 @@
 // they skip the marker. The sweep and the purge also remove the temporary files that rewrites cut
 // short by a crash left behind, under their journals' locks.
 //
+// What is kept of a JSON part (FIX-186): the members its kind has, as some version of this CLI writes
+// them, written as JSON.stringify writes the value, so a member given twice or one no kind has (an
+// own `__proto__`) is not kept; a line of no kind this CLI writes (an unknown `v`, a value that is no
+// object) is dropped, and readers show nothing of it. Text nested deeper than the cut follows is
+// never parsed.
+//
 // The marker says which scrub rewrote a file, not what came after it: an older CLI on the same data
 // folder appends lines as it writes them. So the sweep also reads the lines added since a file was last
 // found clean, each once, and scrubs the file again when it would change one (FIX-131). How far a
@@ -59,7 +65,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   readSync,
   renameSync,
   rmSync,
@@ -402,9 +407,10 @@ interface SweepOptions extends HistoryOptions {
  * write scrub the file again. 1: B-252. 2 (B-239): the plain script, input and file hashes of v2
  * lines go too. 3 (FIX-057): no part of a line is kept as it was unless it is JSON. 4 (FIX-272): every free-text
  * string of a line, at any depth, is masked again as `history show` reads it, so a file a shallower sweep marked
- * is swept once more.
+ * is swept once more. 5 (FIX-186): a JSON part keeps only its kind's members and is written as JSON.stringify writes
+ * its value, and a line of no kind this CLI writes is dropped, so a file an earlier version found clean is judged again.
  */
-const SCRUB_VERSION = 4;
+const SCRUB_VERSION = 5;
 export const HISTORY_LOCK_WAIT_MS = 10_000;
 /** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
 const HISTORY_RENEW_MS = 10_000;
@@ -606,7 +612,12 @@ const LEGACY_KEPT = ["ok", "instance", "failure", "ran", "cancel", "message", "s
 
 /** A 0.1 line's `result` (the whole run result: value, logs, error) cut down to what a finished line keeps. */
 function scrubLegacyResult(result: Record<string, unknown>): Record<string, unknown> {
-  if ("oversized" in result || "unreadable" in result) return result;
+  // A placeholder's result keeps its size alone (FIX-186: nothing else an edit put beside it).
+  if (Object.hasOwn(result, "oversized") || Object.hasOwn(result, "unreadable")) {
+    const size = cutMembers(result, PLACEHOLDER_CUTS);
+    // One whose size is no scalar holds nothing: as a result that returned nothing, which a second sweep keeps.
+    return Object.keys(size).length ? size : { returned: false };
+  }
   const kept = Object.fromEntries(LEGACY_KEPT.filter((key) => key in result).map((key) => [key, result[key]]));
   if ("result" in result) {
     const json = JSON.stringify(result.result) ?? "null";
@@ -689,6 +700,217 @@ function maskedAgain(line: unknown): unknown {
 
 function isMarker(line: unknown): boolean {
   return isRecord(line) && isLineVersion(line.v) && line.kind === "scrubbed";
+}
+
+/**
+ * FIX-186: how a member is kept: its value as kept, or undefined to leave the member out. A scalar member keeps only a
+ * scalar; a closed object (an outcome, a result) only its own members, each by its own cut; an open object (`flags`,
+ * `analysis`, which carry what each command adds) any member but an own `__proto__`, at any depth.
+ */
+type Cut = (value: unknown) => unknown;
+/** The cut of each member of a kind of line, an object, or an array's items: a member the type gains and the list lacks fails the build. */
+type Cuts<T> = Readonly<Record<keyof T, Cut>>;
+const scalar: Cut = (value) => (value === null || ["string", "number", "boolean"].includes(typeof value) ? value : undefined);
+const open: Cut = (value) => (isRecord(value) ? withoutProto(value) : undefined);
+/** The members a closed object's cut keeps, and an array's item cut: what historyLineMembers names. */
+const MEMBERS = new WeakMap<Cut, Readonly<Record<string, Cut>>>();
+const ITEMS = new WeakMap<Cut, Cut>();
+const closed = (cuts: Readonly<Record<string, Cut>>): Cut => {
+  const cut: Cut = (value) => (isRecord(value) ? cutMembers(value, cuts) : undefined);
+  MEMBERS.set(cut, cuts);
+  return cut;
+};
+const listOf = (item: Cut): Cut => {
+  const cut: Cut = (value) => {
+    if (!Array.isArray(value)) return undefined;
+    const items = (value as unknown[]).map(item);
+    return items.every((kept, i) => kept === value[i]) ? value : items.filter((kept) => kept !== undefined);
+  };
+  ITEMS.set(cut, item);
+  return cut;
+};
+/** A result's shape (B-252): a type's name, or a map's kinds and size, as scrubShape keeps it. */
+const shapeCut: Cut = (value) => {
+  const shape = scrubShape(value);
+  return JSON.stringify(shape) === JSON.stringify(value) ? value : shape;
+};
+
+/**
+ * `record` with only the own members `cuts` names, each as its cut keeps it, in the order they stand (so a line this CLI
+ * wrote keeps its text): the same object when nothing changes. An own `__proto__` is never a member.
+ */
+function cutMembers(record: Record<string, unknown>, cuts: Readonly<Record<string, Cut>>): Record<string, unknown> {
+  let changed = false;
+  const kept: [string, unknown][] = [];
+  for (const [name, value] of Object.entries(record)) {
+    const cut = Object.hasOwn(cuts, name) ? cuts[name] : undefined;
+    const member = cut?.(value);
+    if (member !== value) changed = true;
+    if (member !== undefined) kept.push([name, member]);
+  }
+  return changed ? Object.fromEntries(kept) : record;
+}
+
+/** `value` without an own `__proto__` member at any depth: the same value when it holds none. */
+function withoutProto(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = (value as unknown[]).map(withoutProto);
+    return items.every((item, i) => item === value[i]) ? value : items;
+  }
+  if (!isRecord(value)) return value;
+  let changed = false;
+  const kept: [string, unknown][] = [];
+  for (const [name, item] of Object.entries(value)) {
+    const next = name === "__proto__" ? undefined : withoutProto(item);
+    if (next !== item) changed = true;
+    if (next !== undefined) kept.push([name, next]);
+  }
+  return changed ? Object.fromEntries(kept) : value;
+}
+
+const RESULT_CUTS: Cuts<ResultRecord> = { returned: scalar, maskVersion: scalar, shape: shapeCut, bytes: scalar, hmac: scalar };
+/** What a placeholder's result holds (placeholderLine): the size of the line it stands for. */
+const PLACEHOLDER_CUTS = { oversized: scalar, unreadable: scalar };
+/** The member the view of a line over the limit adds (pieceValue): the line's size. */
+const VIEW_CUTS = { oversized: scalar };
+const STARTED_CUTS: Cuts<StartedEntry> = {
+  v: scalar,
+  kind: scalar,
+  id: scalar,
+  at: scalar,
+  command: scalar,
+  instance: scalar,
+  host: scalar,
+  user: scalar,
+  cliVersion: scalar,
+  dataClass: scalar,
+  role: scalar,
+  authId: scalar,
+  flags: open,
+  reason: scalar,
+  ticket: scalar,
+  ticketWaiver: scalar,
+  inputHmac: scalar,
+  nonceTag: scalar,
+  scriptHmac: scalar,
+  script: scalar,
+  scriptMasked: scalar,
+  maskVersion: scalar,
+  generated: closed({ name: scalar, version: scalar } satisfies Cuts<GeneratedBy>),
+  story: closed({ id: scalar, step: scalar } satisfies Cuts<StoryStep>),
+};
+const FINISHED_CUTS: Cuts<FinishedEntry> = {
+  v: scalar,
+  kind: scalar,
+  id: scalar,
+  at: scalar,
+  outcome: closed({ ok: scalar, failure: scalar, ran: scalar, cancel: scalar, message: scalar } satisfies Cuts<Outcome>),
+  result: closed({ ...RESULT_CUTS, ...PLACEHOLDER_CUTS }),
+  durationMs: scalar,
+  historyId: scalar,
+  rollbackContext: scalar,
+  reversible: scalar,
+  rollbackUntil: scalar,
+  rollbackUntilSource: scalar,
+  historyExpires: scalar,
+  historyExpiresSource: scalar,
+  instanceTime: closed({ t0: scalar, t1: scalar } satisfies Cuts<NonNullable<FinishedEntry["instanceTime"]>>),
+  staleIdentity: closed({ instanceId: scalar } satisfies Cuts<NonNullable<FinishedEntry["staleIdentity"]>>),
+};
+const BLOCKED_CUTS: Cuts<BlockedEntry> = {
+  v: scalar,
+  kind: scalar,
+  id: scalar,
+  at: scalar,
+  command: scalar,
+  instance: scalar,
+  decision: scalar,
+  failure: scalar,
+  message: scalar,
+  flags: open,
+  scriptHmac: scalar,
+  analysis: open,
+};
+const CLASS_CUTS: Cuts<ClassEntry> = {
+  v: scalar,
+  kind: scalar,
+  id: scalar,
+  at: scalar,
+  instance: scalar,
+  from: scalar,
+  to: scalar,
+  role: scalar,
+  why: listOf(scalar),
+  stores: listOf(closed({ store: scalar, files: scalar, bytes: scalar } satisfies Cuts<NonNullable<ClassEntry["stores"]>[number]>)),
+};
+const DROPPED_CUTS: Cuts<DroppedLine> = { v: scalar, kind: scalar, scrub: scalar, bytes: scalar, at: scalar, id: scalar };
+/**
+ * FIX-186: the members each kind of line has, as some version of this CLI writes them (v2 lines lose their plain hashes
+ * in scrubLine first), and the `oversized` of a view; a kind that is not here no version writes. A 0.1 line, which has
+ * no `v`, holds what 0.1 wrote (`{at, options, script, result}`; its result as scrubLegacyResult leaves it). A member
+ * that a later version adds to a kind needs a new SCRUB_VERSION, so that this version leaves that version's files alone
+ * rather than drop the member (the test "FIX-186: the members of each kind are pinned with the scrub version").
+ */
+const LINE_CUTS: ReadonlyMap<string, Readonly<Record<string, Cut>>> = new Map<string, Readonly<Record<string, Cut>>>([
+  ["started", { ...STARTED_CUTS, ...VIEW_CUTS }],
+  ["finished", { ...FINISHED_CUTS, ...VIEW_CUTS }],
+  ["blocked", { ...BLOCKED_CUTS, ...VIEW_CUTS }],
+  ["class", { ...CLASS_CUTS, ...VIEW_CUTS }],
+  ["dropped", DROPPED_CUTS],
+]);
+/** The run result's fields a 0.1 line keeps (LEGACY_KEPT, then what scrubLegacyResult adds), each a scalar but the shape. */
+const LEGACY_RESULT_CUTS: Readonly<Record<string, Cut>> = {
+  ok: scalar,
+  instance: scalar,
+  failure: scalar,
+  ran: scalar,
+  cancel: scalar,
+  message: scalar,
+  scope: scalar,
+  historyId: scalar,
+  durationMs: scalar,
+  returned: scalar,
+  shape: shapeCut,
+  bytes: scalar,
+  ...PLACEHOLDER_CUTS,
+};
+const LEGACY_CUTS: Readonly<Record<string, Cut>> = {
+  at: scalar,
+  options: closed({ scope: scalar, rollback: scalar, raw: scalar, timeoutMs: scalar }),
+  script: scalar,
+  result: closed(LEGACY_RESULT_CUTS),
+  ...VIEW_CUTS,
+};
+
+/** The members each kind of line keeps and their cuts' names, for the test that pins them with SCRUB_VERSION (FIX-186). */
+export function historyLineMembers(): { scrub: number; kinds: Record<string, string[]> } {
+  // A closed object's members as `outcome.ok`, an array's items' as `stores[].store`.
+  const names = (cuts: Readonly<Record<string, Cut>>, prefix = ""): string[] =>
+    Object.entries(cuts).flatMap(([name, cut]) => {
+      const item = ITEMS.get(cut);
+      const path = `${prefix}${name}${item ? "[]" : ""}`;
+      const members = MEMBERS.get(item ?? cut);
+      return [path, ...(members ? names(members, `${path}.`) : [])];
+    });
+  const kinds = Object.fromEntries([...LINE_CUTS, ["0.1", LEGACY_CUTS] as const].map(([kind, cuts]) => [kind, names(cuts).sort()]));
+  return { scrub: SCRUB_VERSION, kinds };
+}
+
+/**
+ * FIX-186: a line as readers take it and the scrub writes it, after scrubLine: of a kind some version of this CLI writes,
+ * with only the members that kind has, each of the type it is written with (an outcome, a result, a time pair, a
+ * generator, a story step and a class line's stores with only their own members; `flags` and `analysis` without an own
+ * `__proto__` at any depth); undefined when it is no such line (a `v` that is neither 2, 3 nor absent, a kind no
+ * version writes, or no object), which readers show nothing of and the scrub drops. The rewrite writes the value as
+ * JSON.stringify writes it, never the text it was read from, so what only that text held (a member given twice) goes too.
+ * The same object when nothing changes.
+ */
+function knownLine(line: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(line)) return undefined;
+  let cuts: Readonly<Record<string, Cut>> | undefined;
+  if (line.v === undefined) cuts = LEGACY_CUTS;
+  else if (isLineVersion(line.v) && typeof line.kind === "string") cuts = LINE_CUTS.get(line.kind);
+  return cuts === undefined ? undefined : cutMembers(line, cuts);
 }
 
 /** A dropped line (FIX-057): readers skip it where they skip the marker. */
@@ -962,10 +1184,35 @@ type Piece = { text: string; parsed: unknown; bytes: number } | { head: string; 
  */
 function linePieces(line: FileLine, maxPieces: number): Piece[] {
   if (!("text" in line)) return [line];
-  const parsed = parseOne(line.text);
+  const parsed = parseBounded(line.text);
   const texts = parsed === undefined ? gluedPieces(line.text, maxPieces) : [];
   if (texts.length < 2) return [{ text: line.text, parsed, bytes: line.bytes }];
-  return texts.map((text) => ({ text, parsed: parseOne(text), bytes: Buffer.byteLength(text) }));
+  return texts.map((text) => ({ text, parsed: parseBounded(text), bytes: Buffer.byteLength(text) }));
+}
+
+/**
+ * The value of a piece's text, undefined when it is not JSON; and, before any parse, for text nested deeper than
+ * MAX_NESTING, as the grammar scan bounds it (FIX-186): such text is never parsed whole, which for a line of tens of
+ * MiB of brackets took seconds and gigabytes. One pass over the text, strings skipped; a closing bracket with none open
+ * makes it no JSON as well.
+ */
+function parseBounded(text: string): unknown {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 0x22) {
+      for (i++; i < text.length; i++) {
+        const d = text.charCodeAt(i);
+        if (d === 0x5c) i++;
+        else if (d === 0x22) break;
+      }
+    } else if (c === 0x7b || c === 0x5b) {
+      if (++depth > MAX_NESTING) return undefined;
+    } else if ((c === 0x7d || c === 0x5d) && --depth < 0) {
+      return undefined;
+    }
+  }
+  return parseOne(text);
 }
 
 /** The start of a piece, for the members it holds completely. */
@@ -1119,26 +1366,39 @@ function lineText(json: string, maxLine = MAX_LINE_BYTES): string {
 /**
  * One piece as the rewrite writes it (scrub version 3, FIX-057): its new text and the value
  * readers take from that text, or null for an old marker. JSON is scrubbed (scrubLine: B-252's
- * rule, and B-239's plain hashes and `keyOf`) and keeps its exact text, but for hidden characters, when that changes nothing.
- * Nothing else is kept as it was: a piece that is not JSON, or a line over the limit, becomes what
+ * rule, and B-239's plain hashes and `keyOf`) and cut to the members of its kind (knownLine,
+ * FIX-186), and written as JSON.stringify writes that value, hidden characters escaped: its text
+ * stays only when it is that text already. A piece that is not JSON, or a line over the limit, becomes what
  * readers show of it (pieceValue: B-252's placeholder, or an oversized line's leading plain
  * members, never a plain hash), scrubbed the same way; and a piece readers show nothing of (text
- * that is not JSON and holds no result, or an oversized line that starts as a marker or a dropped
- * line) becomes its dropped line, which holds no hash. B-239's blanking of the plain hashes of a
- * torn line kept as text has no text left to act on.
+ * that is not JSON and holds no result, an oversized line that starts as a marker or a dropped
+ * line, or JSON that is no line of a kind this CLI writes) becomes its dropped line, which holds no hash.
+ * B-239's blanking of the plain hashes of a torn line kept as text has no text left to act on.
  */
 function scrubPiece(piece: Piece, { keyOf, maxLine, remask }: SweepOptions): { text: string; value: unknown } | null {
-  const scrubbed = (line: unknown): unknown => (remask ? maskedAgain(scrubLine(line, keyOf)) : scrubLine(line, keyOf));
+  let known: Record<string, unknown> | undefined;
   if ("text" in piece && piece.parsed !== undefined) {
-    const { text, parsed } = piece;
-    if (isMarker(parsed)) return null;
-    const value = scrubbed(parsed);
-    if (value === parsed || JSON.stringify(value) === JSON.stringify(parsed)) return { text: lineText(text, maxLine), value };
-    return { text: lineText(JSON.stringify(value), maxLine), value };
+    if (isMarker(piece.parsed)) return null;
+    known = knownLine(scrubLine(piece.parsed, keyOf));
+  } else {
+    const shown = pieceValue(piece);
+    if (shown !== undefined && !isMarker(shown) && !isDropped(shown)) known = knownLine(scrubLine(shown, keyOf));
   }
-  const shown = pieceValue(piece);
-  const value = shown === undefined || isMarker(shown) || isDropped(shown) ? droppedLine(pieceHead(piece), piece.bytes) : scrubbed(shown);
-  return { text: lineText(JSON.stringify(value), maxLine), value };
+  const value = known === undefined ? droppedLine(pieceHead(piece), piece.bytes) : remask ? maskedAgain(known) : known;
+  // FIX-186: never the text the piece was read from, but the value's own, so text is kept only when it is that already;
+  // the blanks around it (a Windows line end), which hold nothing, then stay as they were (FIX-131).
+  const text = lineText(JSON.stringify(value), maxLine);
+  return { text: "text" in piece && jsonTrimmed(piece.text) === text ? piece.text : text, value };
+}
+
+/** `text` without the blanks JSON allows around a value (space, tab, CR, LF) at either end. */
+function jsonTrimmed(text: string): string {
+  const blank = (at: number): boolean => [0x20, 0x09, 0x0d, 0x0a].includes(text.charCodeAt(at));
+  let start = 0;
+  let end = text.length;
+  while (start < end && blank(start)) start++;
+  while (end > start && blank(end - 1)) end--;
+  return text.slice(start, end);
 }
 
 /**
@@ -1440,11 +1700,15 @@ function scrubLocked(file: string, options: SweepOptions, lock: Lock): void {
   noteRewritten(file, written, options);
 }
 
+/** The most of the old layout's marker file that is read: this CLI writes it in under a hundred bytes (FIX-186: never a file parsed whole). */
+const MAX_SWEPT_BYTES = 1024;
+
 function sweptAlready(marker: string): boolean {
   let fd: number | undefined;
   try {
     fd = openToRead(marker);
-    const swept = JSON.parse(readFileSync(fd, "utf8")) as { scrub?: unknown; mask?: unknown };
+    const head = Buffer.alloc(MAX_SWEPT_BYTES);
+    const swept = JSON.parse(head.toString("utf8", 0, readSync(fd, head, 0, head.length, 0))) as { scrub?: unknown; mask?: unknown };
     // A newer scrub swept it for itself; this one, by the masking it names too (FIX-250).
     if (typeof swept.scrub !== "number" || swept.scrub < SCRUB_VERSION) return false;
     return swept.scrub > SCRUB_VERSION || (typeof swept.mask === "number" && swept.mask >= MASK_VERSION);
@@ -1461,15 +1725,16 @@ const LEFTOVER = /^(.*\.jsonl)\.tmp-\d+$/;
 /**
  * Removes one temporary file an interrupted rewrite left (FIX-057), under its file's lock, which
  * the caller holds. It is lstat'ed first, and the entry alone is unlinked, only when it is a
- * regular file or a link (never what a link points to); anything else is reported and left. False
- * when it is left; a failure goes to `warn` with its errno alone, and is tried again next time.
+ * regular file or a link (never what a link points to); anything else is reported and left, and
+ * keeps no sweep from completing (FIX-186: no rewrite writes such an entry). False when a file or
+ * a link is left; a failure goes to `warn` with its errno alone, and is tried again next time.
  */
 function removeLeftover(entry: string, options: HistoryOptions): boolean {
   try {
     const stat = lstatSync(entry);
     if (!stat.isFile() && !stat.isSymbolicLink()) {
       options.warn?.(`${entry} is named like a history rewrite's temporary file but is neither a file nor a link: left alone`);
-      return false;
+      return true;
     }
     unlinkSync(entry);
     return true;
@@ -1484,14 +1749,16 @@ function removeLeftover(entry: string, options: HistoryOptions): boolean {
  * Removes the temporary files that interrupted rewrites left among a folder's `names` (FIX-057),
  * each under its file's lock, taken without waiting: a lock another process holds means a rewrite
  * that still runs owns its temporary file, which is left, silently, for next time. False when one
- * is left.
+ * is left. With `quiet` an entry of that name that is neither a file nor a link, which the sweep
+ * that marked the folder reported, is passed over without a word (FIX-186).
  */
-function removeLeftovers(folder: string, names: string[], options: HistoryOptions): boolean {
+function removeLeftovers(folder: string, names: string[], options: HistoryOptions, quiet = false): boolean {
   let complete = true;
   for (const name of names) {
     const file = LEFTOVER.exec(name)?.[1];
     if (file === undefined) continue;
     const entry = path.join(folder, name);
+    if (quiet && isOther(entry)) continue;
     try {
       const lock = lockHistory(path.join(folder, file), { ...options, lockWaitMs: 0 });
       try {
@@ -1506,6 +1773,30 @@ function removeLeftovers(folder: string, names: string[], options: HistoryOption
     }
   }
   return complete;
+}
+
+/** True when `entry` is there and is neither a file nor a link. */
+function isOther(entry: string): boolean {
+  try {
+    const stat = lstatSync(entry);
+    return !stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * FIX-186: the temporary files that appeared in the old layout's folder after its sweep was recorded (a rewrite there cut
+ * short after another process's sweep listed the folder) are still removed, by every later sweep, which reads no file there.
+ */
+function removeLateLeftovers(folder: string, options: HistoryOptions): void {
+  let names: string[];
+  try {
+    names = readdirSync(folder).sort();
+  } catch {
+    return; // the folder's own problem was reported by the sweep that marked it
+  }
+  removeLeftovers(folder, names, options, true);
 }
 
 /** Removes the temporary files that interrupted rewrites of `file` left, under its lock, which the caller holds (history purge; FIX-057). */
@@ -1578,7 +1869,8 @@ function sweepFolder(folder: string, options: SweepOptions, except: string | und
  * removed (FIX-057): a crash or a power loss in a rewrite leaves its temporary file, with what
  * that rewrite had written. The old layout's folder (`options.legacy`), which this version never
  * writes, is swept the same way until one sweep of it completes, recorded by a marker file in the
- * history folder that names the scrub version, so a new version sweeps it once more. A file that
+ * history folder that names the scrub version, so a new version sweeps it once more; after that,
+ * each sweep still removes the temporary files that appear there (FIX-186). A file that
  * fails goes to `warn` and is tried again next time; `except` (a file about to be deleted) is not
  * scrubbed.
  */
@@ -1600,7 +1892,11 @@ export function sweepHistory(home: string, options: HistoryOptions = {}, except?
   const legacy = options.legacy;
   if (!legacy || path.resolve(legacy) === path.resolve(dir)) return;
   const marker = path.join(dir, LEGACY_SWEPT_FILE);
-  if (sweptAlready(marker) || !sweepFolder(legacy, { ...options, oldLayout: true }, undefined, false) || !existsSync(dir)) return;
+  if (sweptAlready(marker)) {
+    removeLateLeftovers(legacy, options);
+    return;
+  }
+  if (!sweepFolder(legacy, { ...options, oldLayout: true }, undefined, false) || !existsSync(dir)) return;
   try {
     const fd = openSync(marker, O_WRONLY | O_CREAT | O_TRUNC | NONBLOCK, 0o600);
     try {
@@ -2046,8 +2342,10 @@ export function readHistory(instance: string, home: string = dataHome(), options
     for (const line of fileLines(fd, options.maxLine ?? MAX_LINE_BYTES)) {
       for (const piece of linePieces(line, maxPieces)) {
         const value = pieceValue(piece);
-        // The marker and a dropped line (FIX-057) are no entry: skipped before the legacy numbering, so no legacy id moves.
-        if (value !== undefined && !isMarker(value) && !isDropped(value)) lines.push(scrubLine(value, options.keyOf));
+        // The marker and a dropped line (FIX-057) are no entry: skipped before the legacy numbering, so no legacy id moves;
+        // nor is a line of a kind this CLI never wrote, which the scrub drops, and of the others only their kind's members are shown (FIX-186).
+        const known = value === undefined || isMarker(value) || isDropped(value) ? undefined : knownLine(scrubLine(value, options.keyOf));
+        if (known !== undefined) lines.push(known);
       }
     }
   } finally {

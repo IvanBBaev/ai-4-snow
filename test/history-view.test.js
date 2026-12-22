@@ -14,7 +14,7 @@ import { tempDir } from "./support/tmp.mjs";
 const M = MARKER;
 const AT = "2026-01-02T00:00:00.000Z";
 // The marker of a file the current masking judged (FIX-250): the sweep leaves its lines as they were written.
-const SCRUBBED = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION });
+const SCRUBBED = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION });
 
 // Planted values, each put together here so that no committed line looks like a credential. A value next to a
 // secret's name, and one that only its own shape gives away.
@@ -82,7 +82,6 @@ test("lines written before the journal was masked, or under an older masking, pr
     // What readers show of an oversized line, as the sweep writes it: its leading members and its size.
     {
       ...started("oversized", { reason: text("reason"), ticket: text("CHG3"), ticketWaiver: text("waiver") }),
-      message: text("message"),
       oversized: 70_000_000,
     },
     { at: AT, script: code(), result: { oversized: 70_000_000 } },
@@ -304,7 +303,6 @@ test("FIX-212: a bare secret in any free-text member of an old line prints maske
       cliVersion: "1.2.3",
       inputHmac: fingerprint,
       flags: { note: `x ${a}`, nested: { text: `y ${b}`, list: [`z ${c}`] } },
-      extra: { message: `m ${a}` },
     }),
     finished("old", { ok: false, ran: "unknown", failure: `bad ${b}`, message: `said ${c}` }),
     {
@@ -320,7 +318,7 @@ test("FIX-212: a bare secret in any free-text member of an old line prints maske
       flags: {},
       analysis: { engine: "e", decision: "block", findings: [{ rule: "PERF-LIMIT", action: "block", line: 1 }] },
     },
-    { at: AT, message: `legacy ${b}`, result: { ok: true, returned: false } },
+    { at: AT, result: { ok: true, message: `legacy ${b}`, returned: false } },
     // Written now: nothing in it for the reading to find.
     started("now", { reason: "fix the import", ticket: "CHG0030012", flags: { file: "update-set.xml" } }),
     finished("now", { ok: true, ran: "yes", message: "42 records updated in sys_user_group" }),
@@ -339,7 +337,6 @@ test("FIX-212: a bare secret in any free-text member of an old line prints maske
     const [old, refused, now] = out.map((run) => run.json.entry);
     assert.equal(old.started.flags.note, `x ${M}`);
     assert.deepEqual(old.started.flags.nested, { text: `y ${M}`, list: [`z ${M}`] });
-    assert.equal(old.started.extra.message, `m ${M}`);
     assert.equal(old.finished.outcome.failure, `bad ${M}`);
     assert.equal(old.finished.outcome.message, `said ${M}`);
     assert.equal(refused.blocked.message, `refused ${M}`);

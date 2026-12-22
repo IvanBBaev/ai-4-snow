@@ -1652,17 +1652,23 @@ scrubbed by the next history read or write, which checks every file of the histo
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
 hashes, its shapes become maps, a line cut short by a crash that could hold a result keeps only
-its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":4}` line
+its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":5}` line
 (a file that cannot be scrubbed yet gives a warning and is tried again next time; so does what is
 no regular file, such as a pipe or a link, which the sweep leaves alone, FIX-058: the instance's
 next entry, or `history purge --before`, still puts a scrubbed copy in a link's place); `history
-show` never prints an old value either. The scrub is at version 4 (FIX-272, which masks every
-free-text string of a line again at any depth; version 3 is FIX-057's, version 2 B-239's, which drops
-the plain hashes above): a file that version 1 (B-252), 2 or 3 marked, and the old layout's folder,
-are scrubbed once more, with every rule in one rewrite, and a file version 4 marked is rewritten again
+show` never prints an old value either. The scrub is at version 5 (FIX-186, which keeps only
+the members of each kind of line, below; version 4 is FIX-272's, which masks every
+free-text string of a line again at any depth, version 3 FIX-057's, version 2 B-239's, which drops
+the plain hashes above): a file that version 1 (B-252), 2, 3 or 4 marked, and the old layout's folder,
+are scrubbed once more, with every rule in one rewrite, and a file version 5 marked is rewritten again
 only when a line in it needs the scrub (one an older CLI added, or an append cut short) or when its
 marker names an older masking, or none (FIX-250). Since version 3 no part of a line is kept as it was unless it is JSON, and
-B-239's rule holds in every line it keeps or writes. A part it cannot parse becomes what
+B-239's rule holds in every line it keeps or writes. A JSON part keeps only the members its kind has, as some version of
+this CLI writes them and of the type it writes them with (an outcome, a result and the other objects of a fixed shape
+only their own members; `flags` and `analysis`, which each command fills, any member but an own `__proto__`), and is
+written as `JSON.stringify` writes that value, so neither a member given twice nor one no kind has (such as an own
+`__proto__`) is kept or shown by `history`; a line of no kind this CLI writes (a `v` other than
+2 or 3, which only 0.1's lines lack, or a value that is no object) is dropped as below and not shown (FIX-186). A part it cannot parse becomes what
 `history` shows of it: the placeholder above, or, of a line over 64 MiB that holds no result, its
 leading members that are plain values or objects of plain values and of lists of them (so its
 `flags` and `analysis`, FIX-059), never a plain hash, and its size. A part `history` shows nothing of is dropped and leaves a
@@ -1673,10 +1679,12 @@ part, and `history` shows the same runs before and after. Files are read in chun
 through a flushed temporary file, so neither their size nor a crash costs an entry `history`
 shows. The temporary file of a rewrite that was cut short (`<instance>.jsonl.tmp-<pid>`, which
 holds what that rewrite had written, values kept by scrub versions 1 and 2 included) is removed by the
-next history command, in the history folder and the old layout's, and by `history purge`, each
-under its journal's lock: one whose lock a running rewrite holds is left for the next command,
+next history command, in the history folder and the old layout's (there also after its one sweep, FIX-186),
+and by `history purge`, each under its journal's lock: one whose lock a running rewrite holds is left for the next command,
 only a regular file or a link is removed (never what a link points to), and anything else of that
-name gives a warning.
+name gives a warning, in the old layout's folder once, as it keeps that folder's sweep from completing no longer.
+A rewrite first removes what stands at its temporary file's name, and opens that name only as a new file: a link put
+there after that makes the rewrite fail, and nothing is written through it (FIX-058).
 An append starts on a new line when the file does not end in one (an append cut short, or
 an editor that saved the file without its final newline), and a line that holds several entries
 glued together, as earlier versions could leave one, is read, scrubbed and purged entry by entry
@@ -1685,7 +1693,8 @@ start, so no part of a stored result is cut out as an entry; and what readers ke
 cannot read whole (a placeholder's id, time and outcome, or the leading members of a line over
 64 MiB) holds only such values and never a member that is or has a `result`, so a line glued on where one of
 them starts is never shown as it. A line glued on just where a value would start stays part of the
-line before it; after text that is not JSON, or 512 levels deep, nothing more of the line is cut;
+line before it; after text that is not JSON, or 512 levels deep, nothing more of the line is cut,
+and a line or part nested deeper is never parsed whole: it is read as text that is not JSON (FIX-186);
 and a line over 64 MiB, or one that would be cut into more than 1,024 pieces, is not cut at all:
 each such part is judged whole, as above. `history purge --before` removes a `dropped` line by
 its time and keeps one without a time; a whole purge counts it as an entry.

@@ -16,6 +16,7 @@ import {
   HISTORY_LOCK_TTL_MS,
   historyFile,
   historyFirstLineReads,
+  historyLineMembers,
   HistoryBusyError,
   purgeHistory,
   readHistory,
@@ -346,12 +347,12 @@ test("the first history read rewrites old lines once: values, plain hashes and k
   const text = readFileSync(file, "utf8");
   for (const canary of PERSONAL) assert.ok(!text.includes(canary), canary);
   const [marker, ...rest] = text.trim().split("\n");
-  assert.deepEqual(JSON.parse(marker), { v: 3, kind: "scrubbed", at: "2026-01-02T03:04:05.000Z", scrub: 4, mask: MASK_VERSION });
+  assert.deepEqual(JSON.parse(marker), { v: 3, kind: "scrubbed", at: "2026-01-02T03:04:05.000Z", scrub: 5, mask: MASK_VERSION });
   assert.equal(rest.length, old.length + 1, "every entry kept, the one glued onto the broken line on a line of its own (FIX-022)");
   assert.deepEqual([rest[1], rest[3], rest[5]], [old[1], old[3], old[5]], "started and blocked lines unchanged");
   assert.deepEqual(
     JSON.parse(rest[6]),
-    { v: 3, kind: "dropped", scrub: 4, bytes: Buffer.byteLength(old[6]) },
+    { v: 3, kind: "dropped", scrub: 5, bytes: Buffer.byteLength(old[6]) },
     "a line that is no history line is dropped, and a line in its place says so (FIX-057)",
   );
   assert.deepEqual(JSON.parse(rest[7]), SCRUBBED_BROKEN, "a broken finished line keeps only what its start holds");
@@ -386,7 +387,7 @@ test("the sweep scrubs every history file, an instance nobody uses again and the
     assert.equal(lines(file).length, oldLines().length + 2, "the marker, and the line glued onto the broken one on its own (FIX-022)");
   }
   // The old layout's folder, which ai-4-snow no longer writes, is swept until one sweep completes, once per scrub version.
-  assert.equal(JSON.parse(readFileSync(path.join(dataDir(env), "history", ".legacy-scrubbed"), "utf8")).scrub, 4);
+  assert.equal(JSON.parse(readFileSync(path.join(dataDir(env), "history", ".legacy-scrubbed"), "utf8")).scrub, 5);
   rmSync(blocker, { recursive: true });
   const second = await runCli(["history", "list", "-i", "dev"], { env });
   assert.doesNotMatch(second.stderr, /not scrubbed/);
@@ -648,9 +649,9 @@ const blockedLine = (id, at) => ({
 const OLD_RESULT = { returned: true, shape: { [EMAIL]: "number", [NAME]: "number" }, bytes: 9, sha256: sha256("old"), value: { [EMAIL]: 1, [NAME]: 2 } };
 const SCRUBBED_OLD_RESULT = { returned: true, shape: { "<map>": "number", size: 2 }, bytes: 9 };
 // A file the current scrub version (FIX-057) already rewrote.
-const MARKER = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION });
+const MARKER = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION });
 /** What scrub version 3 writes in place of a part it drops (FIX-057): its size, and its time and id only as this CLI writes them. */
-const droppedOf = (part, kept = {}) => ({ v: 3, kind: "dropped", scrub: 4, bytes: Buffer.byteLength(part), ...kept });
+const droppedOf = (part, kept = {}) => ({ v: 3, kind: "dropped", scrub: 5, bytes: Buffer.byteLength(part), ...kept });
 const glue = (...entries) => entries.map((entry) => (typeof entry === "string" ? entry : JSON.stringify(entry))).join("");
 const runs = (home, options) => readHistory("dev", home, options).map((record) => [record.id, record.status]);
 
@@ -1321,7 +1322,7 @@ test("B-239: a run's lines are v3 and keep only keyed fingerprints of the script
   assert.equal(run.exit, 0, run.stdout);
   const file = historyFile("dev", dataDir(env));
   const [marker, startedLine, finished] = lines(file);
-  assert.deepEqual([marker.v, marker.scrub, startedLine.v, finished.v], [3, 4, 3, 3]);
+  assert.deepEqual([marker.v, marker.scrub, startedLine.v, finished.v], [3, 5, 3, 3]);
   const text = readFileSync(script, "utf8");
   assert.equal(startedLine.scriptHmac, journalHmac(env, HOST, text), "an HMAC of the script as sent");
   assert.equal(startedLine.inputHmac, inputHmacOf(env, HOST, seen.at(-1).input.record), "an HMAC of B-017's input");
@@ -1404,7 +1405,7 @@ test("B-239: the sweep rewrites v2 lines once: scriptSha256 becomes an HMAC of t
   const listed = await runCli(["history", "list", "-i", "dev"], { env });
   assert.equal(listed.exit, 0, listed.stdout);
   const [marker, s1, s2, s3, b1, f1] = lines(file);
-  assert.deepEqual([marker.v, marker.scrub], [3, 4], "rewritten once, behind the new marker");
+  assert.deepEqual([marker.v, marker.scrub], [3, 5], "rewritten once, behind the new marker");
   assert.equal(s1.scriptHmac, journalHmac(env, HOST, "return 2;"));
   assert.deepEqual(s1.flags.files, [{ name: "rows", bytes: 8 }], "a file's plain hash goes; its bytes are not kept to key");
   assert.equal("scriptHmac" in s2, false, "a masked script is not the script as sent: nothing replaces its hash");
@@ -1653,11 +1654,12 @@ test("B-239: history show stays within the budget with hidden characters, --asci
   writeFileSync(
     file,
     `${MARKER}\n${blocked("h1", "​".repeat(300 * 1024))}\n${blocked("h2", "\u{e0041}".repeat(150 * 1024))}\n` +
-      `${JSON.stringify({ at: "2025-12-31T00:00:00.000Z", options: { scope: "global" }, script: "return 1;", wide: tree(6) })}\n` +
-      `${JSON.stringify({ at: "2025-12-31T00:00:00.000Z", options: { scope: "global" }, script: "return 1;", deep })}\n`,
+      // In a started line's flags, which carry what each command adds: a member no kind has is not shown (FIX-186).
+      `${JSON.stringify({ ...started("w3", "2025-12-31T00:00:00.000Z"), flags: { wide: tree(6) } })}\n` +
+      `${JSON.stringify({ ...started("w4", "2025-12-31T00:00:00.000Z"), flags: { deep } })}\n`,
   );
   const ids = readHistory("dev", dataDir(env)).map((record) => record.id);
-  assert.deepEqual(ids, ["h1", "h2", "legacy-3", "legacy-4"]);
+  assert.deepEqual(ids, ["h1", "h2", "w3", "w4"]);
   for (const id of ids)
     for (const flags of [[], ["--ascii"], ["--pretty"]]) {
       const out = await runCli(["history", "show", id, "-i", "dev", ...flags], { env });
@@ -1665,8 +1667,8 @@ test("B-239: history show stays within the budget with hidden characters, --asci
       assert.ok(Buffer.byteLength(out.stdout) <= 16 * 1024, `${id} ${flags}: ${Buffer.byteLength(out.stdout)} bytes`);
       assert.deepEqual([out.json.truncated, out.json.untrusted], [true, ["entry"]], `${id} ${flags}`);
       assertSchema(out.json, out.exit);
-      // 26 levels down, past the tripwire's 20: never printed, so nothing reaches the agent unflagged.
-      if (id === "legacy-4") assert.ok(!out.stdout.includes("previous instructions") || out.json.warnings?.length, out.stdout);
+      // 27 levels down, past the tripwire's 20: never printed, so nothing reaches the agent unflagged.
+      if (id === "w4") assert.ok(!out.stdout.includes("previous instructions") || out.json.warnings?.length, out.stdout);
     }
   const listed = await runCli(["history", "list", "-i", "dev", "--max-stdout", "1024"], { env });
   assert.notEqual(listed.exit, 0, "history takes no --max-stdout: the budget is AI4SNOW_MAX_STDOUT's");
@@ -1715,7 +1717,7 @@ function rescrubbed(lines, { canaries, runs: expected, dropped, options = {} }) 
       .trimEnd()
       .split("\n")
       .map((line) => JSON.parse(line));
-    assert.deepEqual(first, { v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION }, label);
+    assert.deepEqual(first, { v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION }, label);
     assert.deepEqual(
       rest.filter((line) => line.kind === "dropped"),
       dropped,
@@ -1882,11 +1884,11 @@ test("FIX-057: the old layout's folder, swept by scrub version 1, is swept once 
   writeFileSync(old, `${MARKER_V1}\n${part}\n`);
   readHistory("prod", home, { legacy, now: RESCRUB_AT });
   assert.deepEqual(readFileSync(old, "utf8").split("\n"), [
-    JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION }),
+    JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION }),
     JSON.stringify(droppedOf(part, { at: "2026-01-02T00:00:00.000Z", id: a })),
     "",
   ]);
-  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 4, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
+  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 5, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
 });
 
 test("FIX-057: an append to a file scrub 1 marked rewrites it under the append's own lock when the sweep could not", () => {
@@ -1910,7 +1912,7 @@ test("FIX-057: an append to a file scrub 1 marked rewrites it under the append's
   appendHistory("dev", next, home, { now: RESCRUB_AT, lock: { fs: flaky }, warn: (warning) => warnings.push(warning) });
   assert.ok(failed && warnings.some((warning) => /dev\.jsonl not scrubbed yet/.test(warning)), "the sweep left the file to the append");
   assert.deepEqual(readFileSync(file, "utf8").split("\n"), [
-    JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION }),
+    JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION }),
     JSON.stringify(droppedOf(part, { at: "2026-01-02T00:00:00.000Z", id: a })),
     JSON.stringify(next),
     "",
@@ -1957,7 +1959,7 @@ test("FIX-057 (AC 1, AC 2): history list and show read the same runs after the r
   assert.deepEqual(shown.json.entry.finished.result, { returned: true, shape: "string", bytes: 9 });
   const text = readFileSync(file, "utf8");
   for (const output of [list.stdout, shown.stdout, text]) for (const canary of ["canary-cli-p1", "canary-cli-p2"]) assert.ok(!output.includes(canary), canary);
-  assert.ok(text.startsWith(`${JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION })}\n`));
+  assert.ok(text.startsWith(`${JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION })}\n`));
   // Later commands, at other times, only append: the marker keeps its time and the rewritten lines their bytes.
   assert.equal((await runCli(["run", script, "-i", "dev"], { env, fetchImpl: fakeFetch(scriptsBackground(scriptResult(1))).fetchImpl })).exit, 0);
   await runCli(["history", "list", "-i", "dev"], { env, now: () => RESCRUB_AT + 86_400_000 });
@@ -2068,7 +2070,7 @@ test("FIX-057: fuzzed glue, in files scrub 1 or 2 marked and never scrubbed: no 
       for (const canary of canaries) assert.ok(!text.includes(String(canary)), `${canary} stays on disk`);
       for (const plain of hashes) assert.ok(!text.includes(plain.slice(0, 16)), `a plain hash stays on disk: ${plain}`);
       assert.deepEqual(after, before, "history reads the same records");
-      assert.equal(JSON.parse(text.slice(0, text.indexOf("\n"))).scrub, 4);
+      assert.equal(JSON.parse(text.slice(0, text.indexOf("\n"))).scrub, 5);
       for (const line of text.trimEnd().split("\n")) assert.doesNotThrow(() => JSON.parse(line), "every line rewritten is JSON");
       readHistory("dev", home, { ...options, now: RESCRUB_AT + 86_400_000 });
       assert.equal(readFileSync(file, "utf8"), text, "a second sweep changes nothing");
@@ -2117,7 +2119,7 @@ test("FIX-057: a temporary file a scrub 1 rewrite left, with an old value in it,
   assert.deepEqual([...leftovers(dir), ...leftovers(legacy), ...warnings], []);
   assert.deepEqual(
     JSON.parse(readFileSync(swept, "utf8")),
-    { scrub: 4, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() },
+    { scrub: 5, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() },
     "the old layout's folder is marked swept by the sweep that removed its last temporary file",
   );
 });
@@ -2188,7 +2190,7 @@ test("FIX-057: a temporary file whose journal's lock another process holds belon
   for (const file of files) assert.equal(readFileSync(file, "utf8"), rewritten);
   assert.deepEqual(runs(home), [[uuid(85), "incomplete"]]);
   readHistory("prod", home, { legacy, now: RESCRUB_AT });
-  assert.equal(JSON.parse(readFileSync(swept, "utf8")).scrub, 4, "the next sweep of the old layout's folder completes");
+  assert.equal(JSON.parse(readFileSync(swept, "utf8")).scrub, 5, "the next sweep of the old layout's folder completes");
 });
 
 test("FIX-057: only the name a rewrite gives its temporary file is removed; names that only look like it stay, and a folder of that name is reported and left alone", () => {
@@ -2208,41 +2210,36 @@ test("FIX-057: only the name a rewrite gives its temporary file is removed; name
   assert.match(warnings[0], /x\.jsonl\.tmp-2 is named like a history rewrite's temporary file but is neither a file nor a link: left alone$/);
 });
 
-test(
-  "FIX-057: a link with a temporary file's name is removed itself; what it points to, outside the history folder, stays",
-  { skip: process.platform === "win32" },
-  () => {
-    const home = tempDir("ai4snow-hlink-");
-    const dir = path.join(home, "history");
-    mkdirSync(dir, { recursive: true });
-    const outside = tempDir("ai4snow-houtside-");
-    const target = path.join(outside, "keep.txt");
-    writeFileSync(target, "not the journal's");
-    const links = [
-      [path.join(dir, "dev.jsonl.tmp-4242"), target],
-      [path.join(dir, "prod.jsonl.tmp-4243"), outside],
-    ];
-    for (const [link, to] of links) nodeFs.symlinkSync(to, link);
-    readHistory("dev", home);
-    for (const [link] of links) assert.throws(() => nodeFs.lstatSync(link), { code: "ENOENT" }, `${link} is gone`);
-    assert.equal(readFileSync(target, "utf8"), "not the journal's", "the file a link pointed to stays");
-    assert.deepEqual(readdirSync(outside), ["keep.txt"], "the folder a link pointed to stays as it was");
-  },
-);
+test("FIX-057: a link with a temporary file's name is removed itself; what it points to, outside the history folder, stays (FIX-186: on Windows a junction to the folder)", () => {
+  const home = tempDir("ai4snow-hlink-");
+  const dir = path.join(home, "history");
+  mkdirSync(dir, { recursive: true });
+  const outside = tempDir("ai4snow-houtside-");
+  const target = path.join(outside, "keep.txt");
+  writeFileSync(target, "not the journal's");
+  // On Windows a link to a file needs a privilege; a junction, which points to a folder, needs none.
+  const links = [[path.join(dir, "prod.jsonl.tmp-4243"), outside, process.platform === "win32" ? "junction" : undefined]];
+  if (process.platform !== "win32") links.push([path.join(dir, "dev.jsonl.tmp-4242"), target]);
+  for (const [link, to, type] of links) nodeFs.symlinkSync(to, link, type);
+  readHistory("dev", home);
+  for (const [link] of links) assert.throws(() => nodeFs.lstatSync(link), { code: "ENOENT" }, `${link} is gone`);
+  assert.equal(readFileSync(target, "utf8"), "not the journal's", "the file a link pointed to stays");
+  assert.deepEqual(readdirSync(outside), ["keep.txt"], "the folder a link pointed to stays as it was");
+});
 
-test("FIX-057 (AC 2): a file that a newer version marked (scrub 5) is never rewritten, nor is the old layout's folder a newer version swept", () => {
+test("FIX-057 (AC 2): a file that a newer version marked (scrub 6) is never rewritten, nor is the old layout's folder a newer version swept", () => {
   const home = tempDir("ai4snow-hnewer-");
   const dir = path.join(home, "history");
   const legacy = path.join(tempDir("ai4snow-hnewerold-"), "history");
   for (const folder of [dir, legacy]) mkdirSync(folder, { recursive: true });
-  const marker = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5 });
+  const marker = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 6 });
   // A part this version's scrub would drop: the newer version's rule decides on it.
   const part = glue(cutAfter(started(uuid(90), "2026-01-02T00:00:00.000Z"), "flags"), oldValue(uuid(90), "2026-01-02T00:00:01.000Z", "canary-newer"));
   const file = path.join(dir, "dev.jsonl");
   const text = `${marker}\n${JSON.stringify(started(uuid(91), "2026-01-03T00:00:00.000Z"))}\n${part}\n`;
   writeFileSync(file, text);
   const swept = path.join(dir, ".legacy-scrubbed");
-  const sweptText = `${JSON.stringify({ scrub: 5, at: "2026-01-01T00:00:00.000Z" })}\n`;
+  const sweptText = `${JSON.stringify({ scrub: 6, at: "2026-01-01T00:00:00.000Z" })}\n`;
   writeFileSync(swept, sweptText);
   const old = path.join(legacy, "dev.jsonl");
   writeFileSync(old, `${MARKER_V1}\n${part}\n`);
@@ -2283,7 +2280,7 @@ test("FIX-057: a file B-239's build marked scrub 2 is rewritten once to version 
   const [marker, ...rest] = text.trimEnd().split("\n");
   assert.deepEqual(
     JSON.parse(marker),
-    { v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION },
+    { v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION },
     "rewritten once to version 3",
   );
   assert.equal(rest[0], rewritten, "a line version 2 rewrote keeps its exact text");
@@ -2339,7 +2336,7 @@ test("FIX-057: B-239's scrub cache never lets a file that comes back marked scru
     assert.deepEqual(
       readFileSync(file, "utf8").split("\n"),
       [
-        JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION }),
+        JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION }),
         JSON.stringify(droppedOf(part, { at: "2026-01-03T00:00:00.000Z", id: a })),
         "",
       ],
@@ -2360,11 +2357,11 @@ test("FIX-057: the old layout's folder that B-239's build swept (scrub 2) is swe
   writeFileSync(old, `${MARKER_B239}\n${part}\n`);
   readHistory("prod", home, { legacy, now: RESCRUB_AT });
   assert.deepEqual(readFileSync(old, "utf8").split("\n"), [
-    JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 4, mask: MASK_VERSION }),
+    JSON.stringify({ v: 3, kind: "scrubbed", at: new Date(RESCRUB_AT).toISOString(), scrub: 5, mask: MASK_VERSION }),
     JSON.stringify(droppedOf(part, { at: "2026-01-02T00:00:00.000Z", id: a })),
     "",
   ]);
-  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 4, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
+  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 5, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
 });
 
 // --- FIX-058: what is no regular file in the history folder ------------------------------------------------
@@ -2635,7 +2632,7 @@ const planted = (n) => ["canary", "Pw", String(n), "x7Q"].join("");
 /** A value only its shape gives away (FIX-157): a person's text reading masks it, a log line's keeps it. */
 const shapeOnly = (n) => ["kq8mz3vx", "0p2rt9w4", "y6b1n5c", String(n)].join("");
 /** A marker FIX-131's version wrote: it names no masking, so its file's text was masked by an older one. */
-const MARKER_NO_MASK = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4 });
+const MARKER_NO_MASK = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5 });
 /** What `history show` prints of a line, without the members that name the masking. */
 const printed = (line) => {
   const { maskVersion, scriptMasked, ...rest } = maskShown(line);
@@ -2691,7 +2688,7 @@ test("FIX-250: the sweep masks again a script, a reason and a message an older m
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  assert.deepEqual(marker, { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION });
+  assert.deepEqual(marker, { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION });
   for (const index of [0, 3, 5])
     assert.deepEqual([after[index].scriptMasked, after[index].maskVersion], [true, MASK_VERSION], "a script masked again names the masking");
   assert.equal(after[5].script, shownText("script", lines[5].script, lines[5]), "a script that does not parse keeps only its outline");
@@ -2714,7 +2711,7 @@ test("FIX-250: the marker's masking is the authority: a file at the current mask
   const stat = statSync(current.file, { bigint: true });
   readHistory("dev", current.home, { now: RESCRUB_AT });
   assert.deepEqual([statSync(current.file, { bigint: true }).ino, statSync(current.file, { bigint: true }).mtimeNs], [stat.ino, stat.mtimeNs], "not rewritten");
-  const markerOf = (mask) => JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask });
+  const markerOf = (mask) => JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask });
   const older = journal(`${markerOf(MASK_VERSION - 1)}\n${clean}`);
   readHistory("dev", older.home, { now: RESCRUB_AT });
   assert.equal(readFileSync(older.file, "utf8"), `${MARKER}\n${clean}`, "only the marker changes, and it keeps its time");
@@ -2780,7 +2777,7 @@ test("FIX-250: the old layout's folder, swept for an older masking, is swept onc
   mkdirSync(legacy, { recursive: true });
   mkdirSync(path.join(home, "history"), { recursive: true });
   const swept = path.join(home, "history", ".legacy-scrubbed");
-  writeFileSync(swept, `${JSON.stringify({ scrub: 4, at: "2026-01-01T00:00:00.000Z" })}\n`);
+  writeFileSync(swept, `${JSON.stringify({ scrub: 5, at: "2026-01-01T00:00:00.000Z" })}\n`);
   const old = path.join(legacy, "dev.jsonl");
   writeFileSync(
     old,
@@ -2789,8 +2786,8 @@ test("FIX-250: the old layout's folder, swept for an older masking, is swept onc
   readHistory("prod", home, { legacy, now: RESCRUB_AT });
   const text = readFileSync(old, "utf8");
   assert.ok(!text.includes(planted(14)));
-  assert.deepEqual(JSON.parse(text.split("\n")[0]), { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION });
-  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 4, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
+  assert.deepEqual(JSON.parse(text.split("\n")[0]), { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION });
+  assert.deepEqual(JSON.parse(readFileSync(swept, "utf8")), { scrub: 5, mask: MASK_VERSION, at: new Date(RESCRUB_AT).toISOString() });
 });
 
 test("FIX-250: a purge whose sweep could not take the lock masks the text again in its own rewrite", () => {
@@ -2819,7 +2816,7 @@ test("FIX-250: a purge whose sweep could not take the lock masks the text again 
   assert.deepEqual(counts, { removed: 0, kept: lines.length });
   const text = readFileSync(file, "utf8");
   for (const secret of secrets250()) assert.ok(!text.includes(secret), secret);
-  assert.deepEqual(JSON.parse(text.split("\n")[0]), { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION });
+  assert.deepEqual(JSON.parse(text.split("\n")[0]), { v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION });
 });
 
 test("FIX-250: under a marker of the current masking, the rewrite FIX-131 needs (a plain hash) masks nothing again: an unmasked line stays as written", () => {
@@ -2911,7 +2908,7 @@ const lines272 = () => [
 ];
 
 test("FIX-272: the sweep masks every free-text string of a line at any depth, a flag's and one an older CLI nested, under an older masking's marker and in a file the previous scrub marked; history show prints the same, a second sweep changes nothing, and a line without such text stays byte for byte", () => {
-  const olderMasking = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 4, mask: MASK_VERSION - 1 });
+  const olderMasking = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION - 1 });
   for (const [before, at] of [
     // The masking is older: the marker keeps its time (FIX-250).
     [olderMasking, "2026-01-01T00:00:00.000Z"],
@@ -2925,9 +2922,11 @@ test("FIX-272: the sweep masks every free-text string of a line at any depth, a 
     const text = readFileSync(file, "utf8");
     for (const secret of [planted(30), planted(31), "hunter2", shapeOnly(30), shapeOnly(31)]) assert.ok(!text.includes(secret), `${secret} is not on disk`);
     const [marker, ...after] = text.trim().split("\n");
-    assert.deepEqual(JSON.parse(marker), { v: 3, kind: "scrubbed", at, scrub: 4, mask: MASK_VERSION }, before);
+    assert.deepEqual(JSON.parse(marker), { v: 3, kind: "scrubbed", at, scrub: 5, mask: MASK_VERSION }, before);
     const parsed = after.map((line) => JSON.parse(line));
-    assert.deepEqual(parsed.map(printed), lines.map(printed), "history show prints the same text");
+    // FIX-186: but for the member no started line has, which is not kept.
+    const { extra: _extra, ...first } = lines[0];
+    assert.deepEqual(parsed.map(printed), [first, ...lines.slice(1)].map(printed), "history show prints the same text");
     assert.deepEqual([parsed[0].flags.out, parsed[1].flags.password], ["out.json", REDACTED]);
     assert.equal(after[2], texts[2], "a line without such text stays byte for byte");
     // The sweep run once more over what it wrote changes nothing of the lines.
@@ -2982,4 +2981,451 @@ test("FIX-161: a finished line that says staleIdentity makes its run's started-l
   assert.equal(compareFingerprints(records.r1.scriptHmac, records.r2.started.scriptHmac), "unknown");
   assert.equal("inputHmac" in records.r2.started, false);
   assert.deepEqual(records.r2.finished.staleIdentity, { instanceId: "id-2" }, "the member survives the sweep and the masking");
+});
+
+// --- FIX-186: the journal's leftovers of FIX-057 ----------------------------------------------------------------
+
+/** An old result (B-211 kept values) with a value that is `canary`. */
+const valueOf = (canary) => ({ returned: true, shape: "array", bytes: 9, value: [canary] });
+/** `line` as JSON with `members` (JSON text) added after its last member, as an edit could add them. */
+const withMembers = (line, members) => `${JSON.stringify(line).slice(0, -1)},${members}}`;
+
+test("FIX-186 (1): a line no version of this CLI writes keeps no text byte for byte, and readers show no member its kind does not have", () => {
+  const at = "2026-01-02T00:00:00.000Z";
+  const [a, b, c, d, e, f] = [186, 187, 188, 189, 190, 191].map(uuid);
+  const unknown = [
+    // A `v` that is neither 2, 3 nor absent.
+    JSON.stringify({ ...finishedLine(d, at, valueOf("canary-186-v1")), v: 1 }),
+    JSON.stringify({ ...started(e, at), v: 4, script: "canary-186-v4" }),
+    // No object.
+    JSON.stringify([{ result: valueOf("canary-186-array") }]),
+    JSON.stringify("canary-186-string"),
+    "5718600000004",
+    // A key given twice, the last of them a `v` no version writes.
+    withMembers(finishedLine(f, at, valueOf("canary-186-twice-v")), '"v":1'),
+  ];
+  const lines = [
+    JSON.stringify(started(a, at)),
+    // A key given twice: a result with a value, then a clean one, which the parse keeps.
+    withMembers(finishedLine(a, "2026-01-02T00:00:01.000Z", valueOf("canary-186-twice")), `"result":${JSON.stringify(finishedLine(a, at).result)}`),
+    JSON.stringify(started(b, at)),
+    // An own __proto__ member of a finished line whose result is clean.
+    withMembers(finishedLine(b, "2026-01-02T00:00:02.000Z"), `"__proto__":{"result":${JSON.stringify(valueOf("canary-186-proto"))}}`),
+    // A key given twice, the last of them a kind that has no result: the line reads as that kind, without it.
+    withMembers(finishedLine(c, at, valueOf("canary-186-twice-kind")), '"kind":"started"'),
+    // A member a 0.1 line never had, and one beside a placeholder's size.
+    JSON.stringify({
+      at,
+      options: { scope: "global" },
+      script: "return 1;",
+      result: { unreadable: 40, value: "canary-186-placeholder" },
+      extra: "canary-186-legacy",
+    }),
+    ...unknown,
+  ];
+  const texts = rescrubbed(lines, {
+    canaries: [
+      "canary-186-v1",
+      "canary-186-v4",
+      "canary-186-array",
+      "canary-186-string",
+      5718600000004,
+      "canary-186-twice-v",
+      "canary-186-twice",
+      "canary-186-proto",
+      "canary-186-twice-kind",
+      "canary-186-placeholder",
+      "canary-186-legacy",
+    ],
+    runs: [
+      [a, "finished"],
+      [b, "finished"],
+      [c, "incomplete"],
+      ["legacy-6", "legacy"],
+    ],
+    dropped: [
+      droppedOf(unknown[0], { at, id: d }),
+      droppedOf(unknown[1], { at, id: e }),
+      droppedOf(unknown[2]),
+      droppedOf(unknown[3]),
+      droppedOf(unknown[4]),
+      droppedOf(unknown[5], { at, id: f }),
+    ],
+  });
+  for (const text of texts) {
+    const kept = text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.ok(
+      text
+        .trim()
+        .split("\n")
+        .every((line, i) => line === JSON.stringify(kept[i])),
+      "every line as JSON.stringify writes its value",
+    );
+    assert.deepEqual(kept[5], { v: 2, kind: "started", id: c, at }, "the line of kind started keeps only a started line's members");
+    assert.deepEqual(kept[6], { at, options: { scope: "global" }, script: "return 1;", result: { unreadable: 40 } });
+  }
+  // A file the current scrub marked: the lines added to it are judged the same way (FIX-131).
+  const { home, file } = journal(`${MARKER}\n${lines.join("\n")}\n`);
+  const records = readHistory("dev", home);
+  const shown = JSON.stringify(records);
+  for (const canary of ["canary-186", "5718600000004"]) {
+    assert.ok(!shown.includes(canary), `readers show no ${canary}`);
+    assert.ok(!readFileSync(file, "utf8").includes(canary), `the file keeps no ${canary}`);
+  }
+  const proto = records.find((record) => record.id === b);
+  assert.equal(Object.hasOwn(proto.finished, "__proto__"), false, "no own __proto__ member is shown");
+  assert.deepEqual(proto.finished.result, finishedLine(b, at).result);
+  assert.equal(Object.getPrototypeOf(proto.finished), Object.prototype);
+});
+
+test("FIX-186 (2): a line nested deeper than the cut follows is never parsed whole, by the readers, the sweep or purge --before", () => {
+  const deep = `${"[".repeat(200_000)}${"]".repeat(200_000)}`;
+  const deepStart = withMembers(started(uuid(192), "2026-01-02T00:00:00.000Z"), `"flags":${deep}`).replace('"flags":{},', "");
+  const kept = JSON.stringify(started(uuid(193), "2026-01-03T00:00:00.000Z"));
+  const { home, file } = journal(`${MARKER_V1}\n${deep}\n${deepStart}\n${kept}\n`);
+  const parse = JSON.parse;
+  const long = [];
+  JSON.parse = (text, reviver) => {
+    if (typeof text === "string" && text.length > 100_000) long.push(text.length);
+    return parse(text, reviver);
+  };
+  let records;
+  try {
+    const holder = acquireLock(`${file}.lock`, { pid: process.ppid });
+    try {
+      records = readHistory("dev", home, { lockWaitMs: 0, warn: () => {} });
+    } finally {
+      holder.release();
+    }
+    assert.deepEqual(readHistory("dev", home, { now: RESCRUB_AT }), records, "the sweep's rewrite shows the same");
+    assert.deepEqual(purgeHistory("dev", home, Date.parse("2026-01-01")), { removed: 0, kept: 3 });
+  } finally {
+    JSON.parse = parse;
+  }
+  assert.deepEqual(long, [], "no text over 100,000 characters was parsed");
+  assert.deepEqual(
+    records.map((record) => [record.id, record.status]),
+    [[uuid(193), "incomplete"]],
+  );
+  assert.deepEqual(readFileSync(file, "utf8").trim().split("\n").slice(1), [
+    JSON.stringify(droppedOf(deep)),
+    JSON.stringify(droppedOf(deepStart, { at: "2026-01-02T00:00:00.000Z", id: uuid(192) })),
+    kept,
+  ]);
+});
+
+/** A link at `entry` to `target`, a file or a folder; on Windows a junction, which needs no privilege, to a folder only. */
+const linkTo = (target, entry) => nodeFs.symlinkSync(target, entry, process.platform === "win32" ? "junction" : undefined);
+
+test("FIX-186 (3): a link planted at the rewrite's temporary name after the sweep makes the rewrite fail, and what it points to stays as it was", () => {
+  const home = tempDir("ai4snow-hplant-");
+  const file = historyFile("dev", home);
+  writeOld(file);
+  const old = readFileSync(file, "utf8");
+  const temp = `${file}.tmp-${process.pid}`;
+  // A file on POSIX; a folder on Windows, where a junction points to one.
+  const outside = tempDir("ai4snow-hplanted-");
+  const target = process.platform === "win32" ? outside : path.join(outside, "kept.txt");
+  writeFileSync(path.join(outside, "kept.txt"), "kept");
+  // Planted just after the rewrite removed what stood at that name, and before its open.
+  const rm = nodeFs.default.rmSync;
+  let planted = 0;
+  nodeFs.default.rmSync = (entry, options) => {
+    rm(entry, options);
+    if (entry === temp && planted++ === 0) linkTo(target, temp);
+  };
+  syncBuiltinESMExports();
+  const warnings = [];
+  try {
+    readHistory("dev", home, { warn: (warning) => warnings.push(warning) });
+  } finally {
+    nodeFs.default.rmSync = rm;
+    syncBuiltinESMExports();
+  }
+  assert.equal(planted, 1, "planted once, by the rewrite's own removal");
+  assert.ok(nodeFs.lstatSync(temp).isSymbolicLink(), "the link is left");
+  assert.equal(readFileSync(file, "utf8"), old, "the rewrite failed: the journal is as it was");
+  assert.ok(
+    warnings.some((warning) => warning.includes("not scrubbed yet")),
+    warnings.join("\n"),
+  );
+  assert.deepEqual(readdirSync(outside), ["kept.txt"]);
+  assert.equal(readFileSync(path.join(outside, "kept.txt"), "utf8"), "kept", "nothing was written through the link");
+  // The next command removes the link itself and scrubs the journal.
+  readHistory("dev", home);
+  assert.throws(() => nodeFs.lstatSync(temp), { code: "ENOENT" });
+  assert.ok(!readFileSync(file, "utf8").includes(EMAIL), "scrubbed");
+  assert.equal(readFileSync(path.join(outside, "kept.txt"), "utf8"), "kept");
+});
+
+test("FIX-186 (4): a temporary file that appears in the old layout's folder after its sweep was recorded is removed by a later sweep, which scrubs nothing there", () => {
+  const home = tempDir("ai4snow-hlate-");
+  const dir = path.join(home, "history");
+  const legacy = path.join(tempDir("ai4snow-hlateold-"), "history");
+  for (const folder of [dir, legacy]) mkdirSync(folder, { recursive: true });
+  readHistory("dev", home, { legacy, now: RESCRUB_AT });
+  const swept = path.join(dir, ".legacy-scrubbed");
+  const sweptText = readFileSync(swept, "utf8");
+  assert.equal(JSON.parse(sweptText).scrub, 5, "the old layout's folder is marked swept");
+  // A rewrite there cut short after that sweep listed the folder; and a journal a 0.1 CLI writes there since.
+  const temp = path.join(legacy, "dev.jsonl.tmp-4242");
+  writeFileSync(temp, `${MARKER}\n${JSON.stringify(started(uuid(194), "2026-01-02T00:00:00.000Z"))}\n`);
+  const later = path.join(legacy, "dev.jsonl");
+  writeFileSync(later, `${oldLines().join("\n")}\n`);
+  const warnings = [];
+  readHistory("dev", home, { legacy, warn: (warning) => warnings.push(warning) });
+  assert.equal(existsSync(temp), false, "the temporary file is removed");
+  assert.equal(readFileSync(later, "utf8"), `${oldLines().join("\n")}\n`, "no file of the folder is read or rewritten");
+  assert.equal(readFileSync(swept, "utf8"), sweptText);
+  assert.deepEqual(warnings, []);
+});
+
+test("FIX-186 (5): an entry named like a temporary file that is neither a file nor a link keeps the old layout's folder from being marked swept no longer: one warning, and no later sweep of the folder", () => {
+  const home = tempDir("ai4snow-hother-");
+  const dir = path.join(home, "history");
+  const legacy = path.join(tempDir("ai4snow-hotherold-"), "history");
+  for (const folder of [dir, legacy]) mkdirSync(folder, { recursive: true });
+  const others = [path.join(legacy, "dev.jsonl.tmp-7")];
+  mkdirSync(others[0]);
+  if (process.platform !== "win32") {
+    others.push(path.join(legacy, "prod.jsonl.tmp-8"));
+    PLANTED["a pipe"](others[1]);
+  }
+  const old = path.join(legacy, "dev.jsonl");
+  writeFileSync(old, `${oldLines().join("\n")}\n`);
+  const first = [];
+  readHistory("dev", home, { legacy, now: RESCRUB_AT, warn: (warning) => first.push(warning) });
+  assert.equal(first.length, others.length, first.join("\n"));
+  others.forEach((entry, i) => assert.ok(first[i].startsWith(`${entry} is named like a history rewrite's temporary file but is neither`), first[i]));
+  assert.ok(!readFileSync(old, "utf8").includes(EMAIL), "the folder is swept");
+  assert.equal(JSON.parse(readFileSync(path.join(dir, ".legacy-scrubbed"), "utf8")).scrub, 5, "and marked swept");
+  const later = [];
+  for (let i = 0; i < 2; i++) readHistory("dev", home, { legacy, warn: (warning) => later.push(warning) });
+  assert.deepEqual(later, [], "later commands neither sweep the folder again nor warn");
+  for (const entry of others) assert.ok(existsSync(entry), `${entry} is left alone`);
+});
+
+test("FIX-186 (1): a member nested in a line keeps only what its kind has there, of the type this CLI writes; flags and analysis lose an own __proto__ at any depth", () => {
+  const at = "2026-01-02T00:00:00.000Z";
+  const [a, b, c] = [195, 196, 197].map(uuid);
+  const rows = (n) => ({ rows: [n] });
+  const lines = [
+    withMembers(
+      { ...started(a, at), v: 3 },
+      `"generated":{"name":"g","version":1,"value":${JSON.stringify(rows(626201))}},"oversized":${JSON.stringify(rows(626202))}`,
+    ).replace(
+      '"flags":{}',
+      `"flags":{"note":"n","__proto__":${JSON.stringify(rows(626203))},"files":[{"name":"f","__proto__":${JSON.stringify(rows(626204))}}]}`,
+    ),
+    JSON.stringify({
+      v: 3,
+      kind: "finished",
+      id: a,
+      at,
+      outcome: { ok: true, value: rows(626205) },
+      result: { returned: true, shape: { k: "canary-186-shape" }, hmac: rows(626206), bytes: rows(626207) },
+      instanceTime: { t0: rows(626208), t1: "2026-01-02 00:00:01" },
+      staleIdentity: { instanceId: [626209] },
+    }).replace('"outcome":{"ok":true,', `"outcome":{"ok":true,"__proto__":${JSON.stringify(rows(626210))},`),
+    JSON.stringify({
+      ...blockedLine(b, at),
+      v: 3,
+      analysis: { engine: "e", decision: "block", findings: [{ rule: "R", action: "block", line: 1, __x: 1 }] },
+    }).replace('"engine":"e"', `"engine":"e","__proto__":${JSON.stringify(rows(626211))}`),
+    JSON.stringify({
+      v: 3,
+      kind: "class",
+      id: c,
+      at,
+      instance: "dev",
+      from: "internal",
+      to: "confidential",
+      role: "dev",
+      why: ["profile", [626212]],
+      stores: [{ store: "s", files: 1, bytes: 2, rows: [626213] }],
+    }),
+    JSON.stringify({ v: 3, kind: "dropped", scrub: 5, bytes: { returned: true, value: [626214] }, at }),
+    JSON.stringify({
+      at,
+      options: { scope: "global", value: rows(626215) },
+      script: "return 1;",
+      result: { ok: true, message: rows(626216), historyId: [626217], returned: false },
+    }),
+    JSON.stringify({ at, script: "return 1;", result: { oversized: rows(626218) } }),
+  ];
+  for (const marker of [MARKER, MARKER_V1]) {
+    const { home, file } = journal(`${marker}\n${lines.join("\n")}\n`);
+    const records = readHistory("dev", home, { now: RESCRUB_AT });
+    const text = readFileSync(file, "utf8");
+    for (let n = 626201; n <= 626218; n++) {
+      assert.ok(!text.includes(String(n)), `${marker}: ${n} is not on disk`);
+      assert.ok(!JSON.stringify(records).includes(String(n)), `${marker}: ${n} is not shown`);
+    }
+    assert.ok(!text.includes("canary-186-shape") && !text.includes("__proto__"), text);
+    const kept = text
+      .trim()
+      .split("\n")
+      .slice(1)
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(kept[0].generated, { name: "g", version: 1 });
+    assert.deepEqual(kept[0].flags, { note: "n", files: [{ name: "f" }] });
+    assert.deepEqual(kept[1].outcome, { ok: true });
+    assert.deepEqual(kept[1].result, { returned: true, shape: { "<map>": "unknown", size: 1 } });
+    assert.deepEqual([kept[1].instanceTime, kept[1].staleIdentity], [{ t1: "2026-01-02 00:00:01" }, {}]);
+    assert.deepEqual(
+      kept[2].analysis,
+      { engine: "e", decision: "block", findings: [{ rule: "R", action: "block", line: 1, __x: 1 }] },
+      "analysis is open but for __proto__",
+    );
+    assert.deepEqual([kept[3].why, kept[3].stores], [["profile"], [{ store: "s", files: 1, bytes: 2 }]]);
+    assert.deepEqual(kept[4], { v: 3, kind: "dropped", scrub: 5, at });
+    assert.deepEqual(kept[5], { at, options: { scope: "global" }, script: "return 1;", result: { ok: true, returned: false } });
+    assert.deepEqual(kept[6], { at, script: "return 1;", result: { returned: false } });
+    // A second sweep changes nothing.
+    writeFileSync(file, text.replace(/"scrub":5,"mask":\d+/, '"scrub":4,"mask":1'));
+    readHistory("dev", home, { now: RESCRUB_AT });
+    assert.equal(readFileSync(file, "utf8").split("\n").slice(1).join("\n"), text.split("\n").slice(1).join("\n"));
+  }
+});
+
+test("FIX-186: the members of each kind are pinned with the scrub version: a member a version adds needs a new SCRUB_VERSION, or an older CLI's rewrite drops it", () => {
+  // Change this pin only together with SCRUB_VERSION in src/history.ts: a file the newer version marked is then left to it.
+  // A closed object's members are named `outcome.ok`, an array's items' `stores[].store`.
+  assert.deepEqual(historyLineMembers(), {
+    scrub: 5,
+    kinds: {
+      started: [
+        "at",
+        "authId",
+        "cliVersion",
+        "command",
+        "dataClass",
+        "flags",
+        "generated",
+        "generated.name",
+        "generated.version",
+        "host",
+        "id",
+        "inputHmac",
+        "instance",
+        "kind",
+        "maskVersion",
+        "nonceTag",
+        "oversized",
+        "reason",
+        "role",
+        "script",
+        "scriptHmac",
+        "scriptMasked",
+        "story",
+        "story.id",
+        "story.step",
+        "ticket",
+        "ticketWaiver",
+        "user",
+        "v",
+      ],
+      finished: [
+        "at",
+        "durationMs",
+        "historyExpires",
+        "historyExpiresSource",
+        "historyId",
+        "id",
+        "instanceTime",
+        "instanceTime.t0",
+        "instanceTime.t1",
+        "kind",
+        "outcome",
+        "outcome.cancel",
+        "outcome.failure",
+        "outcome.message",
+        "outcome.ok",
+        "outcome.ran",
+        "oversized",
+        "result",
+        "result.bytes",
+        "result.hmac",
+        "result.maskVersion",
+        "result.oversized",
+        "result.returned",
+        "result.shape",
+        "result.unreadable",
+        "reversible",
+        "rollbackContext",
+        "rollbackUntil",
+        "rollbackUntilSource",
+        "staleIdentity",
+        "staleIdentity.instanceId",
+        "v",
+      ],
+      blocked: ["analysis", "at", "command", "decision", "failure", "flags", "id", "instance", "kind", "message", "oversized", "scriptHmac", "v"],
+      class: [
+        "at",
+        "from",
+        "id",
+        "instance",
+        "kind",
+        "oversized",
+        "role",
+        "stores[]",
+        "stores[].bytes",
+        "stores[].files",
+        "stores[].store",
+        "to",
+        "v",
+        "why[]",
+      ],
+      dropped: ["at", "bytes", "id", "kind", "scrub", "v"],
+      0.1: [
+        "at",
+        "options",
+        "options.raw",
+        "options.rollback",
+        "options.scope",
+        "options.timeoutMs",
+        "oversized",
+        "result",
+        "result.bytes",
+        "result.cancel",
+        "result.durationMs",
+        "result.failure",
+        "result.historyId",
+        "result.instance",
+        "result.message",
+        "result.ok",
+        "result.oversized",
+        "result.ran",
+        "result.returned",
+        "result.scope",
+        "result.shape",
+        "result.unreadable",
+        "script",
+      ],
+    },
+  });
+});
+
+test("FIX-186: the old layout's marker file is never parsed whole", () => {
+  const home = tempDir("ai4snow-hswept-");
+  const dir = path.join(home, "history");
+  const legacy = path.join(tempDir("ai4snow-hsweptold-"), "history");
+  for (const folder of [dir, legacy]) mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(dir, ".legacy-scrubbed"), `${"[".repeat(500_000)}${"]".repeat(500_000)}`);
+  const parse = JSON.parse;
+  const long = [];
+  JSON.parse = (text, reviver) => {
+    if (typeof text === "string" && text.length > 100_000) long.push(text.length);
+    return parse(text, reviver);
+  };
+  try {
+    readHistory("dev", home, { legacy, now: RESCRUB_AT });
+  } finally {
+    JSON.parse = parse;
+  }
+  assert.deepEqual(long, []);
+  assert.equal(JSON.parse(readFileSync(path.join(dir, ".legacy-scrubbed"), "utf8")).scrub, 5, "unreadable: swept once more and marked again");
 });

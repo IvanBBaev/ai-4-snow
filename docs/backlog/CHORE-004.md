@@ -1,7 +1,7 @@
 ---
 id: CHORE-004
 title: `backlog.mjs check` refuses a `done <sha>` that HEAD's history lacks, and names the work commit of the same subject
-status: todo
+status: done 8bb7caf1
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview

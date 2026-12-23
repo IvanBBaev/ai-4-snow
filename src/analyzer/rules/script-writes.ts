@@ -161,9 +161,6 @@ export function scriptWrites(ctx: FinishContext): ScriptWrites {
       const member = parent.type === "MemberExpression" && parent.object === id ? parent : undefined;
       if (member && staticPropertyName(member) === "length" && !isTarget(member, parents)) return;
       out.used.add(fn);
-      // `f.apply(this, arguments)` hands on what they hold.
-      const callee = parent.type === "CallExpression" && parent.arguments[1] === id ? unwrap(parent.callee) : undefined;
-      if (callee?.type === "MemberExpression" && staticPropertyName(callee) === "apply") return;
       const around = member && parents.get(member);
       const called = (around?.type === "CallExpression" && around.callee === member) || (around?.type === "TaggedTemplateExpression" && around.tag === member);
       if (!member || called || isTarget(member, parents)) out.changed.add(fn);

@@ -47,6 +47,8 @@ const MAX_ENDS = 16;
 export const MAX_FOLLOWED = 64;
 /** Writes of one variable looked at before a read of it, and after it in a loop around it, at most: past it every write reaches the read. */
 export const MAX_LOOK = 64;
+/** Parts of one test (`a && b && …`) looked at for an index, from its end, at most: past it the others prove nothing. */
+const MAX_COMPARED = 64;
 
 /** The texts an expression may hold; `open`: it may hold another value too, or none. */
 export interface HeldNames {
@@ -58,6 +60,8 @@ interface Names extends HeldNames {
   readonly unset?: boolean;
   readonly nil?: boolean;
 }
+/** A part of the script, by its places in the source. */
+type Span = Pick<AnyNode, "start" | "end">;
 
 /** The records an expression may hold: their keys as `recordKeys` in kb.ts gives them, and their tables, null for one that is not a literal. */
 export interface HeldRecords {
@@ -502,24 +506,84 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
   };
   const numberOf = (n: AnyNode): number | undefined =>
     n.type === "Literal" && typeof n.value === "number" && Number.isInteger(n.value) ? n.value : isMinusOne(n) ? -1 : undefined;
-  /** The most a whole number may be above the length of the list: 0 for its `length`, -1 for the last index. Undefined when it is not known. */
-  const aboveLength = (expr: AnyNode, list: AnyNode, depth = 0): number | undefined => {
+  const wroteIn = (binding: Binding, start: number, end: number): boolean => firstFrom(binding.definitions, start) < firstFrom(binding.definitions, end);
+  /**
+   * The variable of `list` holds the same one all through `span` in one run of the function the list
+   * is read in: it is written in that function or one around it, and not in `span`; where `span` is
+   * the function, not in a loop of it.
+   */
+  const isFixed = (list: AnyNode, span: Span): boolean => {
+    let root = unwrap(list);
+    while (root.type === "MemberExpression") root = unwrap(root.object);
+    const binding = root.type === "Identifier" ? bindingOf(root) : undefined;
+    const own = inside(list);
+    if (!binding || (isFunction(own) && (own.generator || own.async))) return false;
+    return binding.definitions.every((d) => {
+      if (d.kind === "param") return true;
+      const fn = inside(d.node);
+      if (fn === own) return span === own ? loopOf(d.target) === undefined : d.target.start < span.start || d.target.start >= span.end;
+      let around = own;
+      while (around !== fn && around !== ctx.program) around = inside(around);
+      return around === fn;
+    });
+  };
+  const loopMemo = new Map<Definition, AnyNode | undefined>();
+  /** The loop that a plain write runs right before each time: the statement after it, or the `for` it is the start of. */
+  const loopAfter = (d: Definition): AnyNode | undefined => {
+    if (loopMemo.has(d)) return loopMemo.get(d);
+    let child: AnyNode = d.node;
+    let at = parents.get(child);
+    for (; at?.type === "SequenceExpression" || at?.type === "VariableDeclaration" || at?.type === "ExpressionStatement"; at = parents.get(at)) child = at;
+    let loop: AnyNode | undefined;
+    if (d.kind === "assign" && d.operator !== "=") loop = undefined;
+    else if (at?.type === "ForStatement") loop = at.init === child ? at : undefined;
+    else if (at?.type === "BlockStatement" || at?.type === "Program") {
+      const body: readonly AnyNode[] = at.body;
+      let [low, high] = [0, body.length];
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (body[mid]!.start <= child.start) low = mid + 1;
+        else high = mid;
+      }
+      const next = body[low];
+      loop = next && isLoop(next) ? next : undefined;
+    }
+    loopMemo.set(d, loop);
+    return loop;
+  };
+  /**
+   * The most a whole number may be above the length of the list: 0 for its `length`, -1 for the last
+   * index. Undefined when it is not known. A `length` is this list's only where the list's variable
+   * keeps it through `span`, from where the number is read to where it is used; any other list's, or
+   * one read in another turn or call, counts by the sizes both may have.
+   */
+  const aboveLength = (expr: AnyNode, list: AnyNode, span: Span | undefined, depth = 0): number | undefined => {
     const n = unwrap(expr);
     const number = numberOf(n);
     if (number !== undefined) return number <= 0 ? number : number - (sizeOf(list)?.[0] ?? -Infinity);
     if (n.type === "MemberExpression" && staticPropertyName(n) === "length") {
-      if (isSame(n.object, list)) return 0;
+      if (span && isSame(n.object, list) && isFixed(list, span)) return 0;
       const [size, other] = [sizeOf(list), sizeOf(n.object)];
       return size && other && other[1] - size[0];
     }
     if (n.type === "BinaryExpression" && n.operator === "-") {
       const less = numberOf(unwrap(n.right));
-      const from = aboveLength(n.left, list, depth);
+      const from = aboveLength(n.left, list, span, depth);
       return less === undefined || from === undefined ? undefined : from - less;
     }
     const binding = n.type === "Identifier" && depth === 0 ? bindingOf(n) : undefined;
     const only = binding?.definitions.length === 1 ? binding.definitions[0]! : undefined;
-    return only && (only.kind === "init" || only.kind === "assign") && only.value ? aboveLength(only.value, list, 1) : undefined;
+    if (!binding || !only?.value || (only.kind !== "init" && only.kind !== "assign")) return undefined;
+    // `n = l.length` set right before the loop that holds all of `span`.
+    const loop = span && inside(only.node) === inside(n) && only.node.end <= n.start ? loopAfter(only) : undefined;
+    const near = loop && loop.start <= span!.start && span!.end <= loop.end ? { start: only.node.start, end: loop.end } : undefined;
+    return near || written.before(binding, n) ? aboveLength(only.value, list, near, 1) : undefined;
+  };
+  /** The expression is no less than 0: a number, a `length`, or a variable set to one. */
+  const isCount = (expr: AnyNode): boolean => {
+    let n = unwrap(expr);
+    if (n.type === "Identifier") n = unwrap(bindingOf(n)?.definitions[0]?.value ?? n);
+    return n.type === "MemberExpression" || (numberOf(n) ?? -1) >= 0;
   };
   /** What a write does to a whole number: sets it, or adds to it; undefined for any other. */
   const stepBy = (d: Definition): { readonly set: AnyNode } | { readonly add: number } | undefined => {
@@ -533,7 +597,7 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
     const isIt = (n: AnyNode): boolean => n.type === "Identifier" && bindingOf(n) === binding;
     const out: Array<{ op: string; to: AnyNode }> = [];
     let n = unwrap(test);
-    for (let last: AnyNode | undefined; n !== last;) {
+    for (let last: AnyNode | undefined, seen = 0; n !== last && seen < MAX_COMPARED; seen++) {
       last = n;
       const part = n.type === "LogicalExpression" && n.operator === "&&" ? unwrap(n.right) : n;
       if (part.type === "BinaryExpression") {
@@ -557,7 +621,7 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
         const callee = unwrap(call.callee);
         const element = callee.type === "MemberExpression" ? ELEMENT_CALLBACKS.get(staticPropertyName(callee) ?? "") : undefined;
         if (callee.type !== "MemberExpression" || element === undefined || !isFunction(fn) || fn.params[element + 1] !== d.target) return false;
-        if (isSame(callee.object, list)) return true;
+        if (isSame(callee.object, list) && isFixed(list, fn)) return true;
         const [size, other] = [sizeOf(list), sizeOf(callee.object)];
         return size !== undefined && other !== undefined && other[1] <= size[0];
       })
@@ -577,14 +641,16 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
     if (only?.kind === "param") return binding.definitions.length === 1 && isCallbackIndex(only, list);
     // Those of the `for` around it that sets the variable at its start, or all of them.
     let held: readonly Definition[] = binding.definitions;
+    let span: AnyNode = inside(id);
     for (let child: AnyNode = id, at = parents.get(id); at && !isFunction(at); child = at, at = parents.get(at)) {
-      if (at.type === "ForInStatement" && at.body === child && writtenFrom(binding, at.start, at.body.start).length > 0) {
-        if (writtenFrom(binding, at.body.start, at.end).length > 0) return false;
+      if (at.type === "ForInStatement" && at.body === child && wroteIn(binding, at.start, at.body.start)) {
+        if (wroteIn(binding, at.body.start, at.end)) return false;
         const [size, other] = [sizeOf(list), sizeOf(at.right)];
-        return isSame(at.right, list) || (size !== undefined && other !== undefined && other[1] <= size[0]);
+        return (isSame(at.right, list) && isFixed(list, at)) || (size !== undefined && other !== undefined && other[1] <= size[0]);
       }
-      if (at.type === "ForStatement" && at.init && at.init !== child && writtenFrom(binding, at.init.start, at.init.end).length > 0) {
+      if (at.type === "ForStatement" && at.init && at.init !== child && wroteIn(binding, at.init.start, at.init.end)) {
         held = writtenFrom(binding, at.start, at.end);
+        span = at;
         break;
       }
     }
@@ -605,7 +671,7 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
         if (step.add > 0) high = false;
         continue;
       }
-      const above = aboveLength(step.set, list);
+      const above = aboveLength(step.set, list, span);
       const number = numberOf(step.set);
       if (above === undefined && number === undefined) return false;
       if (number !== 0) steps++;
@@ -619,17 +685,19 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
           ((at.type === "WhileStatement" || at.type === "ForStatement") && at.body === child && at.test)) ??
         undefined;
       if (test) {
-        if (writtenFrom(binding, child.start, id.start).length > 0) break;
+        // A write between the test and the use, or in the test itself (`i < fs.length && i++ < 5`).
+        if (wroteIn(binding, child.start, id.start) || wroteIn(binding, test.start, test.end)) break;
         for (const { op, to } of comparisons(test, binding)) {
-          const above = aboveLength(to, list);
+          const above = aboveLength(to, list, at);
           const number = numberOf(to);
           if (above !== undefined && ((op === "<" && above <= 0) || (op === "<=" && above <= -1))) high = true;
           if (number !== undefined && ((op === ">=" && number >= 0) || (op === ">" && number >= -1))) low = true;
-          if ((op === "!=" || op === "!==") && above !== undefined && above <= 0 && steps === 1 && single && loopOf(single.node) === at) high = true;
+          if ((op === "!=" || op === "!==") && above !== undefined && above <= 0 && isCount(to) && steps === 1 && single && loopOf(single.node) === at)
+            high = true;
         }
       }
       // Another turn of an inner loop runs its writes after the test.
-      if (isLoop(at) && writtenFrom(binding, at.start, at.end).length > 0) break;
+      if (isLoop(at) && wroteIn(binding, at.start, at.end)) break;
     }
     return low && high;
   };
@@ -770,14 +838,9 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
   };
   const keyOf = (m: { readonly computed: boolean; readonly key: AnyNode }): string | undefined =>
     m.computed ? undefined : m.key.type === "Identifier" ? m.key.name : m.key.type === "Literal" ? String(m.key.value) : undefined;
-  const anyOf = new Map<readonly AnyNode[], Names>();
   /** One of a list's elements, or none where the index may be another's. */
   const elementAt = (n: Extract<AnyNode, { type: "MemberExpression" }>, elements: readonly AnyNode[], depth: number): Names => {
-    let all = anyOf.get(elements);
-    if (!all) {
-      anyOf.set(elements, OPEN);
-      anyOf.set(elements, (all = namesIn(elements, depth)));
-    }
+    const all = namesIn(elements, depth);
     return isIndex(n.property, n.object) ? all : join([all, UNSET]);
   };
   const namesAt = (expr: AnyNode, depth = 0): Names => {

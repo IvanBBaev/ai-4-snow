@@ -292,6 +292,9 @@ const FORMS = [
     ["a member written in a callback", "cs.forEach(function (c) {\n  c.f = 'actve';\n});"],
     ["an element replaced", "cs[0] = { f: 'actve' };"],
     ["handed to a function", "function change(list) {\n  list[0].f = 'actve';\n}\nchange(cs);"],
+    ["handed to a class of the script's", "function Change(list) {\n  list[0].f = 'actve';\n}\nnew Change(cs);"],
+    ["set in a chain of assignments", "var a, b;\na = b = cs;\na[0].f = 'actve';"],
+    ["an object of which GlideQuery writes", "new GlideQuery('incident').insert(cs[0]);"],
   ].map(([what, change]) => [
     `a list of objects, ${what}`,
     on(`var cs = [{ f: 'active' }];\n${change}\nfor (var i = 0; i < cs.length; i++) gr.addQuery(cs[i].f, 1);\n${ROW}`),
@@ -327,6 +330,13 @@ const FORMS = [
   [
     "a function's constant written under a name it cannot read",
     on(`function U() {}\nU.F = 'active';\nU.set = function (k, v) {\n  this[k] = v;\n};\nU.set('F', 'actve');\ngr.addQuery(U.F, 1);\n${ROW}`),
+    UNREAD,
+    on(`gr.addQuery(A4S.params.field, 1);\n${ROW}`),
+    UNREAD,
+  ],
+  [
+    "a function's constant written with a text under a name it cannot read",
+    on(`function U() {}\nU.F = 'active';\nU.set = function (k) {\n  this[k] = 'actve';\n};\nU.set('F');\ngr.addQuery(U.F, 1);\n${ROW}`),
     UNREAD,
     on(`gr.addQuery(A4S.params.field, 1);\n${ROW}`),
     UNREAD,
@@ -372,6 +382,112 @@ const FORMS = [
   [
     "a list used as a name after its elements were",
     on(`var fs = ['active', 'state'];\nfor (var i = 0; i < fs.length; i++) gr.addQuery(fs[i], 1);\ngr.addQuery(fs, 1);\n${ROW}`),
+    UNREAD,
+    on(`gr.addQuery(A4S.params.field, 1);\n${ROW}`),
+    UNREAD,
+  ],
+  // An index that may leave its list.
+  ...[
+    [
+      "a length kept from another call",
+      "var n;\nfunction w(l) {\n  if (!n) n = l.length;\n  for (var i = 0; i < n; i++) gr.addQuery(l[i], 1);\n}\nw(['active', 'state']);\nw(['active']);",
+    ],
+    [
+      "a length kept from another turn",
+      "var n;\nfor (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  for (var i = 0; i < n; i++) gr.addQuery(o.a[i], 1);\n  n = o.a.length;\n}",
+    ],
+    [
+      "an index kept from another turn",
+      "var i = -1;\nfor (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  if (i >= 0) gr.addQuery(o.a[i], 1);\n  i = o.a.length - 1;\n}",
+    ],
+    [
+      "a length set in a loop and kept in an inner one",
+      "var i = -1, n;\nfor (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  n = o.a.length;\n  while (A4S.params.x) {\n    if (A4S.params.y) i = n - 1;\n    if (i >= 0) gr.addQuery(o.a[i], 1);\n  }\n}",
+    ],
+    [
+      "a length on one path",
+      "function w(l) {\n  var n = 2;\n  if (A4S.params.x) n = l.length;\n  for (var i = 0; i < n; i++) gr.addQuery(l[i], 1);\n}\nw(['active', 'state']);\nw(['active']);",
+    ],
+    [
+      "a length not set yet",
+      "var n;\nfunction set() {\n  n = fs.length;\n}\nfor (var i = 0; i != n; i++) {\n  gr.addQuery(fs[i], 1);\n  if (i > 3) break;\n}\nset();",
+    ],
+    [
+      "another list set after the test",
+      "var l;\nfunction set(x) {\n  l = x;\n}\nfunction w() {\n  var i = 1;\n  set(['active', 'state']);\n  if (i < l.length) {\n    set(['active']);\n    gr.addQuery(l[i], 1);\n  }\n}\nw();",
+    ],
+    [
+      "another list set after its length",
+      "var l;\nfunction set(x) {\n  l = x;\n}\nfunction w() {\n  set(['active', 'state']);\n  for (var i = 0, n = l.length; i < n; i++) {\n    set(['active']);\n    gr.addQuery(l[i], 1);\n  }\n}\nw();",
+    ],
+    [
+      "a length set on one path before another loop",
+      "var n;\nfor (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  if (A4S.params.x) {\n    n = o.a.length;\n    while (A4S.params.y) break;\n  }\n  for (var i = 0; i < n; i++) gr.addQuery(o.a[i], 1);\n}",
+    ],
+    [
+      "a length read before it is set",
+      "for (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  for (var i = n - 1, n = o.a.length; i >= 0; i--) gr.addQuery(o.a[i], 1);\n}",
+    ],
+    [
+      "a length read in a function that runs later",
+      "var n, use;\nfor (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  if (use) use();\n  n = o.a.length;\n  while (A4S.params.x) {\n    use = function () {\n      for (var i = 0; i < n; i++) gr.addQuery(o.a[i], 1);\n    };\n    break;\n  }\n}",
+    ],
+    [
+      "a length set by ||=",
+      "var n;\nfunction w(l) {\n  n ||= l.length;\n  for (var i = 0; i < n; i++) gr.addQuery(l[i], 1);\n}\nw(['active', 'state']);\nw(['active']);",
+    ],
+    [
+      "another list set in its for…in",
+      "var l;\nfunction set(x) {\n  l = x;\n}\nfunction w() {\n  set(['active', 'state']);\n  for (var i in l) {\n    set(['active']);\n    gr.addQuery(l[i], 1);\n  }\n}\nw();",
+    ],
+    [
+      "another list set in its callback",
+      "var l;\nfunction set(x) {\n  l = x;\n}\nfunction w() {\n  set(['active', 'state']);\n  l.forEach(function (f, i) {\n    set(['active']);\n    gr.addQuery(l[i], 1);\n  });\n}\nw();",
+    ],
+    [
+      "another list set while a generator waits",
+      "function* each() {\n  for (var i = 0; i < l.length; i++) {\n    yield;\n    gr.addQuery(l[i], 1);\n  }\n}\nvar it = each();\nfor (var l of [['active', 'state'], ['active', 'state'], ['active']]) it.next();",
+    ],
+    [
+      "a != that a bound below 0 never meets",
+      "for (var i = 0; i != es.length - 1; i++) {\n  gr.addQuery(es[i], 1);\n  if (i > 3) break;\n}",
+      "var es = [];\nif (A4S.params.x) es.push('active');\n",
+    ],
+    ["i++ in a while test", "var i = 0;\nwhile (i < fs.length && i++ < 5) gr.addQuery(fs[i], 1);"],
+    ["++i in an if test", "var i = 0;\nif (i < fs.length && ++i) gr.addQuery(fs[i], 1);"],
+    ["++i in a choice's test", "var i = 0;\ni < fs.length && ++i ? gr.addQuery(fs[i], 1) : 0;"],
+    ["a write in a for test", "for (var i = 0; i < fs.length && (i = 7); i++) gr.addQuery(fs[i], 1);"],
+    ["a write in another function", "var i = 0;\nfunction next() {\n  i = 9;\n}\nwhile (i < fs.length) {\n  next();\n  gr.addQuery(fs[i], 1);\n}"],
+    ["a start on one path", "var i;\nif (A4S.params.x) i = 0;\nfor (; i != fs.length; i++) {\n  gr.addQuery(fs[i], 1);\n  if (i > 3) break;\n}"],
+    [">= -1", "for (var i = fs.length - 1; i >= -1; i--) gr.addQuery(fs[i], 1);"],
+    ["!= and a start past its end", "for (var i = 3; i != fs.length && i < 9; i++) gr.addQuery(fs[i], 1);"],
+    ["for…in over a longer list", "for (var i in [1, 2, 3]) gr.addQuery(fs[i], 1);"],
+    ["for…in and a key that is written", "for (var i in fs) {\n  i++;\n  gr.addQuery(fs[i], 1);\n}"],
+    ["a callback's element for its index", "[5].forEach(function (i) {\n  gr.addQuery(fs[i], 1);\n});"],
+    ["a callback's index with a default", "fs.forEach(function (f, i = 9) {\n  gr.addQuery(fs[i], 1);\n});"],
+    [
+      "lists of two sizes, the shorter first",
+      "for (var o of [{ a: ['active'] }, { a: ['active', 'state'] }]) for (var i = 0; i < 2; i++) gr.addQuery(o.a[i], 1);",
+    ],
+    [
+      "lists of two sizes, the longer first",
+      "for (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) for (var i = 0; i < 2; i++) gr.addQuery(o.a[i], 1);",
+    ],
+    ["a step of a half", "for (var i = 0; i < fs.length; i += 0.5) gr.addQuery(fs[i], 1);"],
+    ["a start at a half", "for (var i = 0.5; i < fs.length; i++) gr.addQuery(fs[i], 1);"],
+    ["a list made shorter", "fs.length = 1;\nfor (var i = 0; i < 2; i++) gr.addQuery(fs[i], 1);"],
+    ["a parallel list made longer", "var vs = [1, 2];\nvs.length = 5;\nfor (var i = 0; i < vs.length; i++) gr.addQuery(fs[i], 1);"],
+  ].map(([what, loop, before = ""]) => [
+    `a list read by an index with ${what}`,
+    on(`var fs = ['active', 'state'];\n${before}${loop}\n${ROW}`),
+    UNREAD,
+    on(`gr.addQuery(A4S.params.field, 1);\n${ROW}`),
+    UNREAD,
+    "es2021",
+  ]),
+  [
+    "a parameter after arguments was made shorter",
+    on(`function where(f) {\n  if (!f) return;\n  arguments.length = 0;\n  gr.addQuery(f, 1);\n}\nwhere('active');\n${ROW}`),
     UNREAD,
     on(`gr.addQuery(A4S.params.field, 1);\n${ROW}`),
     UNREAD,
@@ -488,20 +604,20 @@ function updateMultiple(values) {
   return `new GlideQuery('incident').where('active', true).updateMultiple(${values});`;
 }
 
-for (const [name, script, found, direct, directFound] of FORMS) {
+for (const [name, script, found, direct, directFound, es] of FORMS) {
   test(`FIX-198: judged as its direct form: ${name}`, () => {
-    const verdict = judge(script);
+    const verdict = judge(script, { es });
     assert.deepEqual([verdict.decision, [...new Set(kb(verdict))]], ["block", found], blocks(verdict).join("\n"));
     const neighbour = judge(direct);
     assert.deepEqual([neighbour.decision, [...new Set(kb(neighbour))]], ["block", directFound], `the direct form: ${blocks(neighbour).join("\n")}`);
     // Without --write the script is in write mode all the same (B-255), so its findings are refused there too.
-    assert.deepEqual([...new Set(kb(judge(script, { flags: { write: false } })))], found, "write mode without --write");
+    assert.deepEqual([...new Set(kb(judge(script, { es, flags: { write: false } })))], found, "write mode without --write");
     // A name the knowledge lacks is lowered by --force and by stale knowledge as in the direct form, an unread one by neither.
     for (const [how, options] of [
       ["--force", { flags: { force: true } }],
       ["stale knowledge", { stale: "build" }],
     ]) {
-      const lowered = judge(script, options);
+      const lowered = judge(script, { es, ...options });
       const names = !UNREAD.includes(found[0]) && !found[0].startsWith("KB-CHOICE");
       if (names) assert.notEqual(lowered.decision, "block", `${how}: ${blocks(lowered).join("\n")}`);
       if (names && how === "--force") assert.ok(lowered.schemaAssertions, "the run checks the name before the script's first line");
@@ -672,6 +788,19 @@ const CORRECT = [
     ["the length of a parallel list", "var vs = [1, 2];\nfor (var i = 0; i < vs.length; i++) gr.addQuery(fs[i], vs[i]);"],
     ["for…in", "for (var i in fs) gr.addQuery(fs[i], 1);"],
     ["a callback over a parallel list", "[1, 2].forEach(function (v, i) {\n  gr.addQuery(fs[i], v);\n});"],
+    [
+      "its length set at the loop's start",
+      "function each(l) {\n  for (var i = 0, n = l.length; i < n; i++) gr.addQuery(l[i], 1);\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    [
+      "its length set right before it",
+      "function each(l) {\n  var i, n = l.length;\n  for (i = 0; i < n; i++) gr.addQuery(l[i], 1);\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    [
+      "its last index from its length",
+      "function each(l) {\n  for (var n = l.length, i = n - 1; i >= 0; i--) gr.addQuery(l[i], 1);\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    ["its length set far before it", "var n = fs.length;\ngs.info(n);\nfor (var i = 0; i < n; i++) gr.addQuery(fs[i], 1);"],
     ["elements added before it", "if (A4S.params.x) fs.push('priority');\nfor (var i = 0; i < fs.length; i++) gr.addQuery(fs[i], 1);"],
   ].map(([how, loop]) => [`a list of names read in a loop with ${how}`, on(`var fs = ['active', 'state'];\n${loop}\n${ROW}`)]),
   [
@@ -779,6 +908,9 @@ test("FIX-198: nothing excuses a record's query(…): a constructor that returns
     [`${own}function M() {}\nvar p = {};\nM.prototype = p;\np[A4S.params.k] = gr;\nvar x = new M();\n${other}`],
     [`${own}function M() {}\nglobal.M = function () {\n  return gr;\n};\nvar x = new M();\n${other}`],
     [`${own}function M() {\n  return this;\n}\nvar x = M.call(gr);\n${other}`],
+    // A constructor that returns what another one makes; a script include's class given a record for its prototype.
+    [`${own}function A() {\n  return gr;\n}\nfunction M() {\n  return new A();\n}\nvar x = new M();\n${other}`],
+    [`${own}AcmeUtil.prototype = gr;\nfunction use(x) {\n  x.query('actve', false);\n}\nuse(new AcmeUtil());\n${EACH}`],
     // A parameter changed through arguments, a method put on the record.
     [`${own}function use(r) {\n  arguments[0] = gr;\n  r.query('actve', false);\n}\nuse({});\n${EACH}`],
     [`${own}var o = {\n  query: function () {},\n  run: function () {\n    this.query('actve', false);\n  },\n};\ngr.run = o.run;\ngr.run();\n${EACH}`],
@@ -830,6 +962,9 @@ test("FIX-198: a name set in what may not run, a template's tag or a parameter's
   assert.deepEqual(close("f = 'number'", "'x', undefined"), []);
   assert.deepEqual(close("f = 'numbr'", "'x', 'number'"), FIELD);
   assert.deepEqual(close("f = 'number'", "'x', null"), UNREAD);
+  const all = (args) => run(on(`function where(o = { f: 'active' }) {\n  gr.addQuery(o.f, 1);\n}\nwhere(${args});\n${ROW}`));
+  assert.deepEqual(all(""), []);
+  assert.deepEqual(all("{ f: 'actve' }"), FIELD);
 });
 
 test("FIX-198: a function of the script's own under a GlideMultiple class's name is that one only while nothing else is written there", () => {
@@ -890,6 +1025,11 @@ const GAPS = [
     on(`var x = {};\nx[A4S.params.key] = gr;\n${run}\n${EACH}`),
     "the value model takes a literal for no record, in the direct form too",
   ]),
+  [
+    "an instance of a script include's class given a record for its prototype",
+    on("AcmeUtil.prototype = gr;\nvar x = new AcmeUtil();\nx.query('actve', false);\ngr.addQuery('active', false);\ngr.deleteMultiple();"),
+    "the value model takes the instance for no record, in the direct form too; handed to a function it is refused",
+  ],
 ];
 for (const [name, script, why] of GAPS) {
   test(`known gap of FIX-198 (not refused): ${name}`, () => assert.deepEqual([kb(judge(script)), blocks(judge(script))], [[], []], why));
@@ -929,7 +1069,7 @@ function scriptOf(seed) {
   const use = (what) => `r.addQuery(${what}, ${id++});`;
   const some = (depth, inner) => Array.from({ length: 1 + rnd(4) }, () => one(depth, inner)).join(" ");
   const one = (depth, inner) => {
-    const kind = rnd(depth > 3 ? 5 : 33);
+    const kind = rnd(depth > 3 ? 5 : 36);
     if (kind < 2) return `${name()} = ${value()};`;
     if (kind < 4) return use(name());
     if (kind === 4) return inner && rnd(2) ? "if (maybe()) return;" : `${name()} = ${value()};`;
@@ -982,10 +1122,11 @@ function scriptOf(seed) {
         const step = [`${w}++`, `${w}++`, `${w} += 1`, `${w} += 2`, `${w}--`][rnd(5)];
         const bounds = ["< L.length", "< L.length", "<= L.length - 1", "<= L.length", "!= L.length", "!= L.length", "< 2", "< 3", "< M.length", ">= 0", "> -1"];
         const tested = `${w} ${bounds[rnd(11)]}`;
-        const read = `${rnd(4) ? "" : `if (${w} < L.length) `}${use(`${rnd(3) ? "L" : "M"}[${w}]`)}`;
+        const written = ["", "", "", ` && ${w}++ < 5`, ` && (${w} = ${rnd(3)}) < 5`, " && maybe()", " && maybe()"][rnd(7)];
+        const read = `${rnd(4) ? "" : `if (${w} < L.length${rnd(4) ? "" : ` && ++${w}`}) `}${use(`${rnd(3) ? "L" : "M"}[${w}]`)}`;
         const inside = `maybe(); ${rnd(3) ? "" : body()} ${rnd(5) ? "" : `if (maybe()) ${step};`} ${read} ${rnd(5) ? "" : `while (maybe()) { ${read} ${step}; }`}`;
-        if (rnd(2)) return `for (var ${w} = ${start}; ${tested}${rnd(4) ? "" : " && maybe()"}; ${step}) { ${inside} } ${rnd(4) ? "" : use(`L[${w}]`)}`;
-        return `var ${w} = ${start}; while (${tested}) { ${inside} ${rnd(3) ? step : `g = L[${w}++]`}; }`;
+        if (rnd(2)) return `for (var ${w} = ${start}; ${tested}${written}; ${step}) { ${inside} } ${rnd(4) ? "" : use(`L[${w}]`)}`;
+        return `var ${w} = ${start}; while (${tested}${written}) { ${inside} ${rnd(3) ? step : `g = L[${w}++]`}; }`;
       }
       case 27:
         return `${rnd(2) ? "M" : "L"}.forEach(function (x, j) { ${rnd(4) ? "" : "j++;"} ${use("L[j]")} });`;
@@ -997,6 +1138,19 @@ function scriptOf(seed) {
         return `(function (p) { if (L.indexOf(p) < 0) return; ${["", "arguments[0] = 'v1';", "(function (a) { a[0] = 'v2'; })(arguments);"][rnd(3)]} ${use("p")} })(${value()});`;
       case 31:
         return `${use("T.n")} ${rnd(6) ? "" : "g = T + '';"} ${use("T.n")}`;
+      // Lists of several lengths, and a length or an index kept from another turn or call.
+      case 32:
+      case 33:
+      case 34: {
+        const x = id;
+        const length = ["l.length", `n${x}`, `n${x}`, "N", "K.length"][rnd(5)];
+        const start = [`var i = 0, n${x} = l.length;`, `var i = 0; if (!N) N = l.length; var n${x} = N;`, `var i = 0; N = l.length; var n${x} = l.length;`][
+          rnd(3)
+        ];
+        const loop = `${start} ${rnd(4) ? "" : "keep(['v4']);"} for (${rnd(3) ? "" : `i = ${length} - 1`}; i >= 0 && i < ${length}; ${rnd(3) ? "i++" : "i--"}) { ${rnd(6) ? "" : "keep(['v4']);"} ${use("l[i]")} ${use("K[i]")} }`;
+        if (rnd(2)) return `[['v1', 'v2'], ['v5']].forEach(function (l) { ${loop} });`;
+        return `var i${x} = 0; for (var o${x} of [{ a: ['v6', 'v7'] }, { a: ['v8'] }]) { ${rnd(2) ? `if (maybe()) i${x} = o${x}.a.length - 1;` : ""} ${use(`o${x}.a[i${x}]`)} ${rnd(2) ? `i${x} = o${x}.a.length - 1;` : ""} (function (l) { ${loop} })(o${x}.a); }`;
+      }
       default:
         return `(function (p) { ${rnd(2) ? "f = p;" : use("p")} })(${value()});`;
     }
@@ -1016,7 +1170,7 @@ function scriptOf(seed) {
   ][rnd(9 + HIDDEN.length)];
   const before = rnd(2) ? change : "";
   const early = rnd(2) ? "if (x) return; return 'n7';" : "try { return 'n7'; } finally { if (x) return; }";
-  return `var r = new GlideRecord('incident'); var f${rnd(3) ? " = 'a0'" : ""}, g = 'b0', A = 1, L = ['n1', 'n2'], M = ${rnd(2) ? "['n3', 'n4', 'n5']" : "['n6']"}, T = { n: 'n8'${rnd(2) ? "" : ", toString: function () { this.n = 'x3'; return ''; }"} }, O = [{ f: 'n1' }, { f: 'n2' }], P = [['n1'], ['n2']], C = Object.freeze({ D: { E: 'n1' } }); function U() {} U.F = 'n3'; ${before} function pickName() { ${partly} } function early(x) { ${early} } ${before ? "" : change} function helper(p) { ${some(2, true)} ${use("p")} } ${some(0, false)} ${use("f")} ${use("g")}`;
+  return `var r = new GlideRecord('incident'); var f${rnd(3) ? " = 'a0'" : ""}, g = 'b0', A = 1, L = ['n1', 'n2'], M = ${rnd(2) ? "['n3', 'n4', 'n5']" : "['n6']"}, T = { n: 'n8'${rnd(2) ? "" : ", toString: function () { this.n = 'x3'; return ''; }"} }, O = [{ f: 'n1' }, { f: 'n2' }], P = [['n1'], ['n2']], C = Object.freeze({ D: { E: 'n1' } }); var N, K; function keep(x) { K = x; } keep(['v3', 'v9']); function U() {} U.F = 'n3'; ${before} function pickName() { ${partly} } function early(x) { ${early} } ${before ? "" : change} function helper(p) { ${some(2, true)} ${use("p")} } ${some(0, false)} ${use("f")} ${use("g")}`;
 }
 
 test("FIX-198: every name a variable gives a use when the script runs is among those read for it", () => {
@@ -1102,6 +1256,12 @@ const LINEAR = {
     on(
       `var fs = ['active', 'state'];\nvar i = 0;\n${lines(n, () => "while (i < fs.length) {\ngr.addQuery(fs[i], 1);\ni++;\n}\ni = 0;\nfor (var j = 0; j != fs.length; j++) gr.addQuery(fs[j], 1);")}\n${ROW}`,
     ),
+  "tests of an index and its uses": (n) =>
+    on(
+      `var fs = ['active', 'state'];\nfor (var i = 0; ${Array(n).fill("i <= fs.length").join(" && ")}; i++) {\n${lines(n, () => "gr.addQuery(fs[i], 1);")}\n}\n${ROW}`,
+    ),
+  "lengths set before a loop": (n) =>
+    on(`var fs = ['active', 'state'];\n${lines(n, (i) => `var n${i} = fs.length;\nfor (var i = 0; i < n${i}; i++) gr.addQuery(fs[i], 1);`)}\n${ROW}`),
   "members the script writes and classes it makes": (n) =>
     `var o = {};\n${lines(n, (i) => `function M${i}() {}\nM${i}.prototype.go = function () {};\no.k${i} = new M${i}();\nnew M${i}().query('a', 1);`)}\n${on("gr.addQuery('active', 1);\ngr.deleteMultiple();")}`,
   "names of one variable": (n) =>

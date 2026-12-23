@@ -300,6 +300,99 @@ test("an aggregate on a field groups by that field unless setGroup(false), as on
   );
 });
 
+// B-031: orderBy() and orderByDesc() add their field to the groups (the platform's documentation;
+// provisional until an instance shows it), unless setGroup(false). An encoded ORDERBY only sorts.
+test("ordering a GlideAggregate groups by that field unless setGroup(false)", () => {
+  const active = shared.rows("incident").filter((row) => row.active === "true");
+  const states = [...new Set(active.map((row) => row.state))].sort();
+  const inState = (state) => String(active.filter((row) => row.state === state).length);
+  assert.ok(states.length > 1);
+  const total = (extra, query = "active=true") =>
+    result(
+      `var ga = new GlideAggregate('incident'); ga.addEncodedQuery('${query}'); ga.addAggregate('COUNT'); ${extra} ga.query(); return ga.next() ? [ga.getAggregate('COUNT'), ga.getRowCount()] : null;`,
+    );
+  const whole = [String(active.length), 1];
+  assert.deepEqual(total(""), whole);
+  assert.deepEqual(total("ga.orderBy('state');"), [inState(states[0]), states.length]);
+  assert.deepEqual(total("ga.orderByDesc('state');"), [inState(states[states.length - 1]), states.length]);
+  assert.deepEqual(total("ga.orderBy('state'); ga.setGroup(false);"), whole);
+  assert.deepEqual(total("ga.setGroup(false); ga.orderByDesc('state');"), whole);
+  assert.deepEqual(total("ga.orderBy('no_such_field');"), whole, "an unknown field orders and groups nothing");
+  assert.deepEqual(total("", "active=true^ORDERBYstate"), whole);
+  assert.equal(total("ga.orderBy('state');", "priority=9"), null, "no row, no group");
+  // An aggregate's field groups beside the order's: the first state's MAX needs groupBy().
+  const newest = (extra) =>
+    result(
+      `var ga = new GlideAggregate('incident'); ga.addAggregate('MAX', 'opened_at'); ga.orderBy('state'); ${extra} ga.query(); return ga.next() ? [ga.getValue('state'), ga.getAggregate('MAX', 'opened_at')] : null;`,
+    );
+  const [first] = [...new Set(shared.rows("incident").map((row) => row.state))].sort();
+  const opened = shared
+    .rows("incident")
+    .filter((row) => row.state === first)
+    .map((row) => row.opened_at)
+    .sort();
+  assert.deepEqual(newest("ga.groupBy('state');"), [first, opened[opened.length - 1]]);
+  assert.notDeepEqual(newest(""), newest("ga.groupBy('state');"), "one opening date's group, not the state's");
+  // Beside groupBy() the field is one more group, and a dot-walked field groups too.
+  const groups = (extra, ...fields) =>
+    result(
+      `var ga = new GlideAggregate('incident'); ga.addAggregate('COUNT'); ${extra} ga.query(); var o = []; while (ga.next()) o.push([${fields.map((f) => `ga.getValue('${f}')`).join(", ")}, ga.getAggregate('COUNT')].join('|')); return o;`,
+    );
+  const pairs = new Set(shared.rows("incident").map((row) => `${row.category}|${row.state}`));
+  assert.equal(groups("ga.groupBy('category'); ga.orderBy('state');", "category", "state").length, pairs.size);
+  assert.deepEqual(groups("ga.groupBy('category'); ga.orderBy('category');", "category"), groups("ga.groupBy('category');", "category"));
+  assert.ok(groups("ga.orderBy('caller_id.user_name');", "caller_id.user_name").includes("maria.ivanova|2"));
+});
+
+test("the fix of an aggregate with two orderings gives the answer of the group the script reads (B-031)", () => {
+  const fixOf = (body) => analyzeScript(body).findings.find((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP")?.fix;
+  const script = (aggregate, middle, ...read) =>
+    `var ga = new GlideAggregate('incident');\nga.addAggregate(${aggregate});\n${middle}ga.query();\nreturn ga.next() ? [${read.map((f) => `ga.getValue('${f}')`).join(", ")}, ga.getAggregate(${aggregate})] : null;`;
+  const STATE = "ga.orderBy('state');\n";
+  const PRIORITY = "ga.orderBy('priority');\n";
+  for (const [aggregate, what] of [
+    ["'MAX', 'opened_at'", "MAX"],
+    ["'COUNT'", "answer"],
+  ]) {
+    // One of the two is read: the other order would still split the group.
+    const partly = script(aggregate, STATE + PRIORITY, "state");
+    assert.equal(
+      fixOf(partly),
+      `Add ga.groupBy('state'); before ga.query() and take out every order by another field, for that group's ${what}, or ga.setGroup(false); for every matching row's.`,
+    );
+    const wanted = result(script(aggregate, "ga.groupBy('state');\n", "state"));
+    const fixed = script(aggregate, `${STATE}ga.groupBy('state');\n`, "state");
+    assert.equal(fixOf(fixed), undefined);
+    assert.deepEqual(result(fixed), wanted);
+    assert.notDeepEqual(
+      result(script(aggregate, `${STATE}${PRIORITY}ga.groupBy('state');\n`, "state")),
+      wanted,
+      "groupBy() alone leaves the other order's group",
+    );
+  }
+  // Both are read: a COUNT names its group, a MAX still groups by its own field.
+  assert.equal(fixOf(script("'COUNT'", STATE + PRIORITY, "state", "priority")), undefined);
+  assert.equal(
+    fixOf(script("'MAX', 'opened_at'", STATE + PRIORITY, "state", "priority")),
+    "Add ga.groupBy('state'); ga.groupBy('priority'); before ga.query() for that group's MAX, or ga.setGroup(false); for every matching row's.",
+  );
+  // A dot-walked group: groupBy() follows the path as orderBy() does, so the fix gives the caller's newest.
+  const CALLER = "caller_id.user_name";
+  const newest = "'MAX', 'opened_at'";
+  assert.match(
+    fixOf(script(newest, `ga.orderBy('${CALLER}');\n`, CALLER)),
+    /^Add ga\.groupBy\('caller_id\.user_name'\); before ga\.query\(\) for that group's MAX/,
+  );
+  const [caller, latest] = result(script(newest, `ga.orderBy('${CALLER}');\nga.groupBy('${CALLER}');\n`, CALLER));
+  assert.ok(caller);
+  assert.equal(
+    latest,
+    result(
+      `var ga = new GlideAggregate('incident');\nga.addQuery('${CALLER}', '${caller}');\nga.addAggregate(${newest});\nga.setGroup(false);\nga.query();\nreturn ga.next() ? ga.getAggregate(${newest}) : null;`,
+    ),
+  );
+});
+
 test("the discovery watermark without setGroup(false) reads the oldest group, and the analyzer blocks that mutant", () => {
   const seed = loadSeed();
   for (const row of seed.tables.incident.rows) row.sys_updated_on = row.opened_at;

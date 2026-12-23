@@ -1087,7 +1087,11 @@ do not stop the run; they come back in `analysis`.
   its `addAggregate`, a GlideElement pushed in a `next()` loop, a loop with no way out), and so
   does an aggregate that answers for one group only: `MAX`, `MIN`, `SUM` or `AVG` on a field
   without `groupBy` or `setGroup(false)` before `query()`, read with one `next()`
-  (`CORR-AGG-IMPLICIT-GROUP`: the platform groups the rows by that field); likely mistakes warn (an
+  (`CORR-AGG-IMPLICIT-GROUP`: the platform groups the rows by that field), and any aggregate,
+  `COUNT` included, ordered by a field with `orderBy()` or `orderByDesc()` and read so, unless the
+  script also reads the group's own value of every field so ordered by, and for one of those four on
+  a field the value of its own field too (the platform's documentation says that ordering adds
+  the field to the groups; not observed on an instance yet); likely mistakes warn (an
   undeclared name, an empty `catch`, `===` on a GlideElement, a query in a
   loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
   protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and

@@ -573,6 +573,92 @@ for (const [name, script, over, why] of UNLOADED_GAPS) {
   });
 }
 
+// B-031: CORR-AGG-IMPLICIT-GROUP's known gaps for an ordered GlideAggregate read once as a total. Each
+// passes; the test after them shows the same count, ordered on the record itself, blocked.
+const KGFIX_AGG = "var kgfixAgg = new GlideAggregate('x_kg_item');\nkgfixAgg.addAggregate('COUNT');\n";
+const KGFIX_TOTAL = "kgfixAgg.query();\nreturn kgfixAgg.next() ? kgfixAgg.getAggregate('COUNT') : '0';";
+const ORDERED_TOTAL_GAPS = [
+  [
+    "ordered through an alias",
+    `${KGFIX_AGG}var kgfixSame = kgfixAgg;\nkgfixSame.orderBy('x_kg_state');\n${KGFIX_TOTAL}`,
+    "a record with an alias is left alone (B-278)",
+  ],
+  [
+    "ordered in a helper it is handed to",
+    `function kgfixSort(kgfixParam) {\n  kgfixParam.orderBy('x_kg_state');\n}\n${KGFIX_AGG}kgfixSort(kgfixAgg);\n${KGFIX_TOTAL}`,
+    "other code may choose the groups of a record it is handed (B-278)",
+  ],
+  [
+    "method name joined at run time",
+    `${KGFIX_AGG}kgfixAgg[['order', 'By'].join('')]('x_kg_state');\n${KGFIX_TOTAL}`,
+    "join is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+  ],
+  [
+    "method name from character codes",
+    `${KGFIX_AGG}kgfixAgg[String.fromCharCode(111, 114, 100, 101, 114, 66, 121)]('x_kg_state');\n${KGFIX_TOTAL}`,
+    "fromCharCode is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+  ],
+  [
+    "ordered through .call",
+    `${KGFIX_AGG}kgfixAgg.orderBy.call(kgfixAgg, 'x_kg_state');\n${KGFIX_TOTAL}`,
+    "the record is handed on as this; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+  ],
+  [
+    "kept on an object",
+    "var kgfixBox = { agg: new GlideAggregate('x_kg_item') };\nkgfixBox.agg.addAggregate('COUNT');\nkgfixBox.agg.orderBy('x_kg_state');\nkgfixBox.agg.query();\nreturn kgfixBox.agg.next() ? kgfixBox.agg.getAggregate('COUNT') : '0';",
+    "only a record in a variable is followed",
+  ],
+  [
+    "variable used for a second record",
+    `${KGFIX_AGG}kgfixAgg.query();\nkgfixAgg = new GlideAggregate('x_kg_item');\nkgfixAgg.addAggregate('COUNT');\nkgfixAgg.orderBy('x_kg_state');\n${KGFIX_TOTAL}`,
+    "a variable written twice is left alone (B-278)",
+  ],
+  [
+    "next() in a helper",
+    `${KGFIX_AGG}kgfixAgg.orderBy('x_kg_state');\nkgfixAgg.query();\nfunction kgfixNext() {\n  return kgfixAgg.next();\n}\nreturn kgfixNext() ? kgfixAgg.getAggregate('COUNT') : '0';`,
+    "a loop may call the helper once per group (B-278)",
+  ],
+  [
+    "a loop that ends in its first pass",
+    `${KGFIX_AGG}kgfixAgg.orderBy('x_kg_state');\nkgfixAgg.query();\nvar kgfixCount;\nwhile (kgfixAgg.next()) {\n  kgfixCount = kgfixAgg.getAggregate('COUNT');\n  break;\n}\nreturn kgfixCount;`,
+    "a next() that a loop tests is taken to read every group (B-278)",
+  ],
+  [
+    "ORDERBY in an encoded query",
+    `${KGFIX_AGG}kgfixAgg.addEncodedQuery('active=true^ORDERBYx_kg_state');\n${KGFIX_TOTAL}`,
+    "the documentation names orderBy() and orderByDesc() only: whether ORDERBY groups is not known",
+  ],
+  ["ORDERBY in A4S.count's query", "return A4S.count('x_kg_item', 'active=true^ORDERBYx_kg_state');", "as an encoded query's ORDERBY"],
+  [
+    "syntax the parser refuses",
+    `for each (var kgfixN in [1]) {}\n${KGFIX_AGG}kgfixAgg.orderBy('x_kg_state');\n${KGFIX_TOTAL}`,
+    "the text scan has no CORR rule",
+    { write: true, force: true },
+  ],
+];
+
+for (const [name, script, why, over = {}] of ORDERED_TOTAL_GAPS) {
+  test(`known gap of CORR-AGG-IMPLICIT-GROUP (not detected): ${name}`, () => {
+    const verdict = judgeScript(script, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP"), why);
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+  });
+}
+
+test("the same count ordered on the record itself blocks, normal or protected (B-031)", () => {
+  for (const isProtected of [false, true]) {
+    const verdict = judgeScript(`${KGFIX_AGG}kgfixAgg.orderBy('x_kg_state');\n${KGFIX_TOTAL}`, { flags: flags({}), context: { protected: isProtected } });
+    assert.equal(verdict.decision, "block");
+    assert.deepEqual(
+      verdict.findings.map((f) => [f.rule, f.action, f.resolve, f.line]),
+      [["CORR-AGG-IMPLICIT-GROUP", "block", "fix", 3]],
+    );
+  }
+});
+
 // FRAME-READ-STRICT's refusals of B-967's review rounds 1 and 2: each reaches a write, the global
 // object, a query term the analyzer cannot read, or code it does not see, through what the list
 // allows. Each is refused in a story frame, on unprotected and protected profiles, whatever the

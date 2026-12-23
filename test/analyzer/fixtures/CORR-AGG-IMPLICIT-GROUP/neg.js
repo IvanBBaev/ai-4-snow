@@ -53,11 +53,6 @@ callers.query();
 out.callers = callers.next() ? callers.getAggregate('COUNT(DISTINCT)', 'caller_id') : '0';
 
 // The script orders or chooses the groups itself, or the analyzer cannot tell.
-var newest = new GlideAggregate('incident');
-newest.addAggregate('MAX', 'opened_at');
-newest.orderByDesc('opened_at');
-newest.query();
-out.newest = newest.next() ? newest.getAggregate('MAX', 'opened_at') : null;
 var ordered = new GlideAggregate('incident');
 ordered.addEncodedQuery('active=true^ORDERBYDESCopened_at');
 ordered.addAggregate('MAX', 'opened_at');

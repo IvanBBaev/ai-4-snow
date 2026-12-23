@@ -60,8 +60,11 @@ runtime.rows("incident");                              // current rows, for a gr
   `groupBy` and without `setGroup(false)` groups the rows by that field, the groups in ascending
   order of its value (an empty value first) unless the script orders by it, so one `next()` reads
   the first group only: a `MAX` without `setGroup(false)` is the smallest value. With
-  `setGroup(false)`, or with only `COUNT` and no field, there is always one row (`COUNT` 0 when
-  nothing matches).
+  `setGroup(false)`, or with only `COUNT`, no field and no order, there is always one row (`COUNT` 0
+  when nothing matches). `orderBy` and `orderByDesc` add their field to the groups, a `COUNT`'s and
+  `groupBy`'s too, unless `setGroup(false)` (B-031). Provisional (verified: false): the grouping by
+  an ordering comes from the platform's documentation and is not observed on an instance; `ORDERBY`
+  in an encoded query only sorts here, since nothing says that it groups.
 - **GlideQuery** (its writes only, B-029; only with `createRuntime({ glideQuery: true })`, so by
   default the fake has no GlideQuery): `where` (two or three arguments), then `insert`,
   `update` (the first row it selects) and `updateMultiple` (`{ rowCount }`), each given an object of

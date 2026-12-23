@@ -556,7 +556,9 @@ export function createGlideApi({ db, print, realm, warnings }) {
   // rows are grouped by every aggregated field (any aggregate, COUNT included), in ascending
   // order of the group values (an empty value first) unless the script orders by that field.
   // One next() then reads the first group only: a MAX without setGroup(false) is the smallest
-  // value (B-278, OD-34).
+  // value (B-278, OD-34). orderBy() and orderByDesc() add their field to the groups, unless
+  // setGroup(false) (B-031). Provisional (verified: false): from the platform's documentation, not
+  // observed on an instance yet. An encoded query's ORDERBY only sorts: nothing says it groups.
   class GlideAggregate extends Queryable {
     constructor(table) {
       super();
@@ -565,6 +567,7 @@ export function createGlideApi({ db, print, realm, warnings }) {
         query: new Query(),
         aggregates: [],
         groupBy: [],
+        orderedBy: [],
         group: true,
         by: [],
         groups: null,
@@ -577,12 +580,20 @@ export function createGlideApi({ db, print, realm, warnings }) {
     }
     groupBy(field) {
       const s = state.get(this);
-      if (db.field(s.table, field)) s.groupBy.push(String(field));
+      if (db.walk(s.table, undefined, String(field))) s.groupBy.push(String(field));
     }
     setGroup(on) {
       const s = state.get(this);
       s.group = Boolean(on);
       if (!on) s.groupBy = [];
+    }
+    orderBy(field) {
+      super.orderBy(field);
+      state.get(this).orderedBy.push(String(field));
+    }
+    orderByDesc(field) {
+      super.orderByDesc(field);
+      state.get(this).orderedBy.push(String(field));
     }
     orderByAggregate(type, field) {
       state.get(this).orderAggregate = { type: String(type).toUpperCase(), field: field === undefined ? "" : String(field) };
@@ -591,7 +602,8 @@ export function createGlideApi({ db, print, realm, warnings }) {
       const s = state.get(this);
       const rows = matching(s);
       const implicit = s.group ? [...new Set(s.aggregates.map((a) => a.field).filter((f) => f && db.field(s.table, f)))] : [];
-      const by = s.groupBy.length ? [...s.groupBy] : implicit;
+      const ordered = s.group ? s.orderedBy.filter((f) => db.walk(s.table, undefined, f)) : [];
+      const by = [...new Set([...(s.groupBy.length ? s.groupBy : implicit), ...ordered])];
       s.by = by;
       const groups = new Map();
       if (by.length === 0) {

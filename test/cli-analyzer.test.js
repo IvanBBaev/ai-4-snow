@@ -160,6 +160,44 @@ test("an aggregate on a field read with one next() is blocked until setGroup(fal
   assert.deepEqual([forced.exit, forced.json.analysis.forced], [0, ["CORR-AGG-IMPLICIT-GROUP"]]);
 });
 
+test("a COUNT ordered by a field and read with one next() is blocked until setGroup(false), by run, --dry-run and check, and on a protected instance (B-031)", async () => {
+  const TOTAL =
+    "var ga = new GlideAggregate('incident');\nga.addAggregate('COUNT');\nga.orderBy('state');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;";
+  for (const [argv, options] of [[[]], [["--dry-run"]], [[], { protectedProd: true, instance: "prod" }]]) {
+    const blocked = await run(TOTAL, argv, options);
+    assert.deepEqual([blocked.exit, blocked.json.failure, blocked.instance.calls], [3, "blocked", []], JSON.stringify([argv, options]));
+    const finding = blocked.json.analysis.findings.find((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP");
+    assert.deepEqual(
+      [finding.action, finding.resolve, finding.line, finding.fix],
+      ["block", "fix", 3, "Add ga.setGroup(false); before ga.query(), or do not order ga."],
+    );
+    assert.match(
+      finding.message,
+      /ga\.orderBy\('state'\) without ga\.setGroup\(false\) also groups the rows by state, so the one ga\.next\(\) reads the first group only/,
+    );
+  }
+  const checked = await runCli(["check", "-"], { stdin: TOTAL });
+  assert.deepEqual([checked.exit, checked.json.decision], [3, "block"]);
+  assert.equal((await run(TOTAL.replace("ga.query();", "ga.setGroup(false);\nga.query();"))).exit, 0);
+  assert.equal((await run(TOTAL.replace("ga.orderBy('state');\n", ""))).exit, 0);
+  assert.equal((await run(TOTAL.replace("return ga.next() ?", "var o = [];\nwhile (ga.next()) o.push(ga.getAggregate('COUNT'));\nreturn o; //"))).exit, 0);
+  const forced = await run(TOTAL, ["--force"]);
+  assert.deepEqual([forced.exit, forced.json.analysis.forced], [0, ["CORR-AGG-IMPLICIT-GROUP"]]);
+});
+
+test("a MAX read beside the group it is ordered by is blocked; groupBy() or setGroup(false) sends it (B-031)", async () => {
+  const PER_STATE =
+    "var ga = new GlideAggregate('incident');\nga.addAggregate('MAX', 'opened_at');\nga.orderBy('state');\nga.query();\nreturn ga.next() ? [ga.getValue('state'), ga.getAggregate('MAX', 'opened_at')] : null;";
+  const blocked = await run(PER_STATE);
+  const finding = blocked.json.analysis.findings.find((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP");
+  assert.deepEqual(
+    [blocked.exit, finding?.line, finding?.fix],
+    [3, 2, "Add ga.groupBy('state'); before ga.query() for that group's MAX, or ga.setGroup(false); for every matching row's."],
+  );
+  for (const fix of ["ga.groupBy('state');", "ga.setGroup(false);"])
+    assert.equal((await run(PER_STATE.replace("ga.query();", `${fix}\nga.query();`))).exit, 0, fix);
+});
+
 test("tier X needs --allow <RULE>; --write does not unlock it", async () => {
   const plain = await run(PROPERTY);
   assert.equal(plain.exit, 3);

@@ -552,6 +552,14 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `WebSocket`, `EventSource` or `require`, and no `getBuiltinModule` other than with the literal
   name of a module that is none of these; a table checks the gates every `discover` mode shares
   (B-316).
+- `CORR-AGG-IMPLICIT-GROUP` also blocks a GlideAggregate, a `COUNT` included, that `orderBy()` or
+  `orderByDesc()` orders by a field and one `next()` reads as a total, without `groupBy` or
+  `setGroup(false)`: by the platform's documentation ordering adds the field to the groups (not
+  observed on an instance yet), so the script reads one group. The fix is to remove the order or add
+  `setGroup(false)`; a `COUNT` beside which the script also reads the group's own value of every
+  field so ordered by passes. A `MAX`, `MIN`, `SUM` or `AVG` on a field groups by its own field too,
+  so an order excuses it only where the script reads the group's value of all these fields, or where an encoded `ORDERBY` puts its
+  answer first (`MAX` of `f` with `ORDERBYDESCf`); one group's `MAX` needs `groupBy`. `guide glide` and the skill say it (B-031).
 - `CORR-AGG-IMPLICIT-GROUP` in the analyzer gate (read tier, no knowledge needed): `MAX`, `MIN`,
   `SUM` or `AVG` on a field without `groupBy` or `setGroup(false)` before `query()`, read with one
   `next()`, is blocked with `resolve: "fix"` (exit 3; `--force` lowers it to a warning), since the

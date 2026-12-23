@@ -56,9 +56,9 @@ return { lastUpdated: updated, activeByState: byState };
 ```
 
 - `getAggregate(...)` returns a **string**: `Number(...)` for `COUNT`, `SUM` and `AVG`; a `MAX` or
-  `MIN` of a date is UTC `yyyy-MM-dd HH:mm:ss` text. A `COUNT` without a field is one row (`'0'`
-  when nothing matches). An aggregate on a field (`MAX`, `MIN`, `SUM`, `AVG`, `COUNT(DISTINCT)`)
-  **groups by that field** unless you call `setGroup(false)`: one `next()` reads the first group.
+  `MIN` of a date is UTC `yyyy-MM-dd HH:mm:ss` text. A `COUNT` without a field is one row (`'0'` when nothing matches).
+  An aggregate on a field (`MAX`, `MIN`, `SUM`, `AVG`, `COUNT(DISTINCT)`) **groups by that field** unless you call `setGroup(false)`, and
+  `orderBy(f)` groups by `f`, a `COUNT` too: one `next()` reads the first group. For a total, use no `orderBy`, or call `setGroup(false)`.
 - Read an aggregate with the arguments that added it. In a group loop, `getValue('f')` is the
   group's stored value, `getDisplayValue('f')` its label; `orderByAggregate('COUNT')` sorts groups.
 

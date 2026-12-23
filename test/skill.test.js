@@ -153,6 +153,16 @@ test("the guide teaches setGroup(false) for MAX, MIN, SUM and AVG, and Number(..
   assert.match(skill, /`Number\(\.\.\.\)` for COUNT\/SUM\/AVG; MAX\/MIN of a date is the UTC string/);
 });
 
+// B-031: ordering a GlideAggregate adds its field to the groups, a COUNT's too.
+test("the guide says that ordering a GlideAggregate groups by that field, and how to read a total", () => {
+  const section = glide.slice(glide.indexOf("## GlideAggregate"), glide.indexOf("## Encoded queries"));
+  assert.match(
+    section,
+    /`orderBy\(f\)` groups by `f`, a `COUNT` too: one `next\(\)` reads the first group\. For a total,\s+use no `orderBy`, or call `setGroup\(false\)`/,
+  );
+  assert.match(skill, /need `setGroup\(false\)`; so does a total with `orderBy`/);
+});
+
 test("guide glide prints the Glide reference with the version line; an unknown topic is a usage error", async () => {
   const { exit, stdout } = await runCli(["guide", "glide"]);
   assert.equal(exit, EXIT.ok);

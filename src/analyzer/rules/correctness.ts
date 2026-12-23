@@ -18,7 +18,9 @@
 // CORR-RETURN-JAVA is info: wrapper v2's replacer serialises records and elements (B-217).
 // CORR-AGG-IMPLICIT-GROUP blocks a wrong answer rather than a failure, without knowledge (OD-34,
 // U15): an aggregate on a field groups the rows by that field unless the script calls
-// setGroup(false), so a single next() reads one group's value, not the whole result's.
+// setGroup(false), so a single next() reads one group's value, not the whole result's. So does
+// ordering, on any aggregate, COUNT included: orderBy() adds its field to the groups (B-031; the
+// platform's documentation, not observed on an instance yet).
 // CORR-UPDATE-UNLOADED (B-037) predicts a write to the wrong record: update() on a record nothing
 // loaded inserts a new one. It escalates like the runtime failures, and its certain form (a record
 // made in place that no load call or hand-over may reach before the write) is a block that neither
@@ -38,6 +40,7 @@ import type {
 } from "../../../vendor/acorn/acorn.mjs";
 import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, parentMap, staticPropertyName, type CallNode } from "../ast.js";
+import { parseEncodedQuery } from "../encoded-query.js";
 import { TABLE_HELPER } from "../helper-runs.js";
 import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
 import { A4S_MEMBERS } from "../params-trust.js";
@@ -723,8 +726,12 @@ type CallUse = MemberUse & { call: CallExpression };
 
 /** The aggregates CORR-AGG-IMPLICIT-GROUP blocks on a field (OD-34). */
 const GROUPED_AGGREGATES = new Set(["MAX", "MIN", "SUM", "AVG"]);
-/** GlideAggregate calls that group or order the groups: the script chose its own groups. */
-const GROUP_CHOICES = new Set(["groupBy", "addTrend", "orderBy", "orderByDesc", "orderByAggregate"]);
+/** GlideAggregate calls that group, or order the groups by a total: the script chose its own groups. */
+const GROUP_CHOICES = new Set(["groupBy", "addTrend", "orderByAggregate"]);
+/** GlideAggregate calls that add their field to the groups (B-031). */
+const GROUP_ORDERS = new Set(["orderBy", "orderByDesc"]);
+/** Reads of a group's own value: a script that names the group it reads takes no total. */
+const GROUP_READS = new Set(["getValue", "getDisplayValue", "getElement"]);
 const NEXT = new Set(["next", "_next"]);
 
 const argOf = (m: CallUse, index: number): Expression | undefined => {
@@ -732,13 +739,39 @@ const argOf = (m: CallUse, index: number): Expression | undefined => {
   return arg && arg.type !== "SpreadElement" ? arg : undefined;
 };
 
+/** What CORR-AGG-IMPLICIT-GROUP reports: an aggregate on a field, or (`type` undefined) the call that orders by one. */
+interface ImplicitGroup {
+  use: CallUse;
+  type: string | undefined;
+  field: string | undefined;
+  /** An orderBy() or orderByDesc() adds a group too. */
+  ordered: boolean;
+  /** The orders' fields whose group the script reads the value of: it wants that group's answer. */
+  group: ReadonlyArray<string | undefined>;
+  /** Another field orders the record, which the script does not read. */
+  others: boolean;
+}
+
+/** The groupBy() calls a fix writes out, at most: past it the fix offers setGroup(false) only. */
+const MAX_FIX_GROUPS = 3;
+
 /**
- * CORR-AGG-IMPLICIT-GROUP: the first `addAggregate(MAX|MIN|SUM|AVG, field)` of a GlideAggregate
- * that leaves grouping on up to its last query() (no groupBy(), no setGroup() other than
- * setGroup(true), no order of its groups) and reads an aggregate after one next() per query(),
- * in the function of that query(); undefined otherwise.
+ * CORR-AGG-IMPLICIT-GROUP: the first `addAggregate(MAX|MIN|SUM|AVG, field)` of a GlideAggregate,
+ * or else its first `orderBy(field)` or `orderByDesc(field)` whatever it aggregates (B-031), that
+ * leaves grouping on up to its last query() (no groupBy(), no setGroup() other than
+ * setGroup(true), no order by an aggregate) and reads an aggregate after one next() per query(),
+ * in the function of that query(); undefined otherwise. An ordered script that also reads every
+ * field orderBy() and orderByDesc() name names its group, so its order is no finding; an aggregate on
+ * a field still is, unless the script reads that field too, since it groups the rows as well. An encoded query's
+ * `ORDERBY` is not known to group, so it is no finding of its own; it excuses only an aggregate
+ * whose answer its first group holds, or whose group the script names as above.
  */
-function implicitGroup(calls: readonly CallUse[], values: Values): { use: CallUse; type: string; field: string | undefined } | undefined {
+function implicitGroup(
+  calls: readonly CallUse[],
+  members: readonly MemberUse[],
+  values: Values,
+  parents: ReadonlyMap<AnyNode, AnyNode>,
+): ImplicitGroup | undefined {
   const queries = calls.filter((m) => m.name === "query" || m.name === "_query");
   const nexts = calls.filter((m) => NEXT.has(m.name ?? ""));
   if (!queries.length || nexts.length !== 1 || !calls.some((m) => m.name === "getAggregate")) return undefined;
@@ -748,6 +781,8 @@ function implicitGroup(calls: readonly CallUse[], values: Values): { use: CallUs
   if (!queries.every((q) => q.fn === next.fn && next.loops.every((loop) => q.loops.includes(loop)))) return undefined;
   // A call after the last query() does not change its groups (CORR-QUERY-ORDER reports it).
   const lastQuery = Math.max(...queries.map((q) => q.call.start));
+  const orders: Array<{ use: CallUse; field: string | undefined }> = [];
+  const encoded: Array<{ field: string; descending: boolean }> = [];
   for (const m of calls) {
     if (m.loopTest && (NEXT.has(m.name ?? "") || m.name === "hasNext")) return undefined;
     if (m.call.start > lastQuery) continue;
@@ -756,11 +791,28 @@ function implicitGroup(calls: readonly CallUse[], values: Values): { use: CallUs
       const on = argOf(m, 0);
       if (on?.type !== "Literal" || on.value !== true) return undefined;
     }
+    if (GROUP_ORDERS.has(m.name ?? "") && m.call.arguments.length > 0) {
+      const field = argOf(m, 0);
+      if (!field || !values.isNone(field)) orders.push({ use: m, field: field && values.stringOf(field) });
+    }
     if (m.name === "addEncodedQuery") {
-      const query = argOf(m, 0);
-      if (/ORDERBY|GROUPBY/.test((query && values.stringOf(query)) ?? "")) return undefined;
+      const arg = argOf(m, 0);
+      const query = (arg && values.stringOf(arg)) ?? "";
+      if (!/ORDERBY|GROUPBY/.test(query)) continue;
+      const { orderBy } = parseEncodedQuery(query);
+      if (query.includes("GROUPBY") || orderBy.length === 0) return undefined;
+      encoded.push(...orderBy.map((o) => ({ field: o.field.name, descending: o.descending })));
     }
   }
+  const ordered = orders.length > 0;
+  const orderFields = [...new Set([...orders, ...encoded].map((o) => o.field))];
+  const reads: GroupReads | undefined = orderFields.length > 0 ? groupReads(members, values, parents) : undefined;
+  const isRead = (field: string | undefined): boolean => reads !== undefined && (field === undefined ? reads.called : readsField(reads, field));
+  const group = orderFields.filter(isRead);
+  const others = group.length < orderFields.length;
+  // Every ordering method adds a group, so one the script does not read leaves its answer a part of the group it names.
+  const unread = orders.find((o) => !isRead(o.field));
+  const named = group.length > 0 && !unread;
   for (const m of calls) {
     if (m.name !== "addAggregate" || m.call.start > lastQuery) continue;
     const typeArg = argOf(m, 0);
@@ -769,10 +821,80 @@ function implicitGroup(calls: readonly CallUse[], values: Values): { use: CallUs
     if (type === undefined || !GROUPED_AGGREGATES.has(type) || !fieldArg) continue;
     if ((fieldArg.type === "Literal" && fieldArg.value === null) || (fieldArg.type === "Identifier" && fieldArg.name === "undefined")) continue;
     const field = values.stringOf(fieldArg);
-    if (field !== "") return { use: m, type, field };
+    if (field === "" || (!ordered && encoded.length > 0 && firstGroupHolds(type, field, encoded[0]!))) continue;
+    if (reads && named && (field === undefined ? reads.unknown : readsField(reads, field))) continue;
+    return { use: m, type, field, ordered, group, others };
   }
-  return undefined;
+  return unread && { ...unread, type: undefined, ordered, group, others };
 }
+
+/** The groups' own values a script reads, by field path. */
+interface GroupReads {
+  /** The paths read, each with every path it goes through: `caller_id` and `caller_id.user_name`. */
+  paths: Set<string>;
+  /** The paths followed by a key the analyzer cannot read: any field under one may be read. */
+  open: Set<string>;
+  /** A read by a method, of any field. */
+  called: boolean;
+  /** A read by a method, of a field the analyzer cannot name. */
+  unknown: boolean;
+}
+
+/** The segments of a field path followed, at most: past it any field under the path may be read. */
+const MAX_PATH_SEGMENTS = 32;
+
+/** The paths a dotted field path goes through, itself last. */
+function pathsThrough(path: string): string[] {
+  const out: string[] = [];
+  for (const segment of path.split(".", MAX_PATH_SEGMENTS)) out.push(out.length ? `${out[out.length - 1]}.${segment}` : segment);
+  return out;
+}
+
+function groupReads(members: readonly MemberUse[], values: Values, parents: ReadonlyMap<AnyNode, AnyNode>): GroupReads {
+  const reads: GroupReads = { paths: new Set(), open: new Set(), called: false, unknown: false };
+  for (const m of members) {
+    let path = m.name;
+    let node: AnyNode = m.member;
+    if (m.call) {
+      if (!GROUP_READS.has(m.name ?? "")) continue;
+      reads.called = true;
+      const arg = argOf(m as CallUse, 0);
+      path = arg && values.stringOf(arg);
+      node = m.call;
+      if (path === undefined) reads.unknown = true;
+    }
+    if (path === undefined || m.assigned) continue;
+    const found = pathsThrough(path);
+    // The members that follow, each a segment more: `ga.caller_id.user_name`, `ga.caller_id['user_name']`.
+    let open = false;
+    for (let parent = parents.get(node); parent; parent = parents.get(node)) {
+      if (parent.type === "MemberExpression" && parent.object === node) {
+        const key = staticPropertyName(parent) ?? (parent.computed ? values.stringOf(parent.property) : undefined);
+        if (key === undefined || found.length >= MAX_PATH_SEGMENTS) {
+          open = true;
+          break;
+        }
+        found.push(`${found[found.length - 1]}.${key}`);
+      } else if (parent.type !== "ChainExpression" && parent.type !== "ParenthesizedExpression") {
+        // A write of the last member reads only what it goes through.
+        if (parent.type === "AssignmentExpression" && parent.left === node) found.pop();
+        break;
+      }
+      node = parent;
+    }
+    for (const read of found) reads.paths.add(read);
+    if (open) reads.open.add(found[found.length - 1]!);
+  }
+  return reads;
+}
+
+/** True when the script reads, or may read, the group's own value of `field`. */
+const readsField = (reads: GroupReads, field: string): boolean =>
+  reads.unknown || reads.paths.has(field) || (reads.open.size > 0 && pathsThrough(field).some((path) => reads.open.has(path)));
+
+/** True when the first group of the aggregate's own field, in the encoded query's order, holds the total: the newest date first is the MAX (the oldest first the MIN, where no row has the field empty). */
+const firstGroupHolds = (type: string, field: string | undefined, order: { field: string; descending: boolean }): boolean =>
+  field === undefined || (order.field === field && ((type === "MAX" && order.descending) || (type === "MIN" && !order.descending)));
 
 interface Reported {
   rule: string;
@@ -1696,18 +1818,39 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 
     // CORR-AGG-IMPLICIT-GROUP: one record, defined once, that no other code can reach.
     if (record.cls === "GlideAggregate" && record.fresh && !record.escapes && record.binding.definitions.length === 1) {
-      const found = implicitGroup(calls, ctx.values);
-      if (found) {
-        const { use, type, field } = found;
+      const found = implicitGroup(calls, record.members, ctx.values, parentMap(ctx.program));
+      // The group the script reads: groupBy() replaces the aggregated field's grouping, not an ordering's.
+      const groupFix = (type: string | undefined): string | undefined => {
+        if (!found?.group.length || found.group.length > MAX_FIX_GROUPS) return undefined;
+        const groupBys = found.group.map((field) => `${name}.groupBy(${field === undefined ? "…" : `'${field}'`});`).join(" ");
+        const others = found.others ? ` and take out every order by another field,` : "";
+        return `Add ${groupBys} before ${name}.query()${others} for that group's ${type ?? "answer"}, or ${name}.setGroup(false); for every matching row's.`;
+      };
+      if (found && found.type === undefined) {
+        const order = `${name}.${found.use.name}(${found.field === undefined ? "…" : `'${found.field}'`})`;
+        report(ctx, {
+          rule: "CORR-AGG-IMPLICIT-GROUP",
+          action: "block",
+          message:
+            `${order} without ${name}.setGroup(false) also groups the rows by ${found.field ?? "that field"}, ` +
+            `so the one ${name}.next() reads the first group only, not every matching row.`,
+          position: positionOf(found.use.member.property),
+          fix: groupFix(undefined) ?? `Add ${name}.setGroup(false); before ${name}.query(), or do not order ${name}.`,
+        });
+      } else if (found) {
+        const { use, type, field, ordered } = found;
         const added = field === undefined ? `'${type}', …` : `'${type}', '${field}'`;
         report(ctx, {
           rule: "CORR-AGG-IMPLICIT-GROUP",
           action: "block",
           message:
             `${name}.addAggregate(${added}) without ${name}.setGroup(false) groups the rows by ${field ?? "that field"}, ` +
-            `so the one ${name}.next() reads the first group's ${type}, not the ${type} of every matching row.`,
+            // The first group of an ordered query may hold the right value (the newest date first).
+            (ordered
+              ? `so the one ${name}.next() reads the first group in the script's order only, not every matching row.`
+              : `so the one ${name}.next() reads the first group's ${type}, not the ${type} of every matching row.`),
           position: positionOf(use.member.property),
-          fix: `Add ${name}.setGroup(false); before ${name}.query().`,
+          fix: groupFix(type) ?? `Add ${name}.setGroup(false); before ${name}.query().`,
         });
       }
     }

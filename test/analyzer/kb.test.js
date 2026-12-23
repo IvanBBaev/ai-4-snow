@@ -492,6 +492,42 @@ test("a check on A4S.table's record where the helper may not be the wrapper's vo
   assert.deepEqual(kbOf(`var api = A4S;\n${guarded("api.table('x_acme_nope')")}`, read), []);
 });
 
+// FIX-227: there a declared alias of A4S vouches for nothing either, in every form the value model follows.
+const HANDED_ALIASES = [
+  ["var", "var api = A4S;\n"],
+  ["a second declaration", "var api = A4S;\nvar api = A4S;\n"],
+  ["an assignment", "var api;\napi = A4S;\n"],
+  ["a chain of aliases", "var first = A4S;\nvar api = first;\n"],
+];
+test("a check on a declared alias's record vouches for no table or field where A4S is given to an undeclared name and unseen code runs (FIX-227)", () => {
+  const read = { target: { es: "es2021", scope: "global" } };
+  const valid = "var gr = api.table('x_acme_nope');\nif (!gr.isValid()) return 'no table';\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  const byKey = valid.replace("var gr", "var check = 'isValid';\nvar gr").replace("gr.isValid()", "gr[check]()");
+  const field = "var gr = api.table('incident');\nif (gr.isValidField('u_nope')) gr.addQuery('u_nope', '1');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";
+  // The analysis of a read: a write to an undeclared name is EXEC-UNMODELED's, so a judged run is in write mode, where isValid() exempts no table at all (FIX-123).
+  const rules = (script) => [...new Set(kbFindings(analyzeScript(script, { knowledge }).findings).map((f) => f.rule))];
+  for (const [name, alias] of HANDED_ALIASES) {
+    for (const [body, finding] of [
+      [valid, "KB-UNKNOWN-TABLE"],
+      [byKey, "KB-UNKNOWN-TABLE"],
+      [field, "KB-UNKNOWN-FIELD"],
+    ]) {
+      assert.deepEqual(rules(`kgfixApi = A4S;\nx_kg_patch();\n${alias}${body}`), [finding], `${name}\n${body}`);
+      // Without the hand-off, or without the unseen call, the check exempts as before.
+      for (const before of ["", "x_kg_patch();\n", "kgfixApi = A4S;\n"]) assert.deepEqual(rules(`${before}${alias}${body}`), [], `${name}, ${before}\n${body}`);
+    }
+    // The judged run's finding no longer names the check as one the script relies on, and an unknown field stays refused.
+    const handed = kbFindings(judge(`kgfixApi = A4S;\nx_kg_patch();\n${alias}${valid}`, read).findings);
+    assert.deepEqual(
+      handed.map((f) => [f.rule, f.action, /The script checks that it exists/.test(f.message)]),
+      [["KB-UNKNOWN-TABLE", "block", false]],
+      name,
+    );
+    assert.deepEqual(kbOf(`kgfixApi = A4S;\n${alias}${field}`, read), [], name);
+    assert.equal(kbOf(`kgfixApi = A4S;\nx_kg_patch();\n${alias}${field}`, read)[0]?.split("@")[0], "KB-UNKNOWN-FIELD:block", name);
+  }
+});
+
 test("a count through a taken or destructured helper is checked as A4S.count's (FIX-142)", () => {
   for (const [name, before, count] of [
     ["taken", "var c = A4S.count;\n", "c"],

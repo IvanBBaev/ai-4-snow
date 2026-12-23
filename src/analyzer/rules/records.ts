@@ -18,7 +18,7 @@ import { parseEncodedQuery } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
 import { TABLE_HELPER } from "../helper-runs.js";
 import type { Binding } from "../scope.js";
-import { mayBeOther, orAnything, type GlideRecordClass, type Values } from "../values.js";
+import { isHanded, mayBeOther, orAnything, type GlideRecordClass, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import type { AnalyzerKnowledge, KnowledgeSchema } from "./kb.js";
 
@@ -363,7 +363,8 @@ export function recordTracker(options: { doubted?: boolean } = {}): RecordTracke
         fresh: binding.definitions.every((d) => d.value !== undefined && made(d.value)),
         members: uses,
         escapes: escapes.has(binding),
-        doubted,
+        // A handed alias's record is kept as before, but vouches for nothing either (FIX-227).
+        doubted: doubted || records.some(isHanded),
       });
     }
     return out;

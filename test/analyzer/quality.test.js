@@ -938,6 +938,23 @@ test("the wrapper's helper taken at the end of a chain of variables, bound in ch
   assert.equal(findings.length, 2_000);
 });
 
+test("the records of a chain of declared aliases where A4S is given to an undeclared name are judged in linear time (FIX-227)", () => {
+  const script = (n) => {
+    const lines = ["kgfixHeld = A4S;", "x_kg_patch();", "var kgfixApi0 = A4S;"];
+    for (let i = 1; i <= n; i++) lines.push(`var kgfixApi${i} = kgfixApi${i - 1};`);
+    for (let i = 0; i < n; i++)
+      lines.push(
+        `var kgfixRec${i} = kgfixApi${n}.table('incident');`,
+        `kgfixRec${i}.setLimit(5);`,
+        `kgfixRec${i}.query();`,
+        `while (kgfixRec${i}.next()) new GlideRecord('task').get(kgfixRec${i}.getValue('parent'));`,
+      );
+    return lines.join("\n");
+  };
+  const findings = assertLinear(analyzeScript, script, [250, 2_000], LINEAR, "aliases and records").findings.filter((f) => f.rule === "PERF-GR-IN-LOOP");
+  assert.equal(findings.filter((f) => f.action === "warn").length, 2_000);
+});
+
 test("an object of sn_atf held through 8 levels of variables, each written several times, is judged in linear time (B-026)", () => {
   // The object is made under a name the value model does not type, and 20 calls run a function the
   // analyzer cannot resolve with it as `this`. Following every write of every level cost writes^8 per

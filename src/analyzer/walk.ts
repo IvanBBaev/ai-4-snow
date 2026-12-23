@@ -6,11 +6,22 @@
 // evaluate them in their `finish` hook, which runs once after the walk.
 
 import type { AnyNode, Expression, Identifier, MemberExpression, Program } from "../../vendor/acorn/acorn.mjs";
-import { childrenOf, isFunction, isLoop, isVariableName, staticPropertyName, type FunctionNode, type LoopNode, type NodeOf, type NodeType } from "./ast.js";
+import {
+  childrenOf,
+  isFunction,
+  isLoop,
+  isVariableName,
+  staticPropertyName,
+  unwrap,
+  type FunctionNode,
+  type LoopNode,
+  type NodeOf,
+  type NodeType,
+} from "./ast.js";
 import { analyzeScopes, isScriptFunction, type Binding, type Definition, type Scope, type ScopeAnalysis } from "./scope.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
-import { createValues, orAnything, type ValueSet, type Values } from "./values.js";
+import { createValues, orAnything, orAnythingHanded, type ValueSet, type Values } from "./values.js";
 
 export type LoopKind = "for" | "for-in" | "for-of" | "while" | "do-while";
 
@@ -814,30 +825,51 @@ export function walk(program: Program, given: readonly WalkRule[], options: Walk
 /** The views of a walk's contexts that read the values past a helper's doubt, one for each context. */
 const likelyViews = new WeakMap<object, object>();
 
-/** `ctx` with the doubt of a helper's call read as FIX-142's record or anything (values.ts `orAnything`). */
-function likelyView<C extends WalkContext | FinishContext>(ctx: C): C {
-  let view = likelyViews.get(ctx) as C | undefined;
+/** The same where a check is called on a record whose check vouches for nothing (values.ts `orAnythingHanded`). */
+const checkViews = new WeakMap<object, object>();
+
+/** `ctx` with the doubt of a helper's call read as FIX-142's record or anything (values.ts `orAnything`; `check`: `orAnythingHanded`). */
+function likelyView<C extends WalkContext | FinishContext>(ctx: C, check = false): C {
+  const views = check ? checkViews : likelyViews;
+  const read = check ? orAnythingHanded : orAnything;
+  let view = views.get(ctx) as C | undefined;
   if (!view) {
     const values: Values = {
       ...ctx.values,
-      valueOf: (expr) => orAnything(ctx.values.valueOf(expr)),
-      bindingValue: (binding) => orAnything(ctx.values.bindingValue(binding)),
+      valueOf: (expr) => read(ctx.values.valueOf(expr)),
+      bindingValue: (binding) => read(ctx.values.bindingValue(binding)),
     };
     view = Object.create(ctx, { values: { value: values }, valueOf: { value: values.valueOf } }) as C;
-    likelyViews.set(ctx, view);
+    views.set(ctx, view);
   }
   return view;
+}
+
+/** The checks of a record that exempt its table or a field from a finding (kb.ts, FIX-123). */
+const RECORD_CHECKS: ReadonlySet<string> = new Set(["isValid", "isValidField"]);
+
+/** True for a call of a record's check, also by a name the values resolve. */
+function isRecordCheck(node: AnyNode, { values }: WalkContext): boolean {
+  if (node.type !== "CallExpression") return false;
+  const callee = unwrap(node.callee);
+  if (callee.type !== "MemberExpression") return false;
+  return RECORD_CHECKS.has(staticPropertyName(callee) ?? (callee.computed ? (values.stringOf(callee.property) ?? "") : ""));
 }
 
 /**
  * `rule`, and the rules it is made of, reading the doubt of a helper's call as FIX-142's "a record or
  * anything": for a rule that judges such a record, its findings as where the helper is the
- * wrapper's, and lets no check of it vouch for anything (FIX-141).
+ * wrapper's, and lets no check of it vouch for anything (FIX-141). A check of a declared alias's
+ * record vouches for nothing either where the script hands `A4S` out through an undeclared name; the
+ * rule reads that record at every other place as it reads one it relies on (FIX-227).
  */
 export function readsLikely(rule: WalkRule): WalkRule {
   const wrap = (handlers: Handlers): Handlers =>
     Object.fromEntries(
-      Object.entries(handlers).map(([type, handler]) => [type, handler && ((node: never, ctx: WalkContext) => (handler as AnyHandler)(node, likelyView(ctx)))]),
+      Object.entries(handlers).map(([type, handler]) => [
+        type,
+        handler && ((node: never, ctx: WalkContext) => (handler as AnyHandler)(node, likelyView(ctx, isRecordCheck(node, ctx)))),
+      ]),
     ) as Handlers;
   const { enter, leave, finish, parts, reflected } = rule;
   return {

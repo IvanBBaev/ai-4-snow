@@ -4812,3 +4812,36 @@ test("a limit on what A4S.table or a declared alias gives makes the reads of its
   for (const made of ["var kgfixRec = A4S.table('incident');", "var kgfixApi = A4S;\nvar kgfixRec = kgfixApi.table('incident');"])
     assert.ok(!kgfixLoopActions(kgfixRun(KGFIX_LOOP(made))).includes("warn"), made);
 });
+// FIX-227: where A4S is given to a name the script does not declare and the script calls code the
+// analyzer does not see, a declared alias's limit vouches for nothing either, in every form the value
+// model follows; every other verdict of the alias stays as it is with no hand-off.
+const KGFIX_DECLARED = [
+  ["var", "var kgfixApi = A4S;\n"],
+  ["a second declaration", "var kgfixApi = A4S;\nvar kgfixApi = A4S;\n"],
+  ["an assignment", "var kgfixApi;\nkgfixApi = A4S;\n"],
+  ["a chain of aliases", "var kgfixFirst = A4S;\nvar kgfixApi = kgfixFirst;\n"],
+  ["a declared alias of the undeclared name", "kgfixHeld = A4S;\nvar kgfixApi = kgfixHeld;\n"],
+];
+for (const [form, alias] of KGFIX_DECLARED) {
+  test(`a limit on a declared alias's record makes no loop's reads few where A4S is given to an undeclared name and unseen code runs: ${form} (FIX-227)`, () => {
+    const loop = (before, table = "kgfixApi.table('incident')") => kgfixLoopActions(kgfixRun(KGFIX_LOOP(`${before}var kgfixRec = ${table};`)));
+    for (const unseen of ["x_kg_patch();\n", "new x_kg_Patch();\n", "this.x_kg_patch();\n"])
+      assert.deepEqual(loop(`kgfixHeld = A4S;\n${unseen}${alias}`), ["warn"], unseen);
+    assert.deepEqual(loop(`${alias}kgfixHeld = A4S;\nx_kg_patch();\n`, "kgfixApi.table`incident`"), ["warn"], "a tag");
+    for (const before of ["", "kgfixHeld = A4S;\n", "function kgfixOwn() {}\nkgfixHeld = A4S;\nkgfixOwn();\n"])
+      // An info, which these runs leave out.
+      assert.deepEqual(loop(`${before}${alias}`), [], `no hand-off: ${before}`);
+  });
+}
+test("a hand-off through an undeclared name leaves the other findings of a declared alias's record as they are (FIX-227)", () => {
+  const findings = (handed, body) =>
+    kgfixRun(`${handed ? "kgfixHeld = A4S;" : "kgfixHeld = 1;"}\nx_kg_patch();\nvar kgfixApi = A4S;\n${body}`, { write: true }).findings.map(
+      (f) => `${f.rule}:${f.action}@${f.line}`,
+    );
+  for (const body of [
+    "var kgfixRec = kgfixApi.table('syslog');\nkgfixRec.query();\nvar kgfixN = 0;\nwhile (kgfixRec.next()) {\n  kgfixN++;\n}\nreturn kgfixN;",
+    "var kgfixOut = [];\nvar kgfixRec = kgfixApi.table('incident');\nkgfixRec.setLimit(5);\nkgfixRec.query();\nwhile (kgfixRec.next()) kgfixOut.push(kgfixRec.number);\nreturn kgfixOut;",
+    "var kgfixRec = kgfixApi.table('incident');\nkgfixRec.initialize();\nkgfixRec.insert();\nreturn 1;",
+  ])
+    assert.deepEqual(findings(true, body), findings(false, body), body);
+});

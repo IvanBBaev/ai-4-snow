@@ -1036,6 +1036,9 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
 
 ### Security
 
+- Where a script gives `A4S` to a name it does not declare and calls code the analyzer cannot see, a check of a declared
+  alias's record (`isValid()`, `isValidField()`) no longer exempts a table or a field the knowledge lacks, and its limit
+  no longer lowers the query-in-a-loop warning, as for `A4S.table` itself (FIX-227).
 - **The analyzer's did-you-mean check is sub-quadratic, and a fail-closed work bound refuses a script it
   cannot finish** (FIX-308). `CORR-UNDEFINED-VAR`'s check of whether an undeclared name is a typo of a
   declared one compared it with every declared name, so a script with many of both took time quadratic

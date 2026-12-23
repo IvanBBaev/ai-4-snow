@@ -35,7 +35,7 @@ export const STAGES = {
 };
 export const kindStage = (kind) => STAGES[kind] ?? "off";
 /** Pairs kinds.v1's rows would never give (a fake of B-949's rows: everything else pairs). */
-export const OUTSIDE_PAIRS = new Set(["data sys_user_has_role", "data sys_security_acl", "config sys_script_include"]);
+export const OUTSIDE_PAIRS = new Set(["data sys_user_role", "data sys_security_acl", "config sys_script_include"]);
 export const KINDS = { kindStage, allows: (kind, table) => !OUTSIDE_PAIRS.has(`${kind} ${table}`) };
 
 /** B-965's table as its spec states it. */

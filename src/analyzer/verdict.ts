@@ -240,6 +240,12 @@ export interface NeverNextHints {
 /** The never list's rows about the update set and the application (B-259). */
 const UPDATE_SET_RULES: ReadonlySet<string> = new Set(["WRITE-UPDATESET-SWITCH", "WRITE-UPDATESET-LIFECYCLE"]);
 
+/** The never list's rows about rights and credentials (B-946). */
+const RIGHTS_RULES: ReadonlySet<string> = new Set(["NEVER-GRANT", "NEVER-IMPERSONATE", "NEVER-DECRYPT", "NEVER-CREDENTIAL"]);
+
+/** The rows that take a call that may write nothing (B-946). */
+const CALL_RULES: ReadonlySet<string> = new Set(["NEVER-IMPERSONATE", "NEVER-DECRYPT"]);
+
 /**
  * The `next` of a script the never list refuses (B-019), on every profile: it names the rules and
  * the list's version, and no flag, since none unlocks them. The reserved `ai4snow.policy` (OD-31)
@@ -262,12 +268,17 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
   }
   if (others.length > 0) {
     parts.push(
-      `Remove the writes ${others.join(", ")} found${others.length < sorted.length ? " too" : ""}; if such a change is needed, a person makes it in the instance.`,
+      `Remove the writes${others.some((rule) => CALL_RULES.has(rule)) ? " and calls" : ""} ${others.join(", ")} found${others.length < sorted.length ? " too" : ""}; if such a change is needed, a person makes it in the instance.`,
     );
   }
   if (sorted.some((rule) => UPDATE_SET_RULES.has(rule))) {
     parts.push(
       "A person selects the update set and the application in the instance's UI, and completes the set there; for a separate AI account, only a person's signed selection when a story frame opens may select it (B-945, which ai-4-snow does not offer yet). No script switches them or changes a set.",
+    );
+  }
+  if (sorted.some((rule) => RIGHTS_RULES.has(rule))) {
+    parts.push(
+      "A person grants roles and groups, impersonates a user and sets passwords and credentials in the instance's UI; no script does, and none decrypts a value.",
     );
   }
   if (hints.runtime) {

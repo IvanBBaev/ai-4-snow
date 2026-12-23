@@ -45,10 +45,12 @@ import {
   isPreferenceMatcher,
   isPropertyMatcher,
   isRecordMatcher,
+  isNamespaceMatcher,
   isTableMatcher,
   neverCallHit,
   neverClassWordHit,
   neverKnowledgePlace,
+  neverNamespaceHit,
   neverNamesIn,
   neverRecordKeys,
   neverRecordMentions,
@@ -1005,7 +1007,9 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
                       ? matcher.classWords.find((word) => code.some((run) => spellsAround(run, word, "contains")))
                       : isRecordMatcher(matcher)
                         ? matcher.recordTables.find((p) => spellsPattern(tables, p))
-                        : undefined;
+                        : isNamespaceMatcher(matcher)
+                          ? matcher.namespaces.find((p) => spellsPattern(code, p))
+                          : undefined;
             if (pattern !== undefined) hits.push({ row, matcher, pattern });
           }
         }
@@ -1093,6 +1097,8 @@ function namedHits(texts: readonly string[], place: NeverPlace): Array<NeverHit<
     if (call) hits.push(call);
     const cls = neverClassWordHit(word, place);
     if (cls) hits.push(cls);
+    const namespace = neverNamespaceHit(word, place);
+    if (namespace) hits.push(namespace);
   }
   return hits;
 }

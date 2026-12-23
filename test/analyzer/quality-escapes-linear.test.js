@@ -28,7 +28,10 @@ test("a scope member by its bare name inside nested with statements is refused a
   assert.equal(child.status, 3, child.stderr.slice(0, 500));
   const doc = JSON.parse(child.stdout);
   assert.equal(doc.analysis.decision, "block");
-  assert.ok(doc.analysis.findings.some((f) => f.rule === "META-WRAPPER-INTERNAL"));
+  // The document shows ten findings, the never list's first: its ten rows with `with` in reach fill it (B-946).
+  assert.ok(doc.analysis.findings.every((f) => f.never) && doc.analysis.omitted > 0);
+  // The full list of the same script holds the wrapper's finding of each read.
+  assert.equal(analyzeScript(nested(200, 3_200)).findings.filter((f) => f.rule === "META-WRAPPER-INTERNAL").length, 3_200);
 });
 
 // FIX-285 review round 1: lists and objects given to functions as their receivers, each read once for what it holds.

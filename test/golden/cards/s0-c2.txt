@@ -1,6 +1,6 @@
-CARD ECND5B · card 209a3e8672ce
+CARD K5FHS2 · card 574a7968bad5
 story "s0" · step "c2" · phase "items" · data · 1 of 10 operations
-frame 40f83be21a6d r1 · "demo-instance.example.test" synthetic · never v9 · key "SHA256:abcdefghijklmnop"
+frame c170a9b4de25 r1 · "demo-instance.example.test" synthetic · never v10 · key "SHA256:abcdefghijklmnop"
 NEW KEY: this approval key was made in the last 24 hours; check that you made it
 depends on: "c1"
 1 update x_acme_story_item ref "i1" "Skeleton item one" "63cca61f" · app "Acme Story" · mod 1 · R1 · capture "x_acme_story_item"

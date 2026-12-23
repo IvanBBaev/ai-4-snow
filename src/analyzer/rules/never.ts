@@ -121,7 +121,8 @@ import { isScriptFunction, onlyCalledIn, type Binding, type Definition, type Sco
 import type { AnalyzeOptions, Confidence, Position } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, mayBeOther, UNKNOWN, type AbstractValue, type Values } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
-import { parentOf, thisMayBeGlobal, thisNodeMayBeGlobal } from "./dangerous.js";
+import { parentOf, thisMayBeGlobal, thisNodeMayBeGlobal, type ScriptContext } from "./dangerous.js";
+import { keyManagementUses } from "./key-management.js";
 import { composeRules, recordTracker, type MemberUse, type RecordTracker } from "./records.js";
 import { spellsJavascript } from "./frame.js";
 import {
@@ -133,6 +134,7 @@ import {
   NEVER_RECORD_KEYS_MAX,
   isCustomerTable,
   isFieldMatcher,
+  isNamespaceMatcher,
   isNeverFieldTable,
   isNeverRecordKey,
   neverRecordOtherKeys,
@@ -176,6 +178,7 @@ import {
   type NeverPlace,
   type NeverPreferenceMatcher,
   type NeverPropertyMatcher,
+  type NeverNamespaceMatcher,
   type NeverRecordMatcher,
   type NeverTableMatcher,
   type SpelledSplit,
@@ -184,6 +187,7 @@ import { UNKNOWN_NAME, propertyNameTest, spelledNameTest, spellsCustomerOnly, te
 import { PASSES_VALUE, valueParts } from "./global-names.js";
 import { handedValues } from "./handed-values.js";
 import { ELEMENT_CALLBACKS } from "./points-to.js";
+import { REFERENCE_METHODS, REFERENCE_OPS, ReferenceWrites } from "./reference-writes.js";
 import { preferenceRows, propertyRows, type PreferenceRows, type PropertyRows } from "./property-rows.js";
 
 /** The never list's rules, for the policy's rule catalogue: tier X, never lowered by a comment. */
@@ -237,6 +241,10 @@ const ROW_WHAT: Readonly<Record<string, string>> = {
   "NEVER-TABLE-ACCESS": "the setting of who may read or change a table",
   "WRITE-UPDATESET-SWITCH": "the update set or the application that captures the changes of the user the CLI signs in as",
   "WRITE-UPDATESET-LIFECYCLE": "an update set's records or its lifecycle (create, complete, commit, back out, retrieve, preview, merge, move)",
+  "NEVER-GRANT": "a grant of a role or a group",
+  "NEVER-IMPERSONATE": "the user the session acts as",
+  "NEVER-DECRYPT": "the clear text of an encrypted value",
+  "NEVER-CREDENTIAL": "a password, a secret or a credential record",
 };
 
 const rowWhat = (rule: string): string => ROW_WHAT[rule] ?? "a change ai-4-snow never sends";
@@ -252,9 +260,17 @@ export const NEVER_FIX = "Remove this write. If the change is needed, a person m
 export const NEVER_UPDATE_SET_FIX =
   "Remove this. A person selects the update set and the application in the instance's UI and completes the set there; no script switches them or changes a set.";
 
+/** The fixes of the rows of rights and credentials (B-946): a person does it in the instance's UI. */
+const RIGHTS_FIXES: Readonly<Record<string, string>> = {
+  "NEVER-GRANT": "Remove this write. A person grants the role or the group in the instance's UI; ai-4-snow never does. To revoke one, delete its record.",
+  "NEVER-IMPERSONATE": "Remove this call. A person impersonates a user in the instance's UI; ai-4-snow never does.",
+  "NEVER-DECRYPT": "Remove this call. A person reads an encrypted value in the instance's UI; ai-4-snow never decrypts one.",
+  "NEVER-CREDENTIAL": "Remove this write. A person sets the password, the secret or the credential record in the instance's UI; ai-4-snow never writes one.",
+};
+
 /** The fix of a finding of rule `rule`. */
 export const neverFixOf = (rule: string): string =>
-  rule === "WRITE-UPDATESET-SWITCH" || rule === "WRITE-UPDATESET-LIFECYCLE" ? NEVER_UPDATE_SET_FIX : NEVER_FIX;
+  rule === "WRITE-UPDATESET-SWITCH" || rule === "WRITE-UPDATESET-LIFECYCLE" ? NEVER_UPDATE_SET_FIX : (RIGHTS_FIXES[rule] ?? NEVER_FIX);
 
 /** The fix of a property write whose name the analyzer cannot tell (FIX-048). */
 export const PROPERTY_NAME_FIX =
@@ -345,6 +361,22 @@ export function neverUnresolvedMessage(
 ): string {
   return `${what} ${dropped ? "drops" : verbOf(ops)} a table the analyzer cannot determine, in a script ${namedBy(hit, from)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
 }
+
+/** A write of the referenced records where the run does not know a reference's table (B-946 review round 1): the script sets `fields` through one, or (none) a field no place can name. */
+export function neverReferenceMessage(what: string, hit: NeverHit<NeverTableMatcher>, fields: readonly string[]): string {
+  const sets = fields.length > 0 ? fields.join(" and ") : "a field the analyzer cannot name";
+  return `${what} writes the referenced records too, in a script that sets ${sets} on one, or on a record that may be one, whose table the run does not know, so it may be of ${described(hit)}, ${rowWhat(hit.row.rule)}: ${LISTED}.`;
+}
+
+/** The text scan's effect phrase for one (fallback.ts). */
+export function neverReferenceEffect(hit: NeverHit<NeverTableMatcher>, fields: readonly string[]): string {
+  const sets = fields.length > 0 ? `names ${fields.join(" and ")}` : "sets a field the scan cannot name";
+  return `writes the referenced records too, in a script that ${sets}, and the scan cannot tell on which table, so it may be of ${described(hit)}, ${rowWhat(hit.row.rule)}; ${LISTED}`;
+}
+
+/** The fix of such a finding. */
+export const neverReferenceFix = (rule: string): string =>
+  `${neverFixOf(rule)} Where no referenced record is to change, use update() or insert(), which write the record alone, and set each field by a literal name.`;
 
 // Named control records and drops (FIX-154).
 
@@ -620,6 +652,8 @@ export function neverNamedEffect(hit: NeverHit, from: NameSource = "script"): st
 const CALL_DOES: Readonly<Record<string, string>> = {
   "WRITE-UPDATESET-SWITCH": "switches the update set or the application that captures the changes of the user the CLI signs in as",
   "WRITE-UPDATESET-LIFECYCLE": "acts on an update set (creates, completes, commits, backs out, retrieves, previews, merges or moves one, or loads updates)",
+  "NEVER-IMPERSONATE": "makes the session act as another user",
+  "NEVER-DECRYPT": "returns the clear text of an encrypted value",
 };
 
 const callDoes = (rule: string): string => CALL_DOES[rule] ?? `changes ${rowWhat(rule)}`;
@@ -640,6 +674,15 @@ export function neverCallMessage(what: string, hit: NeverHit<NeverCallMatcher>, 
 
 export function neverCallEffect(hit: NeverHit<NeverCallMatcher>, coarse?: string): string {
   return `calls ${describedCall(hit)}${coarse ? ` (${coarse})` : ""}, which ${callDoes(hit.row.rule)}; ${LISTED}`;
+}
+
+/** A use of a key-management namespace (B-946): `sn_kmf_ns is used for the operation SYMMETRIC_DECRYPTION, which …`. */
+export function neverNamespaceMessage(hit: NeverHit<NeverNamespaceMatcher>, how: string, read: boolean): string {
+  return `${hit.pattern} is used ${how}, which ${read ? "" : "may be one that "}${callDoes(hit.row.rule)}: ${LISTED}.`;
+}
+
+export function neverNamespaceEffect(hit: NeverHit<NeverNamespaceMatcher>, how: string, read: boolean): string {
+  return `is used ${how}, which ${read ? "" : "may be one that "}${callDoes(hit.row.rule)}; ${LISTED}`;
 }
 
 /** A reference to a class the catalogues do not know, whose name holds one of the row's words: fail closed. */
@@ -742,6 +785,12 @@ const argumentTables = (arg: AnyNode | null | undefined, values: Values): Array<
 const typedTables = (values: readonly AbstractValue[]): string[] => recordTables(values).filter((t): t is string => t !== null);
 
 /** `gs`'s logging and message methods: their text names no table. */
+/** The methods of a record, a query or an element whose arguments are fields and values. */
+const FIELD_VALUE_METHODS: ReadonlySet<string> = new Set(
+  "get addQuery addOrCondition addEncodedQuery addNullQuery addNotNullQuery where orWhere setValue setDisplayValue getValue getDisplayValue isValidField".split(
+    " ",
+  ),
+);
 const GS_TEXT_METHODS: ReadonlySet<string> = new Set(["info", "log", "print", "debug", "warn", "error", "addInfoMessage", "addErrorMessage"]);
 /** The ECMAScript error constructors: their message names no table. */
 const ERROR_CLASSES: ReadonlySet<string> = new Set([
@@ -964,6 +1013,9 @@ function templateText(node: TaggedTemplateExpression): string | undefined {
 
 /** The classes the call matchers name: counted as catalogued, and looked for when a receiver is untyped. */
 const NEVER_CALL_CLASSES = neverCallClasses();
+
+/** The namespaces of the namespace matchers (B-946). */
+const NAMESPACES: ReadonlySet<string> = new Set(NEVER_LIST.rows.flatMap((row) => row.match.filter(isNamespaceMatcher).flatMap((m) => m.namespaces)));
 
 /** The functions nested in a function (or the program), by the node: computed once each. */
 const NESTED_FUNCTIONS = new WeakMap<AnyNode, readonly AnyNode[]>();
@@ -1750,6 +1802,8 @@ const handsOn = (parent: AnyNode | undefined, key: string): boolean => {
 /** Where the never rule leaves its fields: set in `finish`, when the walk ran to its end. */
 export interface NeverFieldsSink {
   neverFields?: NeverFields;
+  /** The tables the script writes through references, with the fields it sets there (undefined: one it cannot name), for `before()`'s targets (B-946): set in `finish`. */
+  neverReferenced?: ReadonlyMap<string, ReadonlySet<string | undefined>>;
   /** The sys_ids `before()` reads, where the script writes a table of a control's named records (FIX-273): set in `finish`. */
   recordKeys?: string[];
   /** What the script lets the never rule trust (FIX-110), for the scripts of its `javascript:` values (FIX-113): set in `finish`. */
@@ -1800,7 +1854,9 @@ export function neverRule(
   /** The `--file` texts, read as strings of the script for a write it cannot tie to a name (FIX-064). */
   const files = Object.values(options.files ?? {});
   /** The instance's table hierarchy as the run's knowledge holds it, for the MFA row's tables (FIX-287); none without it. */
-  const place: NeverPlace = neverKnowledgePlace(options.knowledge?.schema);
+  const place: NeverPlace = neverKnowledgePlace(options.knowledge?.schema, options.knowledge?.stale !== undefined);
+  /** The fields set through references, and the methods that write the referenced records (B-946 review round 1). */
+  const references = new ReferenceWrites(place);
   const isFieldRecord = (v: AbstractValue): boolean => isFieldRecordAt(v, place);
   const isFieldElement = (v: AbstractValue): v is Extract<AbstractValue, { kind: "Element" }> => isFieldElementAt(v, place);
   /**
@@ -2030,6 +2086,13 @@ export function neverRule(
     if (name !== "applyEncodedQuery" || text === undefined) return [undefined];
     const query = parseEncodedQuery(text);
     return [...query.fields.map((field) => field.path[0]), ...(query.errors.length > 0 || query.labels.length > 0 ? [undefined] : [])];
+  };
+
+  /** The same with each field's whole path, for the fields set through references (B-946 review round 1). */
+  const queryPaths = (name: string, text: string | undefined): Array<string | undefined> => {
+    if (name !== "applyEncodedQuery" || text === undefined) return [undefined];
+    const query = parseEncodedQuery(text);
+    return [...query.fields.map((field) => field.path.join(".")), ...(query.errors.length > 0 || query.labels.length > 0 ? [undefined] : [])];
   };
 
   /** The one string a call's first argument (or a tag's template) is, if the analyzer can tell. */
@@ -3129,6 +3192,7 @@ export function neverRule(
     const firstName = firstText(first, ctx);
     if (QUERY_SETTERS.has(name)) {
       noteParts(values, queryNames(name, firstName));
+      for (const field of queryPaths(name, firstName)) references.set(values, field);
       if (!values.some((v) => isFieldRecord(v) || isUntyped(v))) return;
       if (name === "applyTemplate" || firstName === undefined) {
         unnamedField = true;
@@ -3141,6 +3205,22 @@ export function neverRule(
       return;
     }
     noteParts(values, [firstName]);
+    references.set(
+      values.filter((v) => v.kind === "GR"),
+      firstName,
+    );
+    references.element(values);
+    if (values.some(isUntyped)) {
+      // A record's field, or the element's own, as below.
+      const receiver = unwrap(member.object);
+      if (argCount >= 2) references.set([UNKNOWN], firstName);
+      else if (receiver.type === "MemberExpression") references.set([UNKNOWN], memberName(receiver, ctx));
+      else {
+        const got = receiver.type === "CallExpression" && receiver.callee.type === "MemberExpression" && staticPropertyName(receiver.callee) === "getElement";
+        const arg = got ? receiver.arguments[0] : undefined;
+        references.set([UNKNOWN], arg && arg.type !== "SpreadElement" ? ctx.values.stringOf(arg) : undefined);
+      }
+    }
     for (const value of values) {
       if (isFieldElement(value)) value.path.forEach(noteField);
       else if (isFieldRecord(value)) noteField(firstName);
@@ -3177,6 +3257,10 @@ export function neverRule(
       names.some((v) => v.kind !== "Str" || !nonSetters.has(v.value) || (objectWrites && GLIDE_QUERY_WRITES.has(v.value)));
     for (const value of ctx.values.valueOf(object)) {
       const element = value.kind === "Element";
+      if (element ? sets(ELEMENT_NON_SETTERS, false) : sets(RECORD_NON_SETTERS, isUntyped(value))) {
+        if (element) references.element([value]);
+        else references.set([value], undefined);
+      }
       if (isFieldElement(value)) {
         if (sets(ELEMENT_NON_SETTERS, false)) value.path.forEach(noteField);
       } else if (isFieldRecord(value) || isUntyped(value)) {
@@ -3454,6 +3538,124 @@ export function neverRule(
     return name === undefined || knownClass(name) === undefined;
   };
 
+  /** What arguments hand on: each of them, and what an array or an object literal among them holds. */
+  const handedNodes = (args: ReadonlyArray<AnyNode | null>): AnyNode[] => {
+    const out: AnyNode[] = [];
+    const open = [...args];
+    while (open.length > 0) {
+      const next = open.pop();
+      if (!next) continue;
+      const node = unwrap(next);
+      if (node.type === "SpreadElement") open.push(node.argument);
+      else if (node.type === "ArrayExpression") open.push(...node.elements);
+      else if (node.type === "ObjectExpression") open.push(...node.properties.map((p) => (p.type === "SpreadElement" ? p : p.value)));
+      else out.push(node);
+    }
+    return out;
+  };
+
+  /** `gr.update.call(gr)`, `.apply`, `.bind`, `Reflect.apply(gr.update, gr, [])`: a record's own method by its name, which sets no field. */
+  const runsNonSetter = (node: CallLike, ctx: FinishContext): boolean => {
+    const callee = unwrap(calleeOf(node));
+    if (callee.type !== "MemberExpression") return false;
+    const name = memberName(callee, ctx);
+    const reflected = name === "apply" && globalName(callee.object, ctx.scopes) === "Reflect" ? argumentsOf(node).args[0] : undefined;
+    const target = reflected ?? (name !== undefined && THIS_METHODS.has(name) ? callee.object : undefined);
+    const method = target && target.type !== "SpreadElement" ? unwrap(target) : undefined;
+    const run = method?.type === "MemberExpression" ? memberName(method, ctx) : undefined;
+    if (method?.type !== "MemberExpression" || run === undefined || !RECORD_NON_SETTERS.has(run)) return false;
+    const owners = ctx.values.valueOf(method.object);
+    return owners.length > 0 && owners.every((v) => v.kind === "GR" && !mayBeOther(v));
+  };
+
+  /**
+   * The writes of the records that references name (reference-writes.ts): one whose table the
+   * knowledge resolves is a write of that table, with its field; else a field a row names, or one
+   * the analyzer cannot read, refuses the script. The method's name as a string that is a whole text
+   * of the script (`Reflect.get(gr, 'updateWithReferences')`) counts as the method.
+   */
+  const referencedWrites = (ctx: FinishContext): void => {
+    for (const node of references.sets ? strings : [])
+      for (const text of runsOf(partsOf(node, ctx)))
+        if (REFERENCE_METHODS.has(text)) references.site({ position: positionOf(node), what: `'${text}'`, tables: [null] });
+    if (!references.any) return;
+    // A record handed to code the analyzer does not see: any field, through any reference; an element, its own.
+    for (const call of calls) {
+      if (!unseenCall(call, ctx) || runsNonSetter(call, ctx)) continue;
+      for (const arg of handedNodes(argumentsOf(call).args)) {
+        const values = ctx.values.valueOf(arg);
+        references.set(
+          values.filter((v) => v.kind === "GR"),
+          undefined,
+        );
+        references.element(values);
+        // `Object.assign(gr.r, o)`, `Reflect.set(gr.r, f, v)`: a field of the referenced record.
+        const callee = unwrap(calleeOf(call));
+        const owner = callee.type === "MemberExpression" ? globalName(callee.object, ctx.scopes) : undefined;
+        if (owner !== undefined && HANDING_BUILTINS.has(stripGlobal(owner)))
+          references.set(
+            values.filter((v) => v.kind === "Element"),
+            undefined,
+          );
+      }
+    }
+    const referenced = new Map<string, Set<string | undefined>>();
+    for (const { site, tables, open } of references.judge()) {
+      for (const [table, fields] of tables) {
+        const all = referenced.get(table) ?? new Set();
+        for (const field of fields) {
+          all.add(field);
+          if (isNeverFieldTable(table, place)) noteField(field);
+          noteParts([{ kind: "GQ", table, chain: [] }], [field]);
+        }
+        referenced.set(table, all);
+        recordWrite(ctx, { position: site.position, what: `${site.what}, which writes the referenced records too,` }, REFERENCE_OPS, [table]);
+      }
+      for (const { hit, fields } of open)
+        report(ctx, hit.row.rule, neverReferenceMessage(site.what, hit, fields), site.position, "medium", undefined, neverReferenceFix(hit.row.rule));
+    }
+    if (referenced.size > 0) sink.neverReferenced = referenced;
+  };
+
+  /**
+   * Whether the arguments of a call are data, which name no namespace (B-946 review round 1): a
+   * field, a query value or a value a typed record's or query's own method gets, a `gs` log's text,
+   * and the plugin manager's question whether one is active.
+   */
+  const dataArguments = (node: CallExpression, ctx: FinishContext): boolean => {
+    const callee = unwrap(node.callee);
+    if (callee.type !== "MemberExpression") return false;
+    const name = memberName(callee, ctx);
+    if (name === undefined) return false;
+    const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
+    if (owner !== undefined) return stripGlobal(owner) === "gs" && GS_TEXT_METHODS.has(name);
+    const values = ctx.values.valueOf(callee.object);
+    return (
+      values.length > 0 &&
+      values.every(
+        (v) =>
+          !mayBeOther(v) &&
+          (v.kind === "GR" || v.kind === "GQ" || v.kind === "Element"
+            ? FIELD_VALUE_METHODS.has(name)
+            : v.kind === "Class" && stripGlobal(v.name) === "GlidePluginManager" && name === "isActive"),
+      )
+    );
+  };
+
+  /** Whether an expression is a record's field: an element of a typed record, or what its `getValue` or `getDisplayValue` gives. */
+  const recordValue = (node: AnyNode, ctx: FinishContext): boolean => {
+    const at = unwrap(node);
+    const every = (of: AnyNode, kind: "Element" | "GR"): boolean => {
+      const values = ctx.values.valueOf(of);
+      return values.length > 0 && values.every((v) => v.kind === kind && !mayBeOther(v));
+    };
+    if (at.type !== "CallExpression") return at.type !== "Literal" && every(at, "Element");
+    const callee = unwrap(at.callee);
+    if (callee.type !== "MemberExpression") return false;
+    const name = memberName(callee, ctx);
+    return (name === "getValue" || name === "getDisplayValue") && every(callee.object, "GR");
+  };
+
   /** A name the script does not bind itself: inside `with`, it may be a member of the object. */
   const unbound = (id: AnyNode, ctx: WalkContext): boolean => {
     if (id.type !== "Identifier") return false;
@@ -3576,7 +3778,7 @@ export function neverRule(
    * itself, so a `this` the walk has not reached yet counts too (review round 6).
    */
   const globalThisAnswers = new WeakMap<AnyNode, boolean>();
-  const thisIsGlobalObject = (node: AnyNode, ctx: WalkContext): boolean => {
+  const thisIsGlobalObject = (node: AnyNode, ctx: ScriptContext): boolean => {
     let answer = globalThisAnswers.get(node);
     if (answer === undefined) globalThisAnswers.set(node, (answer = thisNodeMayBeGlobal(node, ctx)));
     return answer;
@@ -5226,7 +5428,16 @@ export function neverRule(
         const field = args && args.length >= 2 && args[0]!.type !== "SpreadElement" ? ctx.values.stringOf(args[0]!) : undefined;
         if (field === undefined || normalizeNeverName(field) !== PREFERENCE_NAME_FIELD) markLoadedOtherwise(object, ctx);
       }
-      if (FIELD_SETTERS.has(name)) noteParts(values, [firstText(first, ctx)]);
+      if (FIELD_SETTERS.has(name)) {
+        noteParts(values, [firstText(first, ctx)]);
+        const own = !args || args.length < 2;
+        references.set(
+          values.filter((v) => v.kind === "GR"),
+          firstText(first, ctx),
+        );
+        references.element(values);
+        if (values.some(isUntyped)) references.set([UNKNOWN], own ? undefined : firstText(first, ctx));
+      }
       if (FIELD_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || isUntyped(v))) {
         noteField(firstText(first, ctx));
         // On a value the analyzer cannot type, which may be an element, a one-argument setter's field has no name here (review round 3).
@@ -5234,7 +5445,10 @@ export function neverRule(
       }
       // `with (d.audit) { setValue(false); }`: an element's setter sets its own field (review round 4).
       if (FIELD_SETTERS.has(name)) for (const v of values) if (isFieldElement(v)) v.path.forEach(noteField);
-      if (QUERY_SETTERS.has(name)) noteParts(values, queryNames(name, firstText(first, ctx)));
+      if (QUERY_SETTERS.has(name)) {
+        noteParts(values, queryNames(name, firstText(first, ctx)));
+        for (const field of queryPaths(name, firstText(first, ctx))) references.set(values, field);
+      }
       if (QUERY_SETTERS.has(name) && values.some((v) => isFieldRecord(v) || isUntyped(v))) {
         const text = firstText(first, ctx);
         const query = name === "applyEncodedQuery" && text !== undefined ? parseEncodedQuery(text) : undefined;
@@ -6832,6 +7046,23 @@ export function neverRule(
     if (flow.held) recordKeyHeld.push(flow.held);
   };
 
+  /** A member that is, or may be, a method that writes the referenced records, called or taken (B-946 review round 1). */
+  const referenceMethod = (node: MemberExpression, name: string | undefined, site: Site, ctx: WalkContext): void => {
+    const named = name !== undefined && REFERENCE_METHODS.has(name);
+    const chosen = name === undefined && isCalledMember(node, ctx) ? ctx.values.valueOf(node.property) : [];
+    const listed = named || chosen.some((v) => v.kind === "Str" && REFERENCE_METHODS.has(v.value));
+    if (!listed && !chosen.some((v) => v.kind !== "Str")) return;
+    // A prototype's method, or one of a value the analyzer cannot type, may run on any record.
+    const records = ctx.values.valueOf(node.object).map((v) => (v.kind === "GR" && !isUntyped(v) ? v.table : null));
+    if (!listed && records.every((table) => table === null)) return;
+    references.site({
+      position: site.position,
+      what: site.what,
+      tables: listed ? records : records.filter((table) => table !== null),
+      ...(listed ? {} : { guessed: true as const }),
+    });
+  };
+
   const visitMember = (node: MemberExpression, ctx: WalkContext): void => {
     visitGlobal(node, ctx);
     detached(node, ctx);
@@ -6842,6 +7073,7 @@ export function neverRule(
     recordKeyTaken(node, name, ctx);
     const site = { position: positionOf(node.property), what: memberWhat(node, name, ctx), receiver: node.object };
     callReference(ctx, node.object, name, site);
+    referenceMethod(node, name, site, ctx);
     if (name === undefined && node.computed && mayBeMethod(node, ctx)) {
       // A name the analyzer reads as one of some strings (`c ? 'a' : 'b'`): each of them; one it
       // cannot read waits for the script's names (B-259 review round 8).
@@ -6865,6 +7097,7 @@ export function neverRule(
     const values = ctx.values.valueOf(node.object);
     preferenceAssignment(node, name, values, ctx);
     noteParts(values, [name]);
+    references.set(values, name);
     recordKeyAssignment(node, name, values, ctx);
     if (!values.some((v) => isFieldRecord(v) || isFieldElement(v) || isUntyped(v))) return;
     noteField(name);
@@ -7251,6 +7484,9 @@ export function neverRule(
           }
         }
         identifiers.add(node.name.toLowerCase());
+        // `var { updateWithReferences: u } = gr`, or its bare name inside `with`; as a member's name it is visitMember's.
+        if (REFERENCE_METHODS.has(node.name) && !(ctx.parent?.type === "MemberExpression" && ctx.key === "property" && !ctx.parent.computed))
+          references.site({ position: positionOf(node), what: node.name, tables: [null] });
         codeNames.push(node);
         noteClassName(node, ctx);
         walked ??= ctx;
@@ -7300,7 +7536,10 @@ export function neverRule(
         }
         // `with (record) { create_access = 'x'; }`: a name the script does not bind may be a field.
         if (withObjects.length === 0 || !unbound(node.left, ctx)) return;
-        for (const object of withObjects) noteParts(ctx.values.valueOf(object), [(node.left as { name: string }).name]);
+        for (const object of withObjects) {
+          noteParts(ctx.values.valueOf(object), [(node.left as { name: string }).name]);
+          references.set(ctx.values.valueOf(object), (node.left as { name: string }).name);
+        }
         if (withObjects.some((object) => mayHoldFields(object, ctx))) noteField((node.left as { name: string }).name);
         // `with (preference) { name = 'sys_update_set'; }` (B-259).
         const left = (node.left as { name: string }).name;
@@ -7380,6 +7619,9 @@ export function neverRule(
         for (const table of new Set(escape.values.map((v) => ("table" in v ? (v.table ?? null) : null))))
           if (escapeCounts(escape.kind, table === null ? "unnamed" : recordClass([table]))) recordWrite(ctx, site, NEVER_OPS, [table]);
       }
+      // The records a write's references name (B-946 review round 1), before the checks that wait for
+      // every write and field of the script.
+      referencedWrites(ctx);
       // A namespace the script stores, returns or hands where the walk does not follow it, in a
       // script that reads a class-word member from a value the walk cannot type: the member may
       // be that namespace's (review round 7).
@@ -7636,6 +7878,17 @@ export function neverRule(
           }
         }
       }
+      // The operations of a key-management namespace (B-946), read once the script names one.
+      if ([...NAMESPACES].some((name) => identifiers.has(name) || scriptStrings().some((text) => text.toLowerCase().includes(name))))
+        for (const use of keyManagementUses(
+          ctx.program,
+          ctx.scopes,
+          ctx.values,
+          (call) => dataArguments(call, ctx),
+          (node) => recordValue(node, ctx),
+          (node) => thisIsGlobalObject(node, ctx),
+        ))
+          report(ctx, use.hit.row.rule, neverNamespaceMessage(use.hit, use.how, use.read), positionOf(use.node), use.read ? undefined : "medium");
       // The name of a method of a call matcher handed to code the analyzer does not see (FIX-112): a
       // function from such code (`lib.getter()(gs, 'setCurrentApplicationId')`) may read that member
       // of what it is given and call it, as a getter read by reflection would, so it counts as that

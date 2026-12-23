@@ -767,12 +767,19 @@ do not stop the run; they come back in `analysis`.
   or touches an update set's lifecycle (any write of `sys_update_set*`, `sys_remote_update_set*`
   or `sys_update_preview_*`, an insert into `sys_update_xml`, `GlideUpdateSet`'s other methods
   but `get`, `GlideUpdateManager2`'s but `saveRecord`, a class whose name holds `UpdateSet`, `Upgrade`, `Backout` or `Commit` that
-  ai-4-snow does not know) is refused on every profile (exit 3, `failure: "blocked"`): the
+  ai-4-snow does not know), or grants a role or a group (an insert or update of `sys_user_has_role`,
+  `sys_user_grmember` or `sys_group_has_role`, for anyone, the run's own account included), impersonates a user,
+  decrypts a value (`getDecryptedValue`, `GlideEncrypter.decrypt`, a key-management decryption), sets a password
+  (`sys_user.user_password`, and any field of a password type where the run has the instance's knowledge, which alone
+  tells a field's type; on a referenced record too, before `updateWithReferences()`) or inserts or updates a credential record (`sys_auth_profile*`, `oauth_entity`, `oauth_credential*`,
+  `discovery_credentials`, `sys_certificate`, …; B-946), is refused on every profile (exit 3, `failure: "blocked"`): the
   finding has `never: true` and no `unlock`, `next` says "No flag unlocks this", no flag or
   comment lifts it, and `--allow` of its rule exits 64. For the update set's rows `next` says
   that a person selects the set and the application in the instance's UI (for a separate AI
   account, a person's signed selection at frame opening, B-945, which ai-4-snow does not offer
-  yet). Reads, `gs.info` and `gs.log` run, and `analysis.neverList.version` names the list's
+  yet), and for a grant, an impersonation, a password or a credential that a person does it there. Revoking a grant
+  (a delete), creating a user without roles, encryption calls and reads of secret fields keep their own rules.
+  Reads, `gs.info` and `gs.log` run, and `analysis.neverList.version` names the list's
   version. A write whose table the analyzer cannot
   see is refused when any string of the script, or the text of a `--file` it is given, names a
   listed table (outside a record's field arguments, `gs`'s log text and an error's message), and

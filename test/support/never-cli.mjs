@@ -20,6 +20,11 @@ export const SCRIPTS = {
     "var t = new GlideRecord('sys_db_object');\nt.get('name', 'x_acme_request');\nt.setValue('create_access', false);\nt.update();\nreturn 1;",
   "WRITE-UPDATESET-SWITCH": "var us = new global.GlideUpdateSet();\nus.set('abc');\nreturn 1;",
   "WRITE-UPDATESET-LIFECYCLE": "var s = new GlideRecord('SYS_UPDATE_' + 'SET');\ns.get('abc');\ns.state = 'complete';\ns.update();\nreturn 1;",
+  "NEVER-GRANT":
+    "var name = 'sys_user_' + 'has_role';\nvar g = new global.GlideRecord(name);\ng.initialize();\ng.user = gs.getUserID();\ng.role = 'abc';\ng.insert();\nreturn 1;",
+  "NEVER-IMPERSONATE": "var s = gs.getSession();\ns['imper' + 'sonate']('abc');\nreturn 1;",
+  "NEVER-DECRYPT": "var E = global.GlideEncrypter;\nreturn new E().decrypt('kgfix');",
+  "NEVER-CREDENTIAL": "var p = new GlideRecord('SYS_Auth_Profile_Basic');\np.initialize();\np.name = 'kgfix';\np.insert();\nreturn 1;",
 };
 
 /** The profiles, by protection and class. */
@@ -66,7 +71,7 @@ export function assertRefused(rule, { exit, json, instance }, at) {
   assert.deepEqual([finding?.action, finding?.resolve, finding?.unlock, finding?.never], ["block", "none", undefined, true], at);
   assert.match(json.next, /No flag unlocks this\./, at);
   assert.ok(json.next.includes(rule) && !json.next.includes("--"), `${at}: ${json.next}`);
-  assert.equal(json.analysis.neverList.version, 9, at);
+  assert.equal(json.analysis.neverList.version, 10, at);
   assert.equal(json.needsUserConfirmation, undefined, at);
 }
 

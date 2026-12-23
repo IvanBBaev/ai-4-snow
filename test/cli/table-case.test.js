@@ -1,7 +1,8 @@
 // FIX-096: a write to a security table spelled in capitals is refused as the lower-case name's is:
 // exit 3, ran "no" and zero requests, on an unprotected and a protected profile, whatever of
 // `--write`, `--force`, `--raw` and a suppression comment is given; `check` and the dry run say so
-// too. Only `--allow` of the rule unlocks it, off a protected profile.
+// too. Only `--allow` of the rule unlocks it, off a protected profile; a grant (sys_user_has_role) is
+// on the never list too, in capitals as well, so no flag unlocks that one (B-946).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -52,11 +53,14 @@ for (const isProtected of [false, true]) {
 }
 
 test("check reports the rule for the name in capitals, and --allow unlocks it off a protected profile only", async () => {
-  const checked = await cli(["check"], body("SYS_USER_HAS_ROLE"));
+  const checked = await cli(["check"], body("SYS_USER_ROLE_CONTAINS"));
   assert.ok((checked.json.analysis ?? checked.json).findings.some((f) => f.rule === RULE && f.action === "block"));
   const allow = [...WRITE, "--allow", RULE];
-  const sent = await cli(["run", ...allow], body("SYS_USER_HAS_ROLE"), { approve: true });
+  const sent = await cli(["run", ...allow], body("SYS_USER_ROLE_CONTAINS"), { approve: true });
   assert.equal(sent.exit, 0, JSON.stringify(sent.json));
-  const refused = await cli(["run", ...allow], body("SYS_USER_HAS_ROLE"), { isProtected: true });
+  const granted = await cli(["run", ...allow], body("SYS_USER_HAS_ROLE"), { approve: true });
+  assert.deepEqual([granted.exit, granted.json.failure, granted.instance.calls.length], [3, "blocked", 0]);
+  assert.ok(granted.json.analysis.findings.some((f) => f.rule === "NEVER-GRANT" && f.action === "block"));
+  const refused = await cli(["run", ...allow], body("SYS_USER_ROLE_CONTAINS"), { isProtected: true });
   assert.deepEqual([refused.exit, refused.json.failure, refused.instance.calls.length], [3, "protected", 0]);
 });

@@ -423,7 +423,7 @@ test("FIX-154: a TableUtils drop's target is every op of its table with a field 
     assert.deepEqual(verdict.writeTargets?.tables, [{ table: "x_acme_tmp", ops: ["insert", "update", "delete"], fieldsUnknown: true }], script);
     assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: verdict.writeTargets }).refusal, undefined, script);
   }
-  for (const table of ["sys_schema_attribute", "sys_auth_profile_basic", "sys_auth_scope"]) {
+  for (const table of ["sys_schema_attribute", "sys_auth_scope"]) {
     const targets = { tables: [{ table, ops: ["insert", "update", "delete"], fieldsUnknown: true }], properties: [] };
     assert.equal(runIn(createRuntime(), INSERT, { write: true, targets }).refusal, undefined, table);
   }
@@ -431,6 +431,9 @@ test("FIX-154: a TableUtils drop's target is every op of its table with a field 
     const targets = { tables: [{ table, ops: ["update"] }], properties: [] };
     assert.equal(runIn(createRuntime(), INSERT, { write: true, targets }).refusal?.detail.row, "NEVER-CONTROL", table);
   }
+  // B-946: an authentication profile is a credential record, so its drop is refused.
+  const profile = { tables: [{ table: "sys_auth_profile_basic", ops: ["insert", "update", "delete"], fieldsUnknown: true }], properties: [] };
+  assert.equal(runIn(createRuntime(), INSERT, { write: true, targets: profile }).refusal?.detail.row, "NEVER-CREDENTIAL");
 });
 
 test("FIX-062 review round 2: what a helper or a built-in hands on sets a field in before()'s targets too, on either table narrowed to fields", () => {
@@ -590,8 +593,9 @@ test("run: a target the analysis missed exits 3 never, ran no, and writes nothin
 // records holds, in its strings and its --file texts; before() reads which records they are with the
 // run's own reads and refuses a named record's. On the fake instance of never-list-places.mjs.
 test("FIX-273: run: a membership by a named group's sys_id, in the script or a --file, exits 3 never, ran no, writes nothing; another group's runs; an instance without the table runs", async () => {
+  // A membership's delete: its insert is a grant, which the analyzer refuses (B-946).
   const membership = (group) =>
-    `var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = ${group};\nm.user = gs.getUserID();\nm.insert();\nreturn 1;`;
+    `var m = new GlideRecord('sys_user_grmember');\nm.addQuery('group', ${group});\nm.query();\nwhile (m.next()) m.deleteRecord();\nreturn 1;`;
   const run = async (script, { seed = recordsSeed(), files = {} } = {}) => {
     const env = testEnv();
     writeInstance(env, "dev");

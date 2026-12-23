@@ -253,6 +253,32 @@ test("the policy is judged before the script compiles and after the production c
   assert.equal(out.policy?.mode, "off");
 });
 
+test("the policy and the never list are both judged before line 1: the policy first, and neither lets through what the other refuses (B-946)", () => {
+  const grant = { tables: [{ table: "sys_user_has_role", ops: ["insert"] }], properties: [] };
+  const plain = { tables: [{ table: "incident", ops: ["insert"] }], properties: [] };
+  const LISTS = `keys=${FP}`;
+  for (const [text, targets, kind, detail] of [
+    [GOOD, grant, "policy", { reason: "writes" }],
+    ["mode=off", grant, "policy", { reason: "mode" }],
+    ["not a policy", grant, "policy", { reason: "malformed" }],
+    [UNREADABLE, grant, "policy", { reason: "malformed" }],
+    [LISTS, grant, "never", { row: "NEVER-GRANT" }],
+    [null, grant, "never", { row: "NEVER-GRANT" }],
+    [GOOD, plain, "policy", { reason: "writes" }],
+    [LISTS, plain, undefined, {}],
+  ]) {
+    const label = `${shown(text)} ${targets.tables[0].table}`;
+    const runtime = instanceWith(text);
+    const nonce = newNonce();
+    const out = parseOutput(runtime.run(wrapScript(INSERT, nonce, {}, undefined, { write: true, targets })).output, nonce);
+    assert.equal(out.refusal?.kind, kind, label);
+    for (const [key, value] of Object.entries(detail)) assert.equal(out.refusal.detail[key], value, label);
+    assert.deepEqual([out.result, runtime.writes.length], kind ? [undefined, 0] : ["ran", 1], label);
+    // What the policy says is reported whichever of the two refused.
+    assert.equal(out.policy?.present, text !== null, label);
+  }
+});
+
 test("the property is read once per POST, and a script that changes it or the built-ins changes neither the check nor the report", () => {
   const runtime = instanceWith("writes=story-only");
   const nonce = newNonce();

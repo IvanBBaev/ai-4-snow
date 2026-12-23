@@ -13,7 +13,7 @@ rule, 2026-12-14).
 ## Waiting for a decision
 
 No question waits for the owner's decision: OD-75, OD-76 and OD-77 (decision epochs E15 to E17,
-2026-12-16) and OD-78 (decision epoch E18, 2026-12-24) answered them. Q-017, Q-025 and Q-026 wait for an observation on the PDI, not for a
+2026-12-16), OD-78 and OD-79 (decision epochs E18 and E19, 2026-12-24) answered them. Q-017, Q-025 and Q-026 wait for an observation on the PDI, not for a
 decision.
 
 | ID | Question | Source | Options | Who decides | Needed by | Status |
@@ -96,3 +96,5 @@ blocked item.
 | Q-022 | How does the analyzer meet SAN-25's cold-start budget on CI's slowest shared runners? | OD-75 (E15-Q5), option (c): the budgets scale by the runner's measured speed, clamped to [1, 2] and printed, and SAN-25's figures hold on the reference machine; FIX-138 does it and closes; the bundle is FIX-160 (0.9-preview); the compile cache is not adopted | 2026-12-16 |
 | Q-024 | Until B-932 and B-261 land, may a write to a table the script computes pass with `--allow`? A table built by `join`, decoded from character codes or read from data was B-036's WRITE-UNRESOLVED-TABLE, unlocked by `--allow` on a profile that is not protected, so a never-list table reached that way was written there. | OD-75 (E15-Q6), option (b): a write whose table the parameters do not name is refused whatever the allow, on every profile; FIX-159 joins the cut; the run-time guard stays as OD-53 planned it | 2026-12-16 |
 | Q-027 | May an allow-all eval run start on an account that holds ai-4-snow profiles? (B-418's question) | OD-77 (E17-Q6): no; the run is refused and no flag lifts it; only a profile's presence is checked, and none is read; allow-all runs go on a profile-free account, in a container or in CI | 2026-12-16 |
+| Q-028 | Does the never list refuse every insert and update of `oauth_entity` and `oauth_credential*`, or only one that sets a secret? (B-946) | OD-79 (E19-Q1), option (a): every insert and update, whatever field it sets; the other `oauth_*` tables have the rule by field; deletes and reads keep their rules | 2026-12-24 |
+| Q-029 | Is a write of the `roles` field of `sys_user_group` a grant of the never list, as one of `sys_user` is? (B-946) | OD-79 (E19-Q2), option (a) until B-140's observation on the PDI: it is a grant and is never sent. If the field gives its members a role, the row is verified; if not, the group leaves the row by a recorded change and the write is tier X | 2026-12-24 |

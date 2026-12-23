@@ -1,6 +1,6 @@
-CARD WTI6DP · card b4d1e1bea0d6
+CARD 37UHC4 · card dfe87171bef9
 story "s0" · step "c3" · phase "items" · data · 1 of 10 operations
-frame 40f83be21a6d r1 · "demo-instance.example.test" synthetic · never v9 · key "SHA256:abcdefghijklmnop"
+frame c170a9b4de25 r1 · "demo-instance.example.test" synthetic · never v10 · key "SHA256:abcdefghijklmnop"
 NEW KEY: this approval key was made in the last 24 hours; check that you made it
 depends on: "c1"
 1 remove x_acme_story_item ref "i3" "Skeleton item three" "751bbbe8" · app "Acme Story" · mod 1 · R1 · capture "x_acme_story_item"

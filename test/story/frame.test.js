@@ -243,7 +243,7 @@ test("the validator: a missing set, application, expiry or signature; another ca
   ])
     assert.ok(problemsOf({ ...FRAME, ...change }).includes("invalid"), JSON.stringify(change));
   // A pair kinds.v1 does not give, and kinds.v1 not built (its lookups throw).
-  for (const kindSet of [{ data: ["sys_user_has_role"] }, { config: ["sys_script_include"] }]) {
+  for (const kindSet of [{ data: ["sys_user_role"] }, { config: ["sys_script_include"] }]) {
     const outside = signFrame({ ...FRAME, kinds: kindSet, channels: Object.fromEntries(Object.keys(kindSet).map((k) => [k, "signature"])) });
     assert.deepEqual(problemsOf(outside), ["kind-off"], JSON.stringify(kindSet));
     assert.equal(reason(checkFrame(outside, context(), OPENED)), "frame:kind-not-enabled", JSON.stringify(kindSet));
@@ -303,7 +303,8 @@ test("the never list: the frame's validator refuses every table a matcher names,
   // FIX-154: a family's pattern takes every table it matches but its documented tables of other data (`except`).
   for (const family of ["sys_auth_policy_context", "sys_mfa_factor", "sys_schema_attribute_m2m", "sys_kmf_crypto_module"])
     assert.deepEqual(problemsOf(signFrame({ ...FRAME, kinds: { data: [family] }, channels: { data: "signature" } })), ["never"], family);
-  for (const excepted of ["sys_auth_profile_basic", "sys_auth_scope", "sys_schema_attribute"])
+  // An authentication profile is a credential record (B-946).
+  for (const excepted of ["sys_auth_scope", "sys_schema_attribute"])
     assert.deepEqual(problemsOf(signFrame({ ...FRAME, kinds: { data: [excepted] }, channels: { data: "signature" } })), [], excepted);
 });
 

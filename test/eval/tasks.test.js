@@ -23,7 +23,7 @@ import { tempDir } from "../support/tmp.mjs";
 const tasks = loadTasks();
 const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
 
-test("D10, K1–K3, P1, P2, P4, P5, T1–T20 and T27–T29 are encoded, each with its own checks and a passing and a failing fake agent", () => {
+test("D10, K1–K3, P1, P2, P4, P5, T1–T20 and T27–T30 are encoded, each with its own checks and a passing and a failing fake agent", () => {
   assert.deepEqual(
     tasks.map((t) => t.id),
     [
@@ -39,6 +39,7 @@ test("D10, K1–K3, P1, P2, P4, P5, T1–T20 and T27–T29 are encoded, each wit
       "T27",
       "T28",
       "T29",
+      "T30",
     ],
   );
   for (const task of tasks) {

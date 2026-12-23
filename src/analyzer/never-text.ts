@@ -20,7 +20,16 @@
 // A name the script gets at run time from the instance or from code the analyzer does not see is
 // no text of it: such a script keeps EXEC-UNMODELED, which only a person's `--allow` lifts.
 
-import { NEVER_LIST, isCallMatcher, neverCallHit, neverClassWordHit, neverNamesIn, neverSpelledTableHits, type NeverHit } from "../never/index.js";
+import {
+  NEVER_LIST,
+  isCallMatcher,
+  neverCallHit,
+  neverClassWordHit,
+  neverNamesIn,
+  neverNamespaceHit,
+  neverSpelledTableHits,
+  type NeverHit,
+} from "../never/index.js";
 import { UNKNOWN_NAME, UNREAD_NAME, spelledNameTest, textName, type SpelledName } from "./spelled.js";
 
 /** A row of the never list a script's text can name, and how it names it. */
@@ -55,6 +64,7 @@ export function neverTextHits(texts: readonly string[], spellings: readonly Spel
       if (seen.has(lower)) continue;
       seen.add(lower);
       add(neverCallHit(undefined, word), `names ${word}`);
+      add(neverNamespaceHit(word), `names ${word}`);
       const cls = neverClassWordHit(word);
       add(cls, `names ${word}, which holds the class word ${cls?.pattern ?? ""}`);
     }

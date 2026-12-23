@@ -1231,7 +1231,8 @@ test("sys_user's fields whose names hold mfa, multifactor or multi_factor need a
   const fromJson = "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.setValue(JSON.parse(A4S.params.f).field, 'x');\n  u.update();\n}\n";
   assert.deepEqual(
     neverOf(judgeFiles({ f: '{"field":"email"}' }, fromJson, APPROVED)).map((f) => f.rule),
-    ["NEVER-CONTROL"],
+    // B-946: it may be the roles or the password as well.
+    ["NEVER-CONTROL", "NEVER-GRANT", "NEVER-CREDENTIAL"],
   );
 });
 

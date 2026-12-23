@@ -121,6 +121,7 @@ import {
   neverExtensionPartInScript,
   neverHierarchyUnknownHits,
   neverKnowledgePlace,
+  neverNamespaceHit,
   neverNamesIn,
   neverRecordKeys,
   neverRecordMentions,
@@ -139,6 +140,7 @@ import {
   neverPreferenceRunTimeHits,
   neverPropertyHit,
   neverPropertyMentions,
+  neverFieldNameHits,
   neverSpelledTableHits,
   neverTableHits,
   normalizeNeverName,
@@ -186,6 +188,8 @@ import {
   type ClassWordUse,
   neverGlobalOps,
   neverMentionEffect,
+  neverNamespaceEffect,
+  neverReferenceEffect,
   neverMethodOps,
   neverNamedEffect,
   neverRowWhat,
@@ -234,6 +238,9 @@ import { spellsJavascript } from "./rules/frame.js";
 import { A4S_MEMBERS, runsCode } from "./params-trust.js";
 import { JAVA_CLASS_MEMBER, JAVA_ROOTS } from "./java-roots.js";
 import { unfollowedClass } from "./scan-class-object.js";
+import { scanKeyManagement } from "./scan-key-management.js";
+import { REFERENCE_OPS } from "./rules/reference-writes.js";
+import { scanReferenceWrites } from "./scan-reference-writes.js";
 // FIX-156 reads its own folds in `fallbackFindings` as `decodedCalls`: FIX-152's texts of the decoded calls are `decodedTexts` there.
 import { GROWN, decodedCalls as decodedTexts, partialSpellings, unmodeledScan } from "./scan-unmodeled.js";
 import { MAX_GROWTH_ALTERNATIVES, chainsAt, judgeGrowth, opensKeyword, outsideScripts } from "./value-growth.js";
@@ -9352,6 +9359,59 @@ export function fallbackFindings(
     keepBody(bodyJudge().unread({ line, column, snippet: source.snippet(line, column) }, what));
   }
 
+  /** A literal that is a whole argument of a query's condition, of a `gs` log call or of the plugin manager's `isActive` (B-946 review round 1). */
+  function dataArgument(s: StringLiteral): boolean {
+    const before = back(s.start - 1);
+    const after = m[skip(s.end)];
+    if ((m[before] !== "(" && m[before] !== ",") || (after !== ")" && after !== ",")) return false;
+    const paren = m[before] === "(" ? before : openParen(before - 1);
+    if (paren === undefined) return false;
+    if (/\bGlidePluginManager\s*\(\s*\)\s*\.\s*isActive\s*$/.test(m.slice(Math.max(0, paren - 128), paren))) return true;
+    const name = receiverBefore(paren);
+    if (name === undefined) return false;
+    if (/\.(?:addQuery|addOrCondition|where|orWhere)$/.test(name)) return true;
+    const global = stripGlobal(name);
+    return global.startsWith("gs.") && ALONE_CALLS.has(global) && usedOnlyToCall("gs");
+  }
+
+  // The records a write's references name (B-946 review round 1): the scan knows no reference's
+  // table, so a field a row names, or one it cannot read, refuses the script.
+  const reached = scanReferenceWrites({
+    masked: m,
+    strings,
+    joined: joinedLiterals(),
+    texts: templates.flatMap((t) => t.quasis.map((value) => ({ start: t.start, value }))),
+    hasWith,
+    decode: decodeEscapes,
+    skip,
+    back,
+    argumentEnd,
+  });
+  if (reached) {
+    const rows = new Map<string, { h: ReturnType<typeof neverFieldNameHits>[number]; fields: string[] }>();
+    for (const name of [...reached.fields, ...(reached.unread ? [undefined] : [])]) {
+      for (const h of neverFieldNameHits(name, REFERENCE_OPS, place)) {
+        const row = rows.get(h.row.rule) ?? { h, fields: [] };
+        if (name !== undefined) row.fields.push(name);
+        rows.set(h.row.rule, row);
+      }
+    }
+    for (const { h, fields } of rows.values()) hit(reached.at, h.row.rule, reached.what, neverReferenceEffect(h, fields));
+  }
+
+  // The operations of a key-management namespace (B-946): each use the scan does not read as one
+  // whose name holds none of the matcher's words (`new sn_kmf_ns.KMFCryptoOperation(m, 'LITERAL')`).
+  const keyManagement = scanKeyManagement({
+    masked: m,
+    strings,
+    joined: joinedLiterals(),
+    texts: templates.flatMap((t) => t.quasis.map((value) => ({ start: t.start, value }))),
+    isData: dataArgument,
+    decode: decodeEscapes,
+    skip,
+  });
+  for (const use of keyManagement.uses) hit(use.at, use.hit.row.rule, use.hit.pattern, neverNamespaceEffect(use.hit, use.how, use.read));
+
   // The name of a method of a call matcher on every receiver (`'setCurrentApplicationId'`), a whole
   // argument of a call other than a query, a string test, a record's getter or a `gs` log call:
   // handed to code that may read that member of what it is given and call it (FIX-112).
@@ -9470,6 +9530,8 @@ export function fallbackFindings(
     for (const [word, offset] of switchWords) {
       const switchHit = neverCallHit(undefined, word);
       if (switchHit) add(offset, switchHit.row.rule, `${word} (named)`, neverCallEffect(switchHit, "its name stands in the text, in some decoding"));
+      const namespace = keyManagement.named ? undefined : neverNamespaceHit(word);
+      if (namespace) add(offset, namespace.row.rule, word, neverNamespaceEffect(namespace, "where the scan cannot read the operation", false));
     }
     const named = neverNamesIn(wordTexts, place);
     for (const h of named.calls) {

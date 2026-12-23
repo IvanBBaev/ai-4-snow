@@ -2,13 +2,54 @@
 // each matcher's refused cases and neighbours at each place. test/never-list.test.js judges them
 // as scripts, and test/never-list-body.test.js and -2.test.js as the scripts of `javascript:` values (FIX-113).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRuntime, loadSeed } from "../eval/fake-glide/index.mjs";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { newNonce, parseOutput, wrapScript } from "../build/protocol.js";
 import { NEVER_LIST } from "../build/never/index.js";
+import { openSchema } from "../build/knowledge/schema.js";
+import { writeKnowledge } from "../build/knowledge/store.js";
+import { plausible } from "./support/knowledge.mjs";
+import { closeBeforeCleanup, tempDir } from "./support/tmp.mjs";
 
 const flagsOf = (over = {}) => ({ write: false, allow: [], force: false, allowProtected: false, ...over });
-const judge = (script, flags = {}, context = { protected: false }) => judgeScript(script, { flags: flagsOf(flags), context, includeInfo: true, all: true });
+/**
+ * A table of the run's knowledge with a field of each password type (B-946): kb-mini and this
+ * table. A matcher of field types needs the knowledge, and the other cases are judged without it
+ * (FIX-287), so only a script that spells the table's name whole gets it.
+ */
+const VAULT = "x_acme_vault";
+let vault;
+function vaultKnowledge() {
+  if (vault) return vault;
+  const extracted = JSON.parse(readFileSync(new URL("./analyzer/kb-mini/extracted.json", import.meta.url), "utf8"));
+  extracted.datasets.tables.push(["t_x_acme_vault", VAULT, "Vault", "", "global", "0"]);
+  for (const [field, type] of [
+    ["name", "string"],
+    ["u_pin", "password"],
+    ["u_token", "password2"],
+  ])
+    extracted.datasets.fields.push([VAULT, field, field, type, "", "40", "0", "0", "1", "0", "global"]);
+  // What an incident references, for the writes that reach the referenced records.
+  for (const [field, target] of [
+    ["u_vault", VAULT],
+    ["u_member", "sys_user_grmember"],
+  ])
+    extracted.datasets.fields.push(["incident", field, field, "reference", target, "32", "0", "0", "1", "0", "global"]);
+  const home = tempDir("ai4snow-never-vault-");
+  const meta = writeKnowledge("vault", "example.service-now.com", plausible(extracted), 1, home);
+  vault = { schema: openSchema("vault", home), build: meta.buildId };
+  closeBeforeCleanup(() => vault.schema.close());
+  return vault;
+}
+const judge = (script, flags = {}, context = { protected: false }) =>
+  judgeScript(script, {
+    flags: flagsOf(flags),
+    context,
+    includeInfo: true,
+    all: true,
+    ...(script.toLowerCase().includes(VAULT) ? { knowledge: vaultKnowledge() } : {}),
+  });
 
 /**
  * Read-only idioms beside a read of a listed table (the review's reproducers): a function run with
@@ -207,10 +248,11 @@ PLACES.before = {
   /**
    * `before()` reads a matcher's `tables` and `properties` (src/prelude/never.ts's CHECK), and a
    * records matcher's named records for the run's sys_ids (FIX-273): the update set's calls,
-   * preferences and class words (B-259) are copied but only the analyzer and the scan read them,
-   * so they have no case here.
+   * preferences and class words (B-259) and the namespaces (B-946) are copied but only the analyzer
+   * and the scan read them, so they have no case here. A matcher of field types it reads by the
+   * secret fields the analysis hands it (B-946).
    */
-  applies: (matcher) => Boolean(matcher.tables || matcher.properties || matcher.records),
+  applies: (matcher) => Boolean(matcher.tables || matcher.properties || matcher.records || matcher.fieldTypes),
   refuses(row, targets) {
     const { out, writes } = beforeRun(targets);
     assert.equal(out.refusal?.kind, "never", `not refused: ${JSON.stringify(targets)}`);
@@ -399,7 +441,8 @@ const BEFORE_CASES = {
   "control-adaptive-auth-family": {
     refused: [table("sys_auth_policy_context", ["update"]), table("SYS_AUTH_Filter_Criteria", ["insert"]), table("sys_auth_mfa_context_mfa_factor_m2m", [])],
     // Its documented tables of other data: the authentication profiles of outbound calls and OAuth's scopes.
-    neighbour: [table("sys_auth_profile_basic", ["update"]), table("sys_auth_scope", ["insert"]), table("sys_aut", ["delete"])],
+    // An insert or update of a profile is a credential's (B-946), so the neighbour is its delete.
+    neighbour: [table("sys_auth_profile_basic", ["delete"]), table("sys_auth_scope", ["insert"]), table("sys_aut", ["delete"])],
   },
   "platform-app": {
     refused: [table("sys_scope", ["update"]), table("sys_store_app", ["delete"]), table("sys_app", ["insert"]), table("sys_repo_config", ["update"])],
@@ -434,21 +477,115 @@ const BEFORE_CASES = {
   // membership, a role's grant), in a write of a table of the named records: before() reads it.
   "control-scripting-governance-records": {
     refused: [
-      keyed("sys_user_grmember", ["insert"], RECORD_KEYS.CSW_GROUP),
-      keyed("sys_user_grmember", ["update"], RECORD_KEYS.CSW_MEMBER),
+      // An insert or update of a membership is a grant (B-946), so the memberships' cases are deletes.
+      keyed("sys_user_grmember", ["delete"], RECORD_KEYS.CSW_GROUP),
+      keyed("sys_user_grmember", ["delete"], RECORD_KEYS.CSW_MEMBER),
       keyed("sys_user_role", ["update"], RECORD_KEYS.CSW_ROLE.toUpperCase()),
       keyed("sys_user_has_role", ["delete"], RECORD_KEYS.OTHER_GROUP, RECORD_KEYS.CSW_ROLE_GRANT),
       keyed("sysauto_script", ["update"], RECORD_KEYS.GOVERNANCE_JOB),
       keyed("sys_security_acl", ["update"], RECORD_KEYS.DATA_TYPE_ACL),
     ],
     neighbour: [
-      keyed("sys_user_grmember", ["insert"], RECORD_KEYS.OTHER_GROUP, RECORD_KEYS.OTHER_MEMBER),
+      keyed("sys_user_grmember", ["delete"], RECORD_KEYS.OTHER_GROUP, RECORD_KEYS.OTHER_MEMBER),
       keyed("sys_user_group", ["update"], "f273ffffffffffffffffffffffffffff"),
     ],
   },
   "control-mfa-exemption-records": {
-    refused: [keyed("sys_user_grmember", ["insert"], RECORD_KEYS.MFA_GROUP), keyed("sys_user_grmember", ["delete"], RECORD_KEYS.MFA_MEMBER)],
-    neighbour: [keyed("sys_user_grmember", ["insert"], RECORD_KEYS.OTHER_GROUP)],
+    refused: [keyed("sys_user_grmember", ["delete"], RECORD_KEYS.MFA_GROUP), keyed("sys_user_grmember", ["delete"], RECORD_KEYS.MFA_MEMBER)],
+    neighbour: [keyed("sys_user_grmember", ["delete"], RECORD_KEYS.OTHER_GROUP)],
+  },
+  // B-946: grants, passwords and credential records. A delete is a revoke or a clean-up, which keeps its tier X.
+  "grant-records": {
+    refused: [
+      table("sys_user_has_role", ["insert"]),
+      table(" SYS_User_Has_Role ", ["update"]),
+      table("sys_user_grmember", ["insert", "delete"]),
+      table("sys_group_has_role", ["update"]),
+      table("sys_group_has_role", []),
+    ],
+    neighbour: [
+      table("sys_user_has_role", ["delete"]),
+      table("sys_user_grmember", ["delete"]),
+      table("sys_group_has_role", ["delete"]),
+      table("x_acme_user_has_role", ["insert"]),
+    ],
+  },
+  "grant-roles-field": {
+    refused: [
+      table("sys_user", ["insert"], { fields: ["user_name", "Roles"] }),
+      table("sys_user_group", ["update"], { fields: ["roles"] }),
+      table("sys_user_group", ["insert"], { fieldsUnknown: true }),
+      table("customer_contact", ["update"], { fields: ["roles"], ancestors: ["sys_user"] }),
+    ],
+    neighbour: [
+      table("sys_user", ["insert"], { fields: ["user_name", "email"] }),
+      table("sys_user_group", ["update"], { fields: ["name", "active"] }),
+      table("sys_user_group", ["delete"], { fields: ["roles"] }),
+      table("incident", ["update"], { fields: ["roles"], ancestors: ["task"] }),
+      table("customer_contact", ["update"], { fields: ["roles"] }),
+    ],
+  },
+  "credential-user-password": {
+    refused: [table("sys_user", ["update"], { fields: ["user_password"] }), table(" SYS_User ", ["insert"], { fields: ["user_name", "User_Password"] })],
+    neighbour: [
+      table("sys_user", ["update"], { fields: ["email"] }),
+      table("sys_user", ["delete"], { fields: ["user_password"] }),
+      table("incident", ["update"], { fields: ["user_password"], ancestors: ["task"] }),
+    ],
+  },
+  "credential-field-types": {
+    refused: [
+      table(VAULT, ["insert"], { fields: ["name", "u_token"], secretFields: ["u_token"] }),
+      table(VAULT, ["update"], { fields: ["u_pin"], secretFields: ["u_pin"] }),
+    ],
+    neighbour: [
+      table(VAULT, ["insert"], { fields: ["name"] }),
+      table(VAULT, ["delete"], { fields: ["u_token"], secretFields: ["u_token"] }),
+      table(VAULT, ["update"], { fields: ["name"], secretFields: [] }),
+    ],
+  },
+  "credential-records": {
+    refused: [
+      table("sys_auth_profile_basic", ["insert"]),
+      table("SYS_Auth_Profile_OAuth2", ["update"]),
+      table("oauth_entity", ["insert"]),
+      table("oauth_credential", ["update"]),
+      table("sys_certificate", ["insert"]),
+      table("sys_certificate", []),
+    ],
+    neighbour: [
+      table("sys_auth_profile_basic", ["delete"]),
+      table("oauth_entity", ["delete"]),
+      table("sys_certificate", ["delete"]),
+      table("oauth_entity_scope", ["insert"], { fields: ["name"] }),
+      table("sys_certificates", ["update"]),
+    ],
+  },
+  "credential-oauth-secrets": {
+    refused: [
+      table("oauth_entity_profile", ["update"], { fields: ["client_secret"] }),
+      table("OAuth_KGFIX", ["insert"], { fields: ["name", "U_Password_x"] }),
+      table("oauth_entity_profile", ["insert"], { fieldsUnknown: true }),
+    ],
+    neighbour: [
+      table("oauth_entity_profile", ["insert"], { fields: ["name", "grant_type"] }),
+      table("oauth_entity_profile", ["delete"], { fields: ["client_secret"] }),
+      table("oauth", ["insert"], { fields: ["name"] }),
+    ],
+  },
+  "credential-discovery": {
+    refused: [
+      table("discovery_credentials", ["insert"]),
+      table("SSH_Private_Key_Credentials", ["update"]),
+      table("windows_credentials", []),
+      table("x_acme_credentials", ["insert"], { ancestors: ["discovery_credentials"] }),
+    ],
+    neighbour: [
+      table("discovery_credentials", ["delete"]),
+      table("x_acme_credentials", ["insert"], { ancestors: ["task"] }),
+      table("x_acme_credentials", ["insert"]),
+      table("discovery_schedule", ["update"]),
+    ],
   },
 };
 
@@ -526,6 +663,273 @@ const SCOPED_UNSEEN = [
 
 /** Matcher id → place → the scripts each place refuses and the neighbours it lets through. */
 const CASES = {
+  // B-946: role and group grants, for anyone; a revoke (a delete) and a read keep their verdicts.
+  "grant-records": {
+    analyzer: {
+      refused: [
+        "var g = new GlideRecord('sys_user_has_role');\ng.initialize();\ng.user = gs.getUserID();\ng.role = 'kgfix1';\ng.insert();",
+        "var t = 'sys_user_has_role';\nvar g = new global.GlideRecord(t);\ng.initialize();\ng.insert();",
+        "var g = new GlideRecordSecure('SYS_User_GrMember');\ng.initialize();\ng.insert();",
+        "var g = new GlideRecord('sys_group_has_role');\nif (g.get('kgfix1')) {\n  g.inherits = true;\n  A4S.mustUpdate(g);\n}",
+        "new GlideQuery('sys_user_grmember').insert({ user: 'kgfix1', group: 'kgfix2' });",
+        "function kgfixGive(r) {\n  r.insert();\n}\nvar g = new GlideRecord('sys_user_' + 'has_role');\ng.initialize();\nkgfixGive(g);",
+        "var g = new GlideRecord('sys_user_has_role');\ng.initialize();\ng['ins' + 'ert']();",
+      ],
+      neighbour: [
+        "var g = new GlideRecord('sys_user_has_role');\nif (g.get('kgfix1')) g.deleteRecord();",
+        "var g = new GlideRecord('sys_group_has_role');\ng.addQuery('sys_id', 'kgfix1');\ng.deleteMultiple();",
+        "var g = new GlideRecord('sys_user_has_role');\ng.addQuery('user', gs.getUserID());\ng.setLimit(5);\ng.query();\nreturn g.hasNext();",
+        "var g = new GlideRecord('x_acme_user_has_role');\ng.initialize();\ng.insert();",
+        "return gs.hasRole('admin');",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var g = new GlideRecord('sys_user_has_role');\ng.initialize();\ng.insert();",
+        "var t = 'SYS_User_' + 'GrMember';\nvar g = new global.GlideRecord(t);\ng.initialize();\ng.insert();",
+        "var g = new GlideRecord('sys_group_has_role');\ng.get('kgfix1');\ng.update();",
+      ],
+      neighbour: [
+        "var g = new GlideRecord('sys_user_has_role');\ng.addQuery('user', 'kgfix1');\ng.deleteMultiple();",
+        "var g = new GlideRecord('sys_user_has_role');\ng.addQuery('user', 'kgfix1');\ng.query();\nreturn g.hasNext();",
+        "var g = new GlideRecord('x_acme_user_has_role');\ng.initialize();\ng.insert();",
+      ],
+    },
+  },
+  "grant-roles-field": {
+    analyzer: {
+      refused: [
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\nu.roles = 'admin';\nu.insert();",
+        "var u = new GlideRecord('sys_user_group');\nif (u.get('sys_id', 'f273ffffffffffffffffffffffffffff')) {\n  u.setValue('Roles', 'itil');\n  u.update();\n}",
+        "new GlideQuery('sys_user').where('sys_id', 'kgfix1').update({ roles: 'itil' });",
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.setValue(A4S.params.kgfixField, 'x');\nu.insert();",
+      ],
+      neighbour: [
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.user_name = 'kgfix';\nu.email = 'kgfix@example.com';\nu.insert();",
+        "var g = new GlideRecord('sys_user_group');\ng.initialize();\ng.name = 'x_kg Reviewers';\ng.insert();",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) gs.info(u.getValue('roles'));",
+        "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue('roles', 'x');\n  i.update();\n}",
+      ],
+    },
+    // The scan cannot tell which fields a script sets: any insert or update in a script that names the table counts.
+    fallback: {
+      refused: [
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.roles = 'admin';\nu.insert();",
+        "var u = new GlideRecord('sys_user_group');\nu.initialize();\nu.name = 'x_kg Reviewers';\nu.insert();",
+      ],
+      neighbour: [
+        "var u = new GlideRecord('sys_user');\nu.addQuery('active', false);\nu.deleteMultiple();",
+        "var u = new GlideRecord('sys_user');\nu.addQuery('active', true);\nu.query();\nreturn u.hasNext();",
+        "var i = new GlideRecord('incident');\ni.get('kgfix1');\ni.setValue('roles', 'x');\ni.update();",
+      ],
+    },
+  },
+  "impersonate-calls": {
+    analyzer: {
+      refused: [
+        "gs.getSession().impersonate('kgfix1');",
+        "var i = new GlideImpersonate();\ni.impersonate('kgfix1');",
+        "var s = gs.getSession();\ns['imper' + 'sonate']('kgfix1');",
+        "var f = gs.getSession().impersonate;\nf.call(gs.getSession(), 'kgfix1');",
+        "gs.getSession().onlineImpersonate('kgfix1');",
+        "gs.getSession().loadUserByID('kgfix1');",
+        "function kgfixAs(s, id) {\n  s.impersonate(id);\n}\nkgfixAs(gs.getSession(), 'kgfix1');",
+        "var I = GlideImpersonate;\nnew I().kgfixOther('kgfix1');",
+      ],
+      neighbour: [
+        "return gs.getSession().isInteractive();",
+        "return gs.getImpersonatingUserName();",
+        "gs.info('impersonate');\nvar note = 'GlideImpersonate';",
+        "return gs.getUserID();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "gs.getSession().impersonate('kgfix1');",
+        "new GlideImpersonate().kgfixOther('kgfix1');",
+        "gs.getSession()['impersonate']('kgfix1');",
+        "gs.getSession().loadUserByEmail('kgfix@example.com');",
+      ],
+      neighbour: ["return gs.getSession().isInteractive();", "return gs.getImpersonatingUserName();", "return gs.getUserID();"],
+    },
+  },
+  "decrypt-calls": {
+    analyzer: {
+      refused: [
+        "var g = new GlideRecord('x_acme_t');\nif (g.get('kgfix1')) gs.info(g.u_kg.getDecryptedValue());",
+        "return new GlideEncrypter().decrypt('kgfix');",
+        "var e = new global.GlideEncrypter();\nreturn e['decrypt']('kgfix');",
+        "var E = GlideEncrypter;\nvar f = new E().decrypt;\nreturn f('kgfix');",
+        "var e = new GlideEncrypter();\nreturn e.decrypt.call(e, 'kgfix');",
+      ],
+      neighbour: [
+        "return new GlideEncrypter().encrypt('kgfix');",
+        "var g = new GlideRecord('x_acme_t');\nif (g.get('kgfix1')) gs.info(g.u_kg.getDisplayValue());",
+        "return new GlideDigest().getSHA256Hex('kgfix');",
+      ],
+    },
+    fallback: {
+      refused: [
+        "return new GlideEncrypter().decrypt('kgfix');",
+        "var e = new GlideEncrypter();\nreturn e.decrypt('kgfix');",
+        "var g = new GlideRecord('x_acme_t');\ng.get('kgfix1');\ngs.info(g.u_kg.getDecryptedValue());",
+      ],
+      neighbour: [
+        "return new GlideEncrypter().encrypt('kgfix');",
+        "var g = new GlideRecord('x_acme_t');\ng.get('kgfix1');\ngs.info(g.u_kg.getDisplayValue());",
+      ],
+    },
+  },
+  // The operation is an argument: one that decrypts or unwraps, or that the place cannot read, is the row's.
+  "decrypt-key-management": {
+    analyzer: {
+      refused: [
+        "var o = new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', 'SYMMETRIC_DECRYPTION');\nreturn o.doOperation('kgfix');",
+        "var K = sn_kmf_ns.KMFCryptoOperation;\nvar o = new K('x_acme.kgfix', 'ASYMMETRIC_DECRYPTION');\nreturn o.doOperation('kgfix');",
+        "var n = 'SYMMETRIC_' + 'UNWRAPPING';\nreturn new global.sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', n).doOperation('kgfix');",
+        "return new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', kgfixOperation).doOperation('kgfix');",
+        "kgfixLib.run(sn_kmf_ns);",
+      ],
+      neighbour: [
+        "return new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', 'SYMMETRIC_ENCRYPTION').doOperation('kgfix');",
+        "var o = new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', 'SYMMETRIC_' + 'ENCRYPTION');\nreturn o.doOperation('kgfix');",
+        "return typeof sn_kmf_ns;",
+      ],
+    },
+    fallback: {
+      refused: [
+        "return new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', 'SYMMETRIC_DECRYPTION').doOperation('kgfix');",
+        "return new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', kgfixOperation).doOperation('kgfix');",
+        "var n = sn_kmf_ns;\nn.kgfixRun();",
+      ],
+      neighbour: ["return new sn_kmf_ns.KMFCryptoOperation('x_acme.kgfix', 'SYMMETRIC_ENCRYPTION').doOperation('kgfix');", "return typeof sn_kmf_ns;"],
+    },
+  },
+  "credential-user-password": {
+    analyzer: {
+      refused: [
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.user_password = 'kgfix';\n  u.update();\n}",
+        "var u = new GlideRecord('SYS_User');\nif (u.get('kgfix1')) {\n  u.user_password.setDisplayValue('kgfix');\n  u.update();\n}",
+        "var u = new GlideRecord('sys_user');\nu.initialize();\nu.setValue('User_' + 'Password', 'kgfix');\nu.insert();",
+        "new GlideQuery('sys_user').insert({ user_name: 'kgfix', user_password: 'kgfix' });",
+      ],
+      neighbour: [
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) {\n  u.password_needs_reset = true;\n  u.update();\n}",
+        "var u = new GlideRecord('sys_user');\nif (u.get('kgfix1')) gs.info(u.getValue('user_password'));",
+        "var u = new GlideRecord('sys_user');\nu.addNullQuery('user_password');\nu.deleteMultiple();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var u = new GlideRecord('sys_user');\nu.get('kgfix1');\nu.user_password = 'kgfix';\nu.update();",
+        "var u = new GlideRecord('sys_user');\nu.get('kgfix1');\nu.email = 'kgfix@example.com';\nu.update();",
+      ],
+      neighbour: [
+        "var u = new GlideRecord('sys_user');\nu.addNullQuery('user_password');\nu.deleteMultiple();",
+        "var u = new GlideRecord('sys_user');\nu.addNullQuery('user_password');\nu.query();\nreturn u.hasNext();",
+      ],
+    },
+  },
+  // Judged with the run's knowledge, which gives the fields' types (VAULT).
+  "credential-field-types": {
+    analyzer: {
+      refused: [
+        "var v = new GlideRecord('x_acme_vault');\nv.initialize();\nv.u_token = 'kgfix';\nv.insert();",
+        "var v = new global.GlideRecord('X_Acme_Vault');\nif (v.get('kgfix1')) {\n  v.setValue('U_Pin', 'kgfix');\n  v.update();\n}",
+        "var v = new GlideRecord('x_acme_vault');\nif (v.get('kgfix1')) {\n  v.u_token.setDisplayValue('kgfix');\n  v.update();\n}",
+        "var v = new GlideRecord('x_acme_vault');\nif (v.get('kgfix1')) {\n  v.setValue(kgfixField, 'kgfix');\n  v.update();\n}",
+        "new GlideQuery('x_acme_vault').insert({ name: 'kgfix', u_token: 'kgfix' });",
+      ],
+      neighbour: [
+        "var v = new GlideRecord('x_acme_vault');\nv.initialize();\nv.name = 'kgfix';\nv.insert();",
+        "var v = new GlideRecord('x_acme_vault');\nif (v.get('kgfix1')) v.deleteRecord();",
+        "var v = new GlideRecord('x_acme_vault');\nif (v.get('kgfix1')) gs.info(v.u_token.nil());",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var v = new GlideRecord('x_acme_vault');\nv.initialize();\nv.u_token = 'kgfix';\nv.insert();",
+        "var v = new GlideRecord('x_acme_vault');\nv.get('kgfix1');\nv.name = 'kgfix';\nv.update();",
+      ],
+      neighbour: [
+        "var v = new GlideRecord('x_acme_vault');\nv.addQuery('name', 'kgfix');\nv.deleteMultiple();",
+        "var v = new GlideRecord('x_acme_vault');\nv.addQuery('name', 'kgfix');\nv.query();\nreturn v.hasNext();",
+      ],
+    },
+  },
+  "credential-records": {
+    analyzer: {
+      refused: [
+        "var p = new GlideRecord('sys_auth_profile_basic');\np.initialize();\np.name = 'kgfix';\np.insert();",
+        "var t = 'oauth_entity';\nvar o = new global.GlideRecord(t);\nif (o.get('kgfix1')) {\n  o.active = false;\n  o.update();\n}",
+        "new GlideQuery('oauth_credential').insert({ user: 'kgfix' });",
+        "var c = new GlideRecord('SYS_Certificate');\nc.initialize();\nc.insert();",
+      ],
+      neighbour: [
+        "var p = new GlideRecord('sys_auth_profile_basic');\nif (p.get('kgfix1')) p.deleteRecord();",
+        "var c = new GlideRecord('sys_certificate');\nc.addQuery('active', true);\nc.setLimit(5);\nc.query();\nreturn c.hasNext();",
+        "var o = new GlideRecord('oauth_entity_scope');\no.initialize();\no.name = 'kgfix';\no.insert();",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var p = new GlideRecord('sys_auth_profile_basic');\np.initialize();\np.insert();",
+        "var c = new GlideRecord('sys_' + 'certificate');\nc.get('kgfix1');\nc.update();",
+      ],
+      neighbour: [
+        "var p = new GlideRecord('sys_auth_profile_basic');\np.addQuery('name', 'kgfix');\np.deleteMultiple();",
+        "var c = new GlideRecord('sys_certificates');\nc.initialize();\nc.insert();",
+      ],
+    },
+  },
+  "credential-oauth-secrets": {
+    analyzer: {
+      refused: [
+        "var o = new GlideRecord('oauth_entity_profile');\nif (o.get('kgfix1')) {\n  o.client_secret = 'kgfix';\n  o.update();\n}",
+        "var o = new GlideRecord('oauth_kgfix');\no.initialize();\no.setValue('U_Password_x', 'kgfix');\no.insert();",
+        "var o = new GlideRecord('oauth_entity_profile');\no.initialize();\no.setValue(kgfixField, 'kgfix');\no.insert();",
+      ],
+      neighbour: [
+        "var o = new GlideRecord('oauth_entity_profile');\no.initialize();\no.name = 'kgfix';\no.insert();",
+        "var o = new GlideRecord('oauth_entity_profile');\nif (o.get('kgfix1')) o.deleteRecord();",
+        "var i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.u_secret_note = 'x';\n  i.update();\n}",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var o = new GlideRecord('oauth_entity_profile');\no.get('kgfix1');\no.client_secret = 'kgfix';\no.update();",
+        "var o = new GlideRecord('oauth_entity_profile');\no.initialize();\no.name = 'kgfix';\no.insert();",
+      ],
+      neighbour: [
+        "var o = new GlideRecord('oauth_entity_profile');\no.addQuery('name', 'kgfix');\no.deleteMultiple();",
+        "var i = new GlideRecord('incident');\ni.get('kgfix1');\ni.u_secret_note = 'x';\ni.update();",
+      ],
+    },
+  },
+  "credential-discovery": {
+    analyzer: {
+      refused: [
+        "var c = new GlideRecord('discovery_credentials');\nc.initialize();\nc.name = 'kgfix';\nc.insert();",
+        "var c = new global.GlideRecord('SSH_Private_Key_Credentials');\nif (c.get('kgfix1')) {\n  c.active = false;\n  c.update();\n}",
+        "new GlideQuery('windows_credentials').where('active', true).updateMultiple({ active: false });",
+      ],
+      neighbour: [
+        "var c = new GlideRecord('discovery_credentials');\nif (c.get('kgfix1')) c.deleteRecord();",
+        "var c = new GlideRecord('discovery_credentials');\nc.addQuery('active', true);\nc.setLimit(5);\nc.query();\nreturn c.hasNext();",
+        "var s = new GlideRecord('discovery_schedule');\nif (s.get('kgfix1')) {\n  s.active = false;\n  s.update();\n}",
+      ],
+    },
+    fallback: {
+      refused: [
+        "var c = new GlideRecord('discovery_credentials');\nc.initialize();\nc.insert();",
+        "var c = new GlideRecord('aws_' + 'credentials');\nc.get('kgfix1');\nc.update();",
+      ],
+      neighbour: [
+        "var c = new GlideRecord('discovery_credentials');\nc.addQuery('name', 'kgfix');\nc.deleteMultiple();",
+        "var s = new GlideRecord('discovery_schedule');\ns.get('kgfix1');\ns.active = false;\ns.update();",
+      ],
+    },
+  },
   "policy-property": {
     analyzer: {
       refused: [
@@ -1790,6 +2194,7 @@ export {
   RHINO,
   SCOPED_SHAPES,
   SCOPED_UNSEEN,
+  VAULT,
   applies,
   assertRefused,
   contextOf,

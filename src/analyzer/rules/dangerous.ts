@@ -207,7 +207,10 @@ function aliasGroups(scopes: ScopeAnalysis): Map<Binding, Set<Binding>> {
 
 const positionOf = (node: AnyNode): Position => ({ line: node.loc!.start.line, column: node.loc!.start.column + 1 });
 
-const memberName = (node: MemberExpression, ctx: WalkContext): string | undefined => memberNameOf(node, ctx.values);
+/** What the walk and its end both give: enough to judge a node by the script around it. */
+export type ScriptContext = Pick<WalkContext, "program" | "source" | "scopes" | "values">;
+
+const memberName = (node: MemberExpression, ctx: ScriptContext): string | undefined => memberNameOf(node, ctx.values);
 
 function sourceName(node: AnyNode): string {
   if (node.type === "Identifier") return node.name;
@@ -220,7 +223,7 @@ function sourceName(node: AnyNode): string {
 }
 
 /** False when the script has no `this` (the parser takes the word without escapes only) and no undeclared name of the global object. */
-const namesGlobalObject = (ctx: WalkContext): boolean =>
+const namesGlobalObject = (ctx: ScriptContext): boolean =>
   !ctx.source || ctx.source.text.includes("this") || ctx.scopes.unresolved.some((id) => GLOBAL_OBJECTS.has(id.name));
 
 /**
@@ -355,7 +358,7 @@ function onlyConstructed(binding: Binding, fn: AnyNode, trace: EscapeTrace): boo
 }
 
 /** A named function expression whose own name is used for anything but `new G(…)` can call itself plainly. */
-function innerNameEscapes(fn: AnyNode, ctx: WalkContext, trace: EscapeTrace): boolean {
+function innerNameEscapes(fn: AnyNode, ctx: ScriptContext, trace: EscapeTrace): boolean {
   if (fn.type !== "FunctionExpression" || !fn.id) return false;
   const binding = ctx.scopes.resolve(fn.id);
   if (!binding) return true;
@@ -378,7 +381,7 @@ function innerNameEscapes(fn: AnyNode, ctx: WalkContext, trace: EscapeTrace): bo
  * an object, `with`). Arrow functions take the `this` of the code around them. The names are
  * tracked script-wide and not per object, which is deliberately conservative.
  */
-function thisIsGlobal(chain: readonly AnyNode[], ctx: WalkContext, trace: EscapeTrace): boolean {
+function thisIsGlobal(chain: readonly AnyNode[], ctx: ScriptContext, trace: EscapeTrace): boolean {
   if (trace.untracked) return true;
   for (let i = chain.length - 1; i >= 0; i--) {
     const fn = chain[i]!;
@@ -407,7 +410,7 @@ function thisIsGlobal(chain: readonly AnyNode[], ctx: WalkContext, trace: Escape
 const SHARED_ALIASES = new WeakMap<AnyNode, GlobalAliases>();
 const SHARED_TRACES = new WeakMap<AnyNode, EscapeTrace>();
 
-const sharedAliases = (ctx: WalkContext): GlobalAliases => {
+const sharedAliases = (ctx: ScriptContext): GlobalAliases => {
   let aliases = SHARED_ALIASES.get(ctx.program);
   if (!aliases) {
     aliases = namesGlobalObject(ctx) ? globalAliases(ctx.program, ctx.scopes, GLOBAL_OBJECTS, (member) => memberName(member, ctx)) : NO_GLOBAL_ALIASES;
@@ -416,7 +419,7 @@ const sharedAliases = (ctx: WalkContext): GlobalAliases => {
   return aliases;
 };
 
-const sharedTrace = (ctx: WalkContext): EscapeTrace => {
+const sharedTrace = (ctx: ScriptContext): EscapeTrace => {
   let trace = SHARED_TRACES.get(ctx.program);
   if (!trace) {
     trace = traceEscapes(ctx.program, ctx.scopes, sharedAliases(ctx));
@@ -443,7 +446,7 @@ export function parentOf(node: AnyNode, ctx: WalkContext): AnyNode | undefined {
  * its own ancestors: an answer that does not wait for the walk to reach the node (B-259 review
  * round 6).
  */
-export function thisNodeMayBeGlobal(node: AnyNode, ctx: WalkContext): boolean {
+export function thisNodeMayBeGlobal(node: AnyNode, ctx: ScriptContext): boolean {
   const trace = sharedTrace(ctx);
   const chain: AnyNode[] = [];
   for (let parent = trace.parents.get(node); parent; parent = trace.parents.get(parent)) chain.push(parent);
@@ -467,7 +470,7 @@ export function thisNodeMayBeGlobalByFunction(node: AnyNode, ctx: WalkContext): 
  * A function or class of the script whose `prototype` stays its own: one definition, and no use
  * but `new X(…)` and `X.prototype.name`, so nothing assigns, aliases or hands out the prototype.
  */
-function ownsPrototype(object: AnyNode, ctx: WalkContext, trace: EscapeTrace): boolean {
+function ownsPrototype(object: AnyNode, ctx: ScriptContext, trace: EscapeTrace): boolean {
   if (object.type !== "Identifier") return false;
   const binding = ctx.scopes.resolve(object);
   const only = binding?.definitions.length === 1 ? binding.definitions[0] : undefined;
@@ -490,7 +493,7 @@ function ownsPrototype(object: AnyNode, ctx: WalkContext, trace: EscapeTrace): b
  * function builds. A `new` result is not fresh (a constructor can return the
  * global object), and neither is any other receiver.
  */
-function freshReceiver(object: AnyNode, outer: readonly AnyNode[], ctx: WalkContext, trace: EscapeTrace): boolean {
+function freshReceiver(object: AnyNode, outer: readonly AnyNode[], ctx: ScriptContext, trace: EscapeTrace): boolean {
   if (object.type === "ThisExpression") return !thisIsGlobal(outer, ctx, trace);
   if (object.type === "MemberExpression") return statedName(object) === "prototype" && ownsPrototype(object.object, ctx, trace);
   if (object.type !== "Identifier") return false;

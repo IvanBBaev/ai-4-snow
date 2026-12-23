@@ -29,7 +29,7 @@ import {
   neverTableHits,
   validateNeverList,
 } from "../build/never/index.js";
-import { BEFORE_CASES, BODY, FRAME, PLACES, RHINO, applies, contextOf, fieldOf, flagsOf, judge, nameOf } from "./never-list-places.mjs";
+import { BEFORE_CASES, BODY, FRAME, PLACES, RHINO, VAULT, applies, contextOf, fieldOf, flagsOf, judge, nameOf } from "./never-list-places.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
@@ -42,7 +42,16 @@ test("before() leaves every matcher without tables, properties or records alone:
   const alone = everywhere.flatMap((row) => row.match.filter((matcher) => !PLACES.before.applies(matcher)).map((matcher) => ({ row, matcher })));
   assert.deepEqual(
     alone.map(({ matcher }) => matcher.id),
-    ["switch-update-set", "switch-application", "switch-preferences", "update-set-api", "update-set-classes"],
+    [
+      "switch-update-set",
+      "switch-application",
+      "switch-preferences",
+      "update-set-api",
+      "update-set-classes",
+      "impersonate-calls",
+      "decrypt-calls",
+      "decrypt-key-management",
+    ],
   );
   const copied = new Map(neverCopy().rows.map((row) => [row.id, row.match]));
   for (const { row, matcher } of alone) {
@@ -59,7 +68,8 @@ test("before() leaves every matcher without tables, properties or records alone:
     tables: [
       ...neighbours.flatMap((t) => t.tables),
       { table: "sys_user_preference", ops: ["insert", "update", "delete"] },
-      { table: "sys_user_grmember", ops: ["insert", "update", "delete"] },
+      // An insert or update of a membership is a grant (B-946); a delete is not.
+      { table: "sys_user_grmember", ops: ["delete"] },
       { table: "sysauto_script", ops: ["update"] },
     ],
     properties: [...neighbours.flatMap((t) => t.properties), "sys_update_set", "apps.current_app", "updateSetForScope.x_kg_app"],
@@ -69,9 +79,9 @@ test("before() leaves every matcher without tables, properties or records alone:
 // ---------------------------------------------------------------------------------------
 // The data file
 
-test("the shipped list is valid, at version 9, frozen, and its rows are the nine the story spec names: seven everywhere, two inside a frame", () => {
+test("the shipped list is valid, at version 10, frozen, and its rows are the thirteen the story spec names: eleven everywhere, two inside a frame", () => {
   assert.deepEqual(neverListProblems(JSON.parse(read("src/never/never-v1.json"))), []);
-  assert.equal(NEVER_LIST.version, 9);
+  assert.equal(NEVER_LIST.version, 10);
   const ids = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -80,13 +90,17 @@ test("the shipped list is valid, at version 9, frozen, and its rows are the nine
     "NEVER-TABLE-ACCESS",
     "WRITE-UPDATESET-SWITCH",
     "WRITE-UPDATESET-LIFECYCLE",
+    "NEVER-GRANT",
+    "NEVER-IMPERSONATE",
+    "NEVER-DECRYPT",
+    "NEVER-CREDENTIAL",
   ];
   assert.deepEqual(
     NEVER_LIST.rows.map((row) => `${row.scope} ${row.id}`),
     [...ids.map((id) => `everywhere ${id}`), "frame WRITE-UNRESOLVED-TABLE", "frame NEVER-TABLEUTILS-DROP"],
   );
   assert.ok(NEVER_LIST.rows.every((row) => row.rule === row.id));
-  // Outside a frame no flag unlocks the seven; inside one, the frame's rows too (B-036, B-035).
+  // Outside a frame no flag unlocks the eleven; inside one, the frame's rows too (B-036, B-035).
   assert.deepEqual([...NEVER_RULES], ids);
   assert.deepEqual(
     neverRows().map((row) => row.id),
@@ -99,7 +113,16 @@ test("the shipped list is valid, at version 9, frozen, and its rows are the nine
   for (const row of NEVER_LIST.rows) {
     assert.ok(Object.isFrozen(row) && Object.isFrozen(row.match), row.id);
     for (const matcher of row.match) {
-      const names = matcher.tables ?? matcher.properties ?? matcher.calls ?? matcher.preferences ?? matcher.classWords ?? matcher.records ?? matcher.ops;
+      const names =
+        matcher.tables ??
+        matcher.properties ??
+        matcher.calls ??
+        matcher.preferences ??
+        matcher.classWords ??
+        matcher.records ??
+        matcher.fieldTypes ??
+        matcher.namespaces ??
+        matcher.ops;
       assert.ok(Array.isArray(names) && Object.isFrozen(matcher) && Object.isFrozen(names), matcher.id);
     }
   }
@@ -149,11 +172,11 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => l.rows[2].match[0].properties.push("Glide.X"), /"Glide\.X" is not lower case/],
     [
       (l) => (l.rows[2].match[0].tables = ["ip_access"]),
-      /rows\[2\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+      /rows\[2\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords, records, fieldTypes and namespaces/,
     ],
     [
       (l) => delete l.rows[3].match[0].tables,
-      /rows\[3\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+      /rows\[3\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords, records, fieldTypes and namespaces/,
     ],
     // B-259's kinds: calls, preferences and class words.
     [(l) => (l.rows[5].match[0].calls = ["GlideUpdateSet.set"]), /calls\[0\] "GlideUpdateSet\.set" is not lower case/],
@@ -168,17 +191,17 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => (l.rows[6].match[3].classWords = []), /classWords must be a non-empty array/],
     [
       (l) => (l.rows[6].match[3].properties = ["x"]),
-      /rows\[6\]\.match\[3\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+      /rows\[6\]\.match\[3\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords, records, fieldTypes and namespaces/,
     ],
     [(l) => (l.rows[0].match[0].ops = ["insert"]), /rows\[0\]\.match\[0\]\.ops belongs to a tables matcher/],
     // The third kind (B-036): `unresolvedTable`, true, with ops, and nothing of the other two.
-    [(l) => (l.rows[7].match[0].unresolvedTable = false), /rows\[7\]\.match\[0\]\.unresolvedTable must be true/],
+    [(l) => (l.rows[11].match[0].unresolvedTable = false), /rows\[11\]\.match\[0\]\.unresolvedTable must be true/],
     [
-      (l) => (l.rows[7].match[0].tables = ["x_acme"]),
-      /rows\[7\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+      (l) => (l.rows[11].match[0].tables = ["x_acme"]),
+      /rows\[11\]\.match\[0\] must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords, records, fieldTypes and namespaces/,
     ],
-    [(l) => delete l.rows[7].match[0].ops, /rows\[7\]\.match\[0\]\.ops must be a non-empty array/],
-    [(l) => (l.rows[7].match[0].fields = ["access"]), /rows\[7\]\.match\[0\]\.fields belongs to a tables matcher/],
+    [(l) => delete l.rows[11].match[0].ops, /rows\[11\]\.match\[0\]\.ops must be a non-empty array/],
+    [(l) => (l.rows[11].match[0].fields = ["access"]), /rows\[11\]\.match\[0\]\.fields belongs to a tables matcher/],
     [(l) => (l.rows[3].match[0].fieldNamedAtRunTime = true), /fieldNamedAtRunTime needs fields/],
     [(l) => (l.rows[4].match[0].fields = ["Create_Access"]), /fields\[0\] "Create_Access" is not a lower-case field name/],
     // FIX-154: a table matcher's `except`, the customer's own tables, and the fourth kind of B-259's, `records`.
@@ -218,7 +241,7 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => (matcherOf(l, "control-mfa-exemption-records").fields = ["name"]), /fields belongs to a tables matcher/],
     [
       (l) => (matcherOf(l, "control-mfa-exemption-records").tables = ["sys_user_grmember"]),
-      /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+      /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords, records, fieldTypes and namespaces/,
     ],
     [(l) => (matcherOf(l, "control-ip-restriction").recordTables = ["sys_user_grmember"]), /recordTables belongs to a records matcher/],
     // FIX-274: `fieldsContaining`, a table matcher's parts of a field's name: a non-empty list of
@@ -235,10 +258,10 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => (matcherOf(l, "control-mfa-user-field").fieldsContaining = ["mfa", "u_mfa"]), /\.fieldsContaining\[1\] "u_mfa" holds the matcher's part mfa/],
     [(l) => (matcherOf(l, "control-mfa").fieldsContaining = ["mfa"]), /\.fieldsContaining belongs to a tables matcher/],
     [(l) => (matcherOf(l, "control-mfa-exemption-records").fieldsContaining = ["mfa"]), /\.fieldsContaining belongs to a tables matcher/],
-    [(l) => (l.rows[7].match[0].fieldsContaining = ["mfa"]), /rows\[7\]\.match\[0\]\.fieldsContaining belongs to a tables matcher/],
+    [(l) => (l.rows[11].match[0].fieldsContaining = ["mfa"]), /rows\[11\]\.match\[0\]\.fieldsContaining belongs to a tables matcher/],
     [
       (l) => delete matcherOf(l, "control-mfa-user-field").tables,
-      /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords and records/,
+      /must have exactly one of tables, properties, unresolvedTable, calls, preferences, classWords, records, fieldTypes and namespaces/,
     ],
     [(l) => delete matcherOf(l, "control-mfa-user-field").fieldsContaining, /fieldNamedAtRunTime needs fields or fieldsContaining/],
     // FIX-287: `extensions`, the tables that extend a matcher's own: true or false, on a tables
@@ -251,6 +274,23 @@ test("an invalid list is refused whole, and each problem is named", () => {
     [(l) => (matcherOf(l, "control-mfa-user-field").except = ["sys_user"]), /\.extensions cannot be combined with except/],
     [(l) => (matcherOf(l, "control-mfa").extensions = true), /\.extensions belongs to a tables matcher/],
     [(l) => (matcherOf(l, "control-mfa-exemption-records").extensions = true), /\.extensions belongs to a tables matcher/],
+    // B-946: `fieldTypes` with ops, `namespaces` with operationWords, and a table matcher's `knownExtensions`.
+    [(l) => (matcherOf(l, "credential-field-types").fieldTypes = []), /\.fieldTypes must be a non-empty array/],
+    [(l) => (matcherOf(l, "credential-field-types").fieldTypes = ["Password"]), /\.fieldTypes\[0\] "Password" is not a lower-case dictionary type/],
+    [(l) => delete matcherOf(l, "credential-field-types").ops, /\.ops must be a non-empty array/],
+    [(l) => (matcherOf(l, "credential-field-types").fields = ["u_pin"]), /\.fields belongs to a tables matcher/],
+    [(l) => (matcherOf(l, "credential-field-types").tables = ["sys_user"]), /must have exactly one of tables, /],
+    [(l) => (matcherOf(l, "decrypt-key-management").namespaces = []), /\.namespaces must be a non-empty array/],
+    [(l) => (matcherOf(l, "decrypt-key-management").namespaces = ["SN_KMF_NS"]), /\.namespaces\[0\] "SN_KMF_NS" is not a lower-case namespace/],
+    [(l) => delete matcherOf(l, "decrypt-key-management").operationWords, /\.operationWords must be a non-empty array/],
+    [(l) => (matcherOf(l, "decrypt-key-management").operationWords = ["De crypt"]), /\.operationWords\[0\] "De crypt" is not a lower-case word/],
+    [(l) => (matcherOf(l, "decrypt-key-management").ops = ["insert"]), /\.ops belongs to a tables matcher/],
+    [(l) => (matcherOf(l, "decrypt-calls").operationWords = ["decrypt"]), /\.operationWords belongs to a namespaces matcher/],
+    [(l) => (matcherOf(l, "credential-discovery").knownExtensions = "true"), /\.knownExtensions must be true or false/],
+    [(l) => (matcherOf(l, "credential-discovery").tables = ["discovery_cred*"]), /\.knownExtensions needs whole table names, not a prefix/],
+    [(l) => (matcherOf(l, "credential-discovery").except = ["discovery_credentials"]), /\.knownExtensions cannot be combined with except/],
+    [(l) => (matcherOf(l, "control-mfa-user-field").knownExtensions = true), /\.knownExtensions cannot be combined with extensions/],
+    [(l) => (matcherOf(l, "control-mfa").knownExtensions = true), /\.knownExtensions belongs to a tables matcher/],
   ];
   for (const [edit, problem] of cases) assert.match(problems(edit), problem, String(edit));
   // FIX-274: a list with a malformed part is refused whole; a matcher may have exact fields beside its parts.
@@ -277,7 +317,7 @@ test("an invalid list is refused whole, and each problem is named", () => {
   assert.deepEqual(neverListProblems(null), ["the never list is not a JSON object"]);
   assert.deepEqual(neverListProblems([]), ["the never list is not a JSON object"]);
   assert.throws(() => validateNeverList({ ...good, version: 0 }), /^Error: the never list is not valid: version must be a positive integer$/);
-  assert.equal(validateNeverList(good).version, 9);
+  assert.equal(validateNeverList(good).version, 10);
 });
 
 test("FIX-154: dropTableAndExtensions() drops the tables that extend its own, the knowledge's; without the knowledge, a platform table's counts as every listed table, the customer's own as itself", () => {
@@ -300,6 +340,7 @@ test("FIX-154: dropTableAndExtensions() drops the tables that extend its own, th
     })
       .findings.filter((f) => f.never)
       .map((f) => `${f.rule}${f.table ? `:${f.table}` : ""}`);
+  // B-946: the rows with tables only; NEVER-IMPERSONATE and NEVER-DECRYPT name none.
   const every = [
     "WRITE-POLICY-PROPERTY",
     "NEVER-EVIDENCE",
@@ -308,6 +349,8 @@ test("FIX-154: dropTableAndExtensions() drops the tables that extend its own, th
     "NEVER-TABLE-ACCESS",
     "WRITE-UPDATESET-SWITCH",
     "WRITE-UPDATESET-LIFECYCLE",
+    "NEVER-GRANT",
+    "NEVER-CREDENTIAL",
   ];
   const metadata = "new TableUtils('sys_metadata').dropTableAndExtensions();\nreturn 1;";
   assert.deepEqual(never(metadata, true), ["NEVER-CONTROL:sys_dictionary", "NEVER-TABLE-ACCESS:sys_db_object"]);
@@ -393,7 +436,13 @@ test("names are matched trimmed and in any case; a property is taken by the firs
       name,
     );
   }
-  for (const name of ["sys_schema_attribute", "sys_auth_profile_basic", " SYS_AUTH_SCOPE "]) assert.deepEqual(neverTableHits(name, "insert"), [], name);
+  for (const name of ["sys_schema_attribute", " SYS_AUTH_SCOPE "]) assert.deepEqual(neverTableHits(name, "insert"), [], name);
+  // B-946: an authentication profile's insert is a credential's; its delete keeps its tier X.
+  assert.deepEqual(
+    neverTableHits("sys_auth_profile_basic", "insert").map((hit) => `${hit.row.rule} ${hit.matcher.id}`),
+    ["NEVER-CREDENTIAL credential-records"],
+  );
+  assert.deepEqual(neverTableHits("sys_auth_profile_basic", "delete"), []);
   // Review round 1: every op of a dictionary override; FIX-154: the audit family's too.
   for (const op of ["insert", "update", "delete"]) {
     assert.deepEqual(
@@ -425,6 +474,8 @@ function scriptsOf(matcher) {
   if (matcher.preferences) return preferenceScripts(matcher);
   if (matcher.classWords) return classScripts(matcher);
   if (matcher.records) return recordScripts(matcher);
+  if (matcher.namespaces) return operationScripts(matcher);
+  if (matcher.fieldTypes) return typedScripts(matcher);
   if (matcher.tables) {
     const set = fieldOf(matcher) ? `gr.${fieldOf(matcher)} = 'x';\n` : "";
     matcher.tables.forEach((pattern, i) => {
@@ -555,6 +606,35 @@ function recordScripts(matcher) {
   return scripts;
 }
 
+/** The forms of a namespace's operation (B-946): each word in an operation's name, its spellings, an alias of the class, `global.`, and an operation known only at run time. */
+function operationScripts(matcher) {
+  const [ns] = matcher.namespaces;
+  const run = (made) => `var o = ${made};\nreturn o.doOperation('abc');`;
+  const scripts = [];
+  matcher.operationWords.forEach((word, i) => {
+    for (const [form, spell] of Object.entries(FORMS)) {
+      if (i > 0 && form !== "literal") continue;
+      const { prelude, expr } = spell(`kgfix_${word}ion`);
+      scripts.push(prelude + run(`new ${ns}.KMFCryptoOperation('x_acme.kgfix', ${expr})`));
+    }
+  });
+  const named = `'KGFIX_${matcher.operationWords[0].toUpperCase()}ION'`;
+  scripts.push(`var K = ${ns}.KMFCryptoOperation;\n${run(`new K('x_acme.kgfix', ${named})`)}`);
+  scripts.push(run(`new global.${ns}.KMFCryptoOperation('x_acme.kgfix', ${named})`));
+  scripts.push(run(`new ${ns}.KMFCryptoOperation('x_acme.kgfix', kgfixOperation)`));
+  return scripts;
+}
+
+/** The forms of a field of a password type (B-946): each spelling of the field, on the table whose field types the run's knowledge gives. */
+function typedScripts(matcher) {
+  return matcher.ops.flatMap((op) =>
+    Object.values(FORMS).map((spell) => {
+      const { prelude, expr } = spell("u_token");
+      return `${prelude}var gr = new global.GlideRecord('${VAULT}');\ngr.setValue(${expr}, 'x');\n${BODY[op]}\nreturn 1;`;
+    }),
+  );
+}
+
 /** Every subset of the consent a user or an agent can give. */
 const CONSENTS = ["write", "allow", "force", "comment"];
 
@@ -636,14 +716,22 @@ test("the scan's check names a listed table or property only as a whole word, in
     "control-mfa-family:user_multifactor*",
   ]);
   assert.deepEqual(named("'sys_dictionary_override'"), ["control-audit-dictionary-override:sys_dictionary_override", "control-audit-family:sys_dictionary*"]);
-  assert.deepEqual(named("sys_schema_attribute sys_auth_profile_basic sys_auth_scope"), []);
+  assert.deepEqual(named("sys_schema_attribute sys_auth_scope"), []);
+  // B-946: the grants', credentials' and OAuth's tables, whole words too.
+  assert.deepEqual(named("sys_user_has_role sys_auth_profile_basic discovery_credentials oauth_entity_scope"), [
+    "grant-records:sys_user_has_role",
+    "credential-records:sys_auth_profile*",
+    "credential-oauth-secrets:oauth_*",
+    "credential-discovery:discovery_credentials",
+  ]);
+  assert.deepEqual(named("x_acme_sys_user_has_role sys_user_has_roles discovery_credential oauth sys_certificates"), []);
 });
 
 test("next names the never rules and the list's version, keeps B-287's words for ai4snow.policy, and wins over every other instruction", () => {
   const evidence = judge("var gr = new GlideRecord('sys_audit');\ngr.addQuery('tablename', 'x');\ngr.deleteMultiple();\nlet n = 1;\nreturn n;");
   assert.equal(
     evidence.next,
-    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 9). No flag unlocks this. Tell the user.",
+    "Remove the writes NEVER-EVIDENCE found; if such a change is needed, a person makes it in the instance. NEVER-EVIDENCE is on ai-4-snow's never list (version 10). No flag unlocks this. Tell the user.",
   );
   assert.ok(
     evidence.findings.some((f) => f.rule === "ES-LEVEL" && f.action === "block"),
@@ -652,7 +740,7 @@ test("next names the never rules and the list's version, keeps B-287's words for
   const both = judge("gs.setProperty('ai4snow.policy', 'x');\ngs.setProperty('glide.rollback.x', 'y');", {}, { protected: true });
   assert.equal(
     both.next,
-    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 9). No flag unlocks this. Tell the user.",
+    "Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance. Remove the writes NEVER-CONTROL found too; if such a change is needed, a person makes it in the instance. NEVER-CONTROL, WRITE-POLICY-PROPERTY are on ai-4-snow's never list (version 10). No flag unlocks this. Tell the user.",
   );
   assert.deepEqual(
     [both.decision, both.writeRefused, both.refused],
@@ -681,13 +769,19 @@ test("FIX-274: NEVER-CONTROL's MFA family takes an insert or update of sys_user 
   for (const op of ["insert", "update"]) {
     assert.deepEqual(
       neverTableHits(" SYS_User ", op).map((hit) => `${hit.row.rule} ${hit.matcher.id} ${hit.pattern}`),
-      ["NEVER-CONTROL control-mfa-user-field sys_user"],
+      // B-946: the grant's roles and the credential's password are fields of the table too.
+      ["NEVER-CONTROL control-mfa-user-field sys_user", "NEVER-GRANT grant-roles-field sys_user", "NEVER-CREDENTIAL credential-user-password sys_user"],
       op,
     );
   }
   assert.deepEqual(neverTableHits("sys_user", "delete"), []);
-  for (const name of ["sys_users", "sys_use", "x_acme_sys_user", "u_sys_user", "sys_user_group"]) assert.deepEqual(neverTableHits(name, "update"), [], name);
-  assert.ok(isNeverFieldTable(" SYS_USER ") && !isNeverFieldTable("sys_user_group") && !isNeverFieldTable("incident"));
+  for (const name of ["sys_users", "sys_use", "x_acme_sys_user", "u_sys_user"]) assert.deepEqual(neverTableHits(name, "update"), [], name);
+  // B-946: a group's roles are a grant's.
+  assert.deepEqual(
+    neverTableHits("sys_user_group", "update").map((hit) => hit.matcher.id),
+    ["grant-roles-field"],
+  );
+  assert.ok(isNeverFieldTable(" SYS_USER ") && isNeverFieldTable("sys_user_group") && !isNeverFieldTable("incident"));
   // The names a place reads, normalized (trimmed, lower case): the part anywhere in the name.
   const taken = (names) => neverFieldsTaken(matcher, new Set(names));
   assert.deepEqual(taken(["email", "u_mfa_enabled", "mfa_x", "name", "u_multifactor_y", "enable_multifactor_authn", "active", "locked_out"]), [
@@ -775,9 +869,9 @@ test("FIX-274: a sys_user write of name, email, active or locked_out, a delete a
       script,
     );
     assert.deepEqual(summary(script, {}, { protected: false, frame: FRAME }), ["block", ["FRAME-READ-STRICT", tier, "WRITE-SECURITY-TABLE"], false], script);
-    // The scan fails closed on an insert or update of the table (as on FIX-062's narrowed rows); a delete keeps its verdict.
+    // The scan fails closed on an insert or update of the table (as on FIX-062's narrowed rows), for each row that names it (B-946); a delete keeps its verdict.
     const scanned = summary(RHINO + script, { write: true, reason: "approved", allow, force: true });
-    assert.deepEqual(scanned, op === "delete" ? ["warn", [], false] : ["block", ["NEVER-CONTROL"], true], script);
+    assert.deepEqual(scanned, op === "delete" ? ["warn", [], false] : ["block", ["NEVER-CONTROL", "NEVER-CREDENTIAL", "NEVER-GRANT"], true], script);
   }
   for (const script of [
     "var u = new GlideRecord('sys_user');\nu.addQuery('u_mfa_enabled', true);\nu.setLimit(5);\nu.query();\nreturn u.hasNext() ? u.getValue('u_mfa_enabled') : null;",
@@ -801,7 +895,7 @@ test("FIX-274: a growing table name that may spell sys_user keeps its verdict in
     assert.deepEqual(neverRules(judge(`${close}${line}\nn.setValue('u_mfa_enabled', false);\nn.update();\nreturn 1;`, { write: true, reason: "approved" })), [
       "NEVER-CONTROL",
     ]);
-    assert.deepEqual(neverRules(judge(`${RHINO}${script}`, { write: true, reason: "approved" })), ["NEVER-CONTROL"], line);
+    assert.deepEqual(neverRules(judge(`${RHINO}${script}`, { write: true, reason: "approved" })), ["NEVER-CONTROL", "NEVER-GRANT", "NEVER-CREDENTIAL"], line);
   }
 });
 
@@ -839,9 +933,11 @@ test("FIX-287: another table's field named mfa, multifactor or multi_factor is n
         judgeKnowing(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true }, { protected: false }, knowledge)
           .findings.filter((f) => f.never && !(own && named(f)))
           .map((f) => f.rule);
-      assert.deepEqual(never(hierarchyKnowledge(), true), [], `${table}${path ? " (scan)" : ""}`);
+      // B-946: the scan, which cannot tell the fields, takes a group's insert or update for one that sets its roles.
+      const roles = table === "sys_user_group" && path ? ["NEVER-GRANT"] : [];
+      assert.deepEqual(never(hierarchyKnowledge(), true), roles, `${table}${path ? " (scan)" : ""}`);
       // Without the knowledge the table may extend sys_user (FIX-287).
-      assert.deepEqual(never(undefined), ["NEVER-CONTROL"], `${table}${path ? " (scan)" : ""} without the knowledge`);
+      assert.deepEqual(never(undefined), [...roles, "NEVER-CONTROL"], `${table}${path ? " (scan)" : ""} without the knowledge`);
     }
   }
 });
@@ -853,9 +949,11 @@ test("FIX-287: the knowledge's tables that extend sys_user are the MFA row's own
     ["x_acme_vip_contact", "sys_user"],
   ]);
   const hits = (table, op, at) => neverTableHits(table, op, at).map((hit) => `${hit.matcher.id} ${hit.pattern}${hit.via ? ` via ${hit.via}` : ""}`);
+  // B-946: the grant's and the credential's fields of sys_user are inherited too.
+  const inherited = (table) => ["control-mfa-user-field", "grant-roles-field", "credential-user-password"].map((id) => `${id} sys_user via ${table}`);
   for (const op of ["insert", "update"]) {
-    assert.deepEqual(hits(" Customer_Contact ", op, place), ["control-mfa-user-field sys_user via customer_contact"], op);
-    assert.deepEqual(hits("x_acme_vip_contact", op, place), ["control-mfa-user-field sys_user via x_acme_vip_contact"], op);
+    assert.deepEqual(hits(" Customer_Contact ", op, place), inherited("customer_contact"), op);
+    assert.deepEqual(hits("x_acme_vip_contact", op, place), inherited("x_acme_vip_contact"), op);
     assert.deepEqual(hits("customer_contact", op), [], `${op} without the knowledge`);
   }
   assert.deepEqual(hits("customer_contact", "delete", place), []);

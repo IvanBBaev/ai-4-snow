@@ -104,6 +104,22 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   its first page, with both numbers: rows were deleted during the read, or the read is incomplete.
   A dataset without a count gets no warning: one read in every domain, or one that could not be
   counted (B-328).
+- The never list (version 10) refuses role and group grants, impersonation, decryption and writes of passwords and
+  credential records on every profile, before any request, with no flag that unlocks them (B-946; OD-42 D6): `NEVER-GRANT`
+  (an insert or update of `sys_user_has_role`, `sys_user_grmember` or `sys_group_has_role`, the run's own account included,
+  and of the `roles` field of a user or a group), `NEVER-IMPERSONATE`, `NEVER-DECRYPT` (`getDecryptedValue`,
+  `GlideEncrypter.decrypt`, a key-management operation that decrypts or cannot be read) and `NEVER-CREDENTIAL`
+  (`sys_user.user_password`, a field the knowledge types `password` or `password2`, `sys_auth_profile*`, OAuth secrets,
+  `discovery_credentials` and its types, `sys_certificate`). **Breaking:** `--allow WRITE-SECURITY-TABLE`,
+  `SEC-IMPERSONATE`, `SEC-DECRYPT` and `DATA-CREDENTIAL-TABLE` no longer send these; `next` says a person does it in
+  the instance's UI. Deletes, a user created without roles, encryption calls and reads of secret fields keep their rules.
+  A script that does not parse and inserts or updates is refused too while it names one of these tables, for a read as
+  well: `sys_user_has_role`, `sys_user_grmember`, `sys_group_has_role`, `sys_user`, `sys_user_group`, `sys_auth_profile*`,
+  `oauth_*`, `sys_certificate`, `discovery_credentials` and the credential types the list names, and with the
+  instance's knowledge any table with a password field and any that extends `sys_user`, `sys_user_group` or
+  `discovery_credentials`. A field set through a reference before `updateWithReferences()` or `insertWithReferences()`
+  counts as one of the referenced record. A password field other than `sys_user.user_password` is known by its type only
+  with that knowledge.
 - `discover --incremental` reads again in full, in the same discover, only a merged dataset whose rows
   do not match the instance's count (rows were deleted, or loaded with older timestamps) or that could
   not be counted; it used to read everything. `refresh.fallback`, in the output and in `meta.json`,

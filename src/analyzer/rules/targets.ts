@@ -14,7 +14,8 @@
 // cannot name (FIX-154). With the run's knowledge, a table that extends the MFA row's `sys_user`
 // is such a table too, and a target carries its ancestors where they decide what `before()` does
 // with the row's parts: a table that extends one, or one that sets a field whose name holds a part
-// (FIX-287); a target without them is one whose hierarchy the run does not know.
+// (FIX-287); a target without them is one whose hierarchy the run does not know. It also carries the
+// fields of a password or secret type the run may set there, by the run's knowledge (B-946).
 
 import type { AnyNode, AssignmentExpression, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import { effectsAt, stripGlobal } from "../api.js";
@@ -49,6 +50,8 @@ interface TableTargets {
   fieldsUnknown: boolean;
   /** The table's ancestors, by the run's knowledge, where they decide `before()`'s hierarchy rule (FIX-287). */
   ancestors?: string[];
+  /** The fields the run may set there whose dictionary type is one of the never list's `fieldTypes`, by the run's knowledge (B-946). */
+  secretFields?: string[];
 }
 
 /** The targets of two pieces of code as one: the script's and those of its `javascript:` values' scripts (FIX-113). */
@@ -61,6 +64,7 @@ export function mergeTargets(a: WriteTargets | undefined, b: WriteTargets | unde
     for (const field of target.fields ?? []) entry.fields.add(field);
     entry.fieldsUnknown ||= target.fieldsUnknown === true;
     if (target.ancestors) entry.ancestors = target.ancestors;
+    if (target.secretFields) entry.secretFields = [...new Set([...(entry.secretFields ?? []), ...target.secretFields])].sort();
     tables.set(target.table, entry);
   }
   return {
@@ -77,6 +81,7 @@ const targetOf = (table: string, entry: TableTargets): WriteTargets["tables"][nu
   ...(entry.fields.size > 0 ? { fields: [...entry.fields].sort() } : {}),
   ...(entry.fieldsUnknown ? { fieldsUnknown: true as const } : {}),
   ...(entry.ancestors ? { ancestors: entry.ancestors } : {}),
+  ...(entry.secretFields ? { secretFields: entry.secretFields } : {}),
 });
 
 /** The literal write targets of a script, as one rule of the shared walk; `knowledge`: the run's, for the instance's table hierarchy (FIX-287). */
@@ -280,6 +285,11 @@ export function targetsRule(sink: TargetsSink, knowledge?: AnalyzerKnowledge): W
     },
     finish() {
       const never = sink.neverFields;
+      // The records a write's references name are written too (B-946 review round 1).
+      for (const [table, fields] of sink.neverReferenced ?? []) {
+        addOps([table], ["insert", "update"]);
+        for (const field of fields) addField([table], field);
+      }
       for (const [table, entry] of tables) {
         if (entry.ops.size === 0) continue;
         // The ancestors of a table the knowledge has extend the MFA row's, or one that sets a field whose name holds a part (FIX-287).
@@ -291,6 +301,9 @@ export function targetsRule(sink: TargetsSink, knowledge?: AnalyzerKnowledge): W
         for (const name of never?.names() ?? []) entry.fields.add(name);
         // Without the never rule's fields, any field may be set: fail closed.
         if (!never || never.unnamed()) entry.fieldsUnknown = true;
+        // The instance's field types are the run's knowledge's: before() cannot tell them itself (B-946).
+        const secret = (place.typed?.(table) ?? []).flatMap((hit) => hit.matcher.fields ?? []).filter((name) => entry.fieldsUnknown || entry.fields.has(name));
+        if (secret.length > 0) entry.secretFields = [...new Set(secret)].sort();
       }
       const written = [...tables.entries()]
         .filter(([, entry]) => entry.ops.size > 0)

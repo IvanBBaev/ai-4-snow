@@ -13,9 +13,10 @@
     "Version 6 (B-035, OD-53 I4-U4) added NEVER-TABLEUTILS-DROP, a row of scope `frame` with a `calls` matcher (`tableutils.drop*`). No place applies it before B-947: the places apply the `calls` of the rows of scope `everywhere` only, so outside a frame a drop keeps its tier X (`WRITE-SCHEMA`). A call pattern's class never starts with `global.` and never ends in `.prototype`, which a place strips from the call it resolves.",
     "Version 7 (FIX-154; OD-42 D6 4, OD-53 I4-U3): NEVER-CONTROL covers the named control records, the tables the documentation does not name and more properties of the Scripting Governance, audit and MFA controls. A fourth kind of matcher, `records` with `recordTables` and `ops`: a record write of one of `ops` on a table `recordTables` matches, or a run of a scheduled job, in a script whose strings or `--file` texts hold one of `records` (lower case, matched in any case as a part of the text, white space as one space); for a group, an ACL or a job by its documented name in a table that also holds ordinary data, whose other records keep their own rules. A table matcher's `except` names the documented tables of other data a family's pattern matches: a family's pattern takes every other table, failing closed. A table pattern never starts with `x_` or `u_`, the customer's own tables. A TableUtils drop of a table a row lists counts as every write of it, every record and every field, on every profile: no flag unlocks it; `dropTableAndExtensions()` also of each table that extends it, from the knowledge, and of every listed table where neither the knowledge nor the customer's namespace shows that none does. A drop of another table keeps its tier X (WRITE-SCHEMA).",
     "Version 8 (FIX-274; OD-42 D6 4, A-002): NEVER-CONTROL's MFA family takes an insert or update of a user (`sys_user`) that sets a field whose name holds `mfa` or `multifactor`, in any case, or a field the analyzer cannot name: the Users table's MFA field, whose element name the documentation does not give, fails closed by its name, verified: false, until FIX-187's run on an instance gives the element and narrows the matcher. A table matcher's `fieldsContaining` is a non-empty list of parts of a field's name, each of lower-case letters, digits and `_` and none holding another; a field matches when its name, trimmed and in lower case, holds one as a part, and `fieldNamedAtRunTime` reads it as it reads `fields`. Only a `tables` matcher has it. Other writes of `sys_user`, its deletes included, keep their own rules where a place reads the fields a write sets; one that cannot tell them counts the table as it counts a matcher with `fields` (the text scan every write of the matcher's ops, the frame's validator the table in any operation), and a TableUtils drop of the table is every write of it.",
-    "Version 9 (FIX-287; OD-42 D6 4, FIX-274's review): the MFA row also takes a field whose name holds `multi_factor`, the platform's spelling of the words apart, as the MFA family's tables have it, and the tables that extend `sys_user` and inherit its fields. A table matcher's `extensions` (true) takes the tables that extend one of its tables, by the run's knowledge of the instance's table hierarchy, as FIX-154's drop rule reads it: a write of such a table counts as one of the table itself, its fields and a field named at run time too. Where a place does not know a table's hierarchy (no knowledge, a table it does not hold or whose parents it does not hold up to a root, one it cannot resolve), a write of it counts where it sets a field whose name holds one of `fieldsContaining`, or one named at run time in a script whose text or a --file holds one: without knowledge, such a field of any table, failing closed. A table the knowledge places outside the hierarchy keeps its own rules. The matcher needs `fieldsContaining` and whole table names, and has no `except`. verified: false, until FIX-187's run lists the platform's tables that extend `sys_user` and gives the field's real name."
+    "Version 9 (FIX-287; OD-42 D6 4, FIX-274's review): the MFA row also takes a field whose name holds `multi_factor`, the platform's spelling of the words apart, as the MFA family's tables have it, and the tables that extend `sys_user` and inherit its fields. A table matcher's `extensions` (true) takes the tables that extend one of its tables, by the run's knowledge of the instance's table hierarchy, as FIX-154's drop rule reads it: a write of such a table counts as one of the table itself, its fields and a field named at run time too. Where a place does not know a table's hierarchy (no knowledge, a table it does not hold or whose parents it does not hold up to a root, one it cannot resolve), a write of it counts where it sets a field whose name holds one of `fieldsContaining`, or one named at run time in a script whose text or a --file holds one: without knowledge, such a field of any table, failing closed. A table the knowledge places outside the hierarchy keeps its own rules. The matcher needs `fieldsContaining` and whole table names, and has no `except`. verified: false, until FIX-187's run lists the platform's tables that extend `sys_user` and gives the field's real name.",
+    "Version 10 (B-946; OD-42 D6 5, OD-66 E6-Q11): NEVER-GRANT (an insert or update of a role or group grant, for anyone, or one that sets the `roles` field of a user or a group), NEVER-IMPERSONATE, NEVER-DECRYPT and NEVER-CREDENTIAL (a write that sets a password or secret field, an insert or update of a credential record). A revoke (a delete), a user without roles, an encryption call and a read of a secret field keep their own rules. Two more kinds of matcher: `fieldTypes` with `ops`, a record write that sets a field of one of those dictionary types on any table, by the run's knowledge (a place without it, or a table it does not hold, meets none; a TableUtils drop sets no field, so it meets none either); and `namespaces` with `operationWords`, an operation of an API namespace whose name holds one of the words, in any case, or that the place cannot read. A table matcher's `knownExtensions` (true) takes the tables the run's knowledge has extend its own, with no rule for a table whose hierarchy it does not know, where `extensions` has one."
   ],
-  "version": 9,
+  "version": 10,
   "rows": [
     {
       "id": "WRITE-POLICY-PROPERTY",
@@ -300,6 +301,131 @@
         }
       ],
       "source": "OD-43 (D5, I3-U2), OD-42 (D6) 2, OD-53 (I4-U3)",
+      "verified": false
+    },
+    {
+      "id": "NEVER-GRANT",
+      "scope": "everywhere",
+      "rule": "NEVER-GRANT",
+      "match": [
+        {
+          "id": "grant-records",
+          "tables": ["sys_user_has_role", "sys_user_grmember", "sys_group_has_role"],
+          "ops": ["insert", "update"],
+          "source": "OD-42 (D6) 5, B-946: granting roles or groups to anyone",
+          "verified": true
+        },
+        {
+          "id": "grant-roles-field",
+          "tables": ["sys_user", "sys_user_group"],
+          "ops": ["insert", "update"],
+          "fields": ["roles"],
+          "fieldNamedAtRunTime": true,
+          "knownExtensions": true,
+          "source": "OD-42 (D6) 5, B-946: creating users with roles; the field's name and effect are not confirmed on an instance",
+          "verified": false
+        }
+      ],
+      "source": "OD-42 (D6) 5, B-946",
+      "verified": false
+    },
+    {
+      "id": "NEVER-IMPERSONATE",
+      "scope": "everywhere",
+      "rule": "NEVER-IMPERSONATE",
+      "match": [
+        {
+          "id": "impersonate-calls",
+          "calls": ["*.impersonate", "*.onlineimpersonate", "*.loaduserby*", "glideimpersonate.*"],
+          "source": "OD-42 (D6) 5, OD-41 (D8), B-946: SEC-IMPERSONATE's calls and classes (src/analyzer/data/glide-api.json)",
+          "verified": false
+        }
+      ],
+      "source": "OD-42 (D6) 5, OD-41 (D8), B-946",
+      "verified": false
+    },
+    {
+      "id": "NEVER-DECRYPT",
+      "scope": "everywhere",
+      "rule": "NEVER-DECRYPT",
+      "match": [
+        {
+          "id": "decrypt-calls",
+          "calls": ["*.getdecryptedvalue", "glideencrypter.decrypt*"],
+          "source": "OD-42 (D6) 5, B-946; SEC-DECRYPT's rows (src/analyzer/data/glide-api.json)",
+          "verified": true
+        },
+        {
+          "id": "decrypt-key-management",
+          "namespaces": ["sn_kmf_ns"],
+          "operationWords": ["decrypt", "unwrap"],
+          "source": "OD-42 (D6) 5, B-946: the Key Management Framework's operations, named by the second argument of KMFCryptoOperation; the operations' names are not confirmed on an instance",
+          "verified": false
+        }
+      ],
+      "source": "OD-42 (D6) 5, B-946",
+      "verified": false
+    },
+    {
+      "id": "NEVER-CREDENTIAL",
+      "scope": "everywhere",
+      "rule": "NEVER-CREDENTIAL",
+      "match": [
+        {
+          "id": "credential-user-password",
+          "tables": ["sys_user"],
+          "ops": ["insert", "update"],
+          "fields": ["user_password"],
+          "fieldNamedAtRunTime": true,
+          "knownExtensions": true,
+          "source": "OD-42 (D6) 5, B-946",
+          "verified": true
+        },
+        {
+          "id": "credential-field-types",
+          "fieldTypes": ["password", "password2"],
+          "ops": ["insert", "update"],
+          "source": "OD-42 (D6) 5, B-946; the types of src/analyzer/data/secret-patterns.json",
+          "verified": true
+        },
+        {
+          "id": "credential-records",
+          "tables": ["sys_auth_profile*", "oauth_entity", "oauth_credential*", "sys_certificate"],
+          "ops": ["insert", "update"],
+          "source": "OD-42 (D6) 5, B-946; the credential tables of src/analyzer/data/secret-patterns.json",
+          "verified": true
+        },
+        {
+          "id": "credential-oauth-secrets",
+          "tables": ["oauth_*"],
+          "ops": ["insert", "update"],
+          "fieldsContaining": ["secret", "password"],
+          "fieldNamedAtRunTime": true,
+          "source": "OD-42 (D6) 5, B-946: a secret in another OAuth record; the fields' names are not confirmed on an instance",
+          "verified": false
+        },
+        {
+          "id": "credential-discovery",
+          "tables": [
+            "discovery_credentials",
+            "basic_auth_credentials",
+            "ssh_credentials",
+            "ssh_private_key_credentials",
+            "windows_credentials",
+            "snmp_credentials",
+            "snmpv3_credentials",
+            "vmware_credentials",
+            "jdbc_credentials",
+            "aws_credentials",
+            "api_key_credentials"
+          ],
+          "ops": ["insert", "update"],
+          "knownExtensions": true,
+          "source": "OD-42 (D6) 5, B-946: discovery_credentials and the credential types that extend it, by the run's knowledge; the types named here are for a run without it, and no family has confirmed their names",
+          "verified": false
+        }
+      ],
+      "source": "OD-42 (D6) 5, B-946",
       "verified": false
     },
     {

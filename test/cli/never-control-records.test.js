@@ -80,10 +80,11 @@ test("FIX-154: each form is refused on every profile with every consent flag and
 
 test("FIX-154: ordinary records of the shared tables, a drop of the customer's own table and the reads are sent with their own flags", async () => {
   const sent = {
-    "an ordinary group membership": [
-      "var m = new GlideRecord('sys_user_grmember');\nm.initialize();\nm.group = A4S.params.group;\nm.user = A4S.params.user;\nm.insert();\nreturn 1;",
+    // A membership's insert is a grant (B-946); a role's containment stays with its own flags.
+    "an ordinary role's containment": [
+      "var c = new GlideRecord('sys_user_role_contains');\nc.initialize();\nc.role = A4S.params.role;\nc.contains = A4S.params.role;\nc.insert();\nreturn 1;",
       // FIX-273 review round 5: a --file's key counts where the run gives the file.
-      ["group", "f2730000000000000000000000000009\n"],
+      ["role", "f2730000000000000000000000000009\n"],
     ],
     "an ordinary ACL": [
       "var a = new GlideRecord('sys_security_acl');\nif (a.get('name', 'x_acme_request.u_note')) {\n  a.active = false;\n  a.update();\n}\nreturn 1;",

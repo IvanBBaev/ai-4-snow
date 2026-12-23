@@ -1983,7 +1983,7 @@ const BLOCKED = [
   ["dictionary in mixed case", "var d = new GlideRecord('Sys_Dictionary'); d.initialize(); d.insert();", ["WRITE-SCHEMA"]],
   ["scheduled job by record in capitals", "var t = new GlideRecord('SYS_TRIGGER'); t.script = code; t.insert();", ["EXEC-ASYNC-JOB"]],
   ["e-mail by record in mixed case", "var m = new GlideRecord('Sys_Email'); m.insert();", ["SIDE-EMAIL"]],
-  ["impersonation", "gs.getSession().impersonate(userId);", ["SEC-IMPERSONATE"]],
+  ["impersonation", "gs.getSession().impersonate(userId);", ["SEC-IMPERSONATE", "NEVER-IMPERSONATE"]],
   ["decryption", "var gr = new GlideRecord('sys_auth_profile_basic'); gr.get(id); gr.password.getDecryptedValue();", ["SEC-DECRYPT"]],
   ["notification-like event", "gs.eventQueue('x_acme.email.send', gr);", ["SIDE-EMAIL"]],
   ["e-mail by record", "var m = new GlideRecord('sys_email'); m.insert();", ["SIDE-EMAIL"]],
@@ -7248,10 +7248,11 @@ const LISTED_FORMS = [
     { kgfixName: "Service Desk\n" },
   ],
   ["var g = new GlideRecord('sys_user_group'); g.initialize(); g.name = 'x_kg Reviewers'; g.insert();"],
-  [`var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = '${KGFIX_SYS_ID}'; m.user = gs.getUserID(); m.insert();`],
+  // B-946: a membership's insert is NEVER-GRANT's whatever pins it; a role's containment pins its row by both keys.
+  [`var m = new GlideRecord('sys_user_role_contains'); m.initialize(); m.role = '${KGFIX_SYS_ID}'; m.contains = '${KGFIX_SYS_ID}'; m.insert();`],
   [
-    "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = A4S.params.kgfixGroup; m.user = gs.getUserID(); A4S.mustInsert(m);",
-    { kgfixGroup: `${KGFIX_SYS_ID}\n` },
+    "var m = new GlideRecord('sys_user_role_contains'); m.initialize(); m.role = A4S.params.kgfixRole; m.contains = A4S.params.kgfixRole; A4S.mustInsert(m);",
+    { kgfixRole: `${KGFIX_SYS_ID}\n` },
   ],
   ["var j = new GlideRecord('sysauto_script'); if (j.get('name', 'x_kg nightly')) gs.executeNow(j);"],
   // Review round 5: a row that joins two keys, or a trigger, by its sys_id or by both keys.
@@ -7280,8 +7281,9 @@ const LISTED_FORMS = [
   [
     "function KgfixUtil() {} KgfixUtil.prototype.kgfixRun = function () { return 1; }; var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord();",
   ],
+  // B-946: on sys_user_role, for a form the analyzer does not model beside sys_user_group, whose roles are a grant, is NEVER-GRANT's.
   [
-    "Array.prototype.kgfixFirst = function () { return this[0]; }; function kgfixRun() { var g = new GlideRecord('sys_user_group'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord(); } kgfixRun();",
+    "Array.prototype.kgfixFirst = function () { return this[0]; }; function kgfixRun() { var g = new GlideRecord('sys_user_role'); g.addQuery('name', 'Service Desk'); g.query(); while (g.next()) g.deleteRecord(); } kgfixRun();",
   ],
 ];
 
@@ -7349,7 +7351,8 @@ test("FIX-273: a neighbour keeps its verdict on both paths: a read of a table of
 // named records; before() reads which records they are with the run's own reads and refuses a named record's, and a
 // run where a read fails. On the fake instance of never-list-places.mjs (fictional sys_ids, OD-64).
 test("FIX-273: a control's named record written by its sys_id is refused by before() where the sys_id is the record's, on both paths and from a --file; another record's runs; a failed read refuses", () => {
-  const BODY = "var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = KEY; m.user = gs.getUserID(); m.insert(); return 'ran';";
+  // A membership's delete: its insert is a grant, NEVER-GRANT's before before() reads a key (B-946).
+  const BODY = "var m = new GlideRecord('sys_user_grmember'); m.addQuery('group', KEY); m.query(); while (m.next()) m.deleteRecord(); return 'ran';";
   const run = (text, { files, prefix = "" } = {}) => {
     const verdict = judgeScript(text, {
       flags: flags({ write: true, reason: "x", allow: ["WRITE-SECURITY-TABLE", "ES-RHINO-EXT"], force: true }),
@@ -7436,7 +7439,8 @@ test("FIX-273: a control's named record written by its sys_id is refused by befo
 
 test("FIX-273: on a --raw run, which posts no before(), a sys_id in a script that writes a table of the named records is refused whatever the flags, on both paths, in a value's script too; another table's write keeps its verdict", () => {
   const judge = (text, over, raw) => judgeScript(text, { flags: flags(over), context: { protected: false }, all: true, raw });
-  const membership = `var m = new GlideRecord('sys_user_grmember'); m.initialize(); m.group = '${RECORD_KEYS.OTHER_GROUP}'; m.user = gs.getUserID(); m.insert();`;
+  // A membership's delete: its insert is a grant whatever its key (B-946).
+  const membership = `var m = new GlideRecord('sys_user_grmember'); m.addQuery('group', '${RECORD_KEYS.OTHER_GROUP}'); m.query(); while (m.next()) m.deleteRecord();`;
   // The value's script ends within its string, so that the script's pins hold (FIX-156 beside FIX-273).
   for (const script of [membership, endedValueScript(membership)]) {
     for (const path of ["", RHINO_LINE]) {
@@ -7820,6 +7824,141 @@ BLOCKED.push(
   ["the global object in an object's property", "var kgfixO = { g: global }; kgfixO.g['gs'].info('x');", ["EXEC-UNMODELED"]],
   ["the this of a function in a variable", "function kgfixRun() { var kgfixG = this; kgfixG['gs'].info('x'); } kgfixRun();", ["EXEC-UNMODELED"]],
 );
+
+// B-946: the rows about rights and credentials (NEVER-GRANT, NEVER-IMPERSONATE, NEVER-DECRYPT,
+// NEVER-CREDENTIAL) reached by the routes the other rows are: each is refused whatever the flags, on
+// the walk and on the text scan. Inert pins (OD-64): fictional names only.
+const RIGHTS_BLOCKED = [
+  ["a grant by a method through .call", "GlideRecord.prototype.insert.call(new GlideRecord('sys_user_grmember'));", ["NEVER-GRANT"]],
+  ["a grant through Reflect.apply", "var g = new GlideRecord('sys_user_has_role'); g.initialize(); Reflect.apply(g.insert, g, []);", ["NEVER-GRANT"]],
+  ["a grant by a destructured insert", "var g = new GlideRecord('sys_user_has_role'); g.initialize(); var { insert: i } = g; i.call(g);", ["NEVER-GRANT"]],
+  ["a grant by its bare name inside `with`", "var g = new GlideRecord('sys_user_has_role'); g.initialize(); with (g) { insert(); }", ["NEVER-GRANT"]],
+  ["a grant handed to code the analyzer does not see", "var g = new GlideRecord('sys_user_has_role'); g.initialize(); kgfixLib.save(g);", ["NEVER-GRANT"]],
+  [
+    "memberships moved by GlideMultipleUpdate",
+    "var m = new GlideMultipleUpdate('sys_user_grmember'); m.setValue('group', 'kgfix'); m.execute();",
+    ["NEVER-GRANT"],
+  ],
+  ["a grant whose table a --file names", "var g = new GlideRecord(A4S.params.t); g.initialize(); g.insert();", ["NEVER-GRANT"], { t: "sys_user_has_role\n" }],
+  ["a password by a joined key", "var u = new GlideRecord('sys_user'); u.get('kgfix1'); u['user_' + 'password'] = 'x'; u.update();", ["NEVER-CREDENTIAL"]],
+  [
+    "a password by Object.assign",
+    "var u = new GlideRecord('sys_user'); u.get('kgfix1'); Object.assign(u, { user_password: 'x' }); u.update();",
+    ["NEVER-CREDENTIAL"],
+  ],
+  [
+    "a password by its element",
+    "var u = new GlideRecord('sys_user'); u.get('kgfix1'); var e = u.getElement('user_password'); e.setDisplayValue('x'); u.update();",
+    ["NEVER-CREDENTIAL"],
+  ],
+  ["impersonation by a destructured method", "var { impersonate: i } = gs.getSession(); i('kgfix1');", ["NEVER-IMPERSONATE"]],
+  ["impersonation read by Reflect.get", "Reflect.get(gs.getSession(), 'impersonate').call(gs.getSession(), 'kgfix1');", ["NEVER-IMPERSONATE"]],
+  ["impersonation by its bare name inside `with`", "with (gs.getSession()) { impersonate('kgfix1'); }", ["NEVER-IMPERSONATE"]],
+  [
+    "impersonation in a javascript: value's script",
+    "var q = new GlideRecord('x_kg_table'); q.addEncodedQuery('x_kg_a=javascript:gs.getSession().impersonate(\"kgfix1\")'); q.query();",
+    ["NEVER-IMPERSONATE"],
+  ],
+  ["a decryption by a destructured method", "var { decrypt } = new GlideEncrypter(); decrypt('kgfix');", ["NEVER-DECRYPT"]],
+  ["a decryption by the prototype's method", "var d = GlideEncrypter.prototype.decrypt; d.call(new GlideEncrypter(), 'kgfix');", ["NEVER-DECRYPT"]],
+  [
+    "a key-management operation by a destructured class",
+    "var { KMFCryptoOperation: K } = sn_kmf_ns; new K('x_acme.key', 'SYMMETRIC_DECRYPTION').doOperation('x');",
+    ["NEVER-DECRYPT"],
+  ],
+  [
+    "a key-management operation of the namespace by its name as a string",
+    "var n = this['sn_kmf_ns']; new n.KMFCryptoOperation('x_acme.key', 'SYMMETRIC_DECRYPTION').doOperation('x');",
+    ["NEVER-DECRYPT"],
+  ],
+];
+// Review round 1 of B-946: a method that writes the referenced records too, after a listed field set on
+// one of them, whose table a run without knowledge cannot tell.
+const REFERENCED = (body) => `var g = new GlideRecord('x_kg_table'); if (g.get('sys_id', 'kgfix1')) { ${body} }`;
+const REFERENCE_BLOCKED = [
+  ["a password by an assignment", "g.x_kg_ref.user_password = 'x'; g.updateWithReferences();", ["NEVER-CREDENTIAL"]],
+  ["a role list by an assignment, inserted", "g.x_kg_ref.roles = 'x'; g.insertWithReferences();", ["NEVER-GRANT"]],
+  ["a role list by a dotted setValue", "g.setValue('x_kg_ref.roles', 'x'); g.updateWithReferences();", ["NEVER-GRANT"]],
+  ["a password by getElement", "g.getElement('x_kg_ref.user_password').setDisplayValue('x'); g.updateWithReferences();", ["NEVER-CREDENTIAL"]],
+  ["a password by its element", "g.x_kg_ref.user_password.setValue('x'); g.updateWithReferences();", ["NEVER-CREDENTIAL"]],
+  ["a password through two references", "g.x_kg_ref.manager.user_password = 'x'; g.updateWithReferences();", ["NEVER-CREDENTIAL"]],
+  ["an MFA field", "g.x_kg_ref.enable_multifactor_authn = false; g.updateWithReferences();", ["NEVER-CONTROL"]],
+  ["an encoded query's field", "g.applyEncodedQuery('x_kg_ref.roles=x'); g.updateWithReferences();", ["NEVER-GRANT"]],
+  ["a reference in a variable", "var r = g.x_kg_ref; r.roles = 'x'; g.updateWithReferences();", ["NEVER-GRANT"]],
+  ["a reference given to a function of the script", "(function (r) { r.roles = 'x'; })(g.x_kg_ref); g.updateWithReferences();", ["NEVER-GRANT"]],
+  ["a field named at run time", "g.setValue(gs.getProperty('x_kg.field'), 'x'); g.updateWithReferences();", ["NEVER-GRANT", "NEVER-CREDENTIAL"]],
+  [
+    "a field of the reference named at run time",
+    "g.x_kg_ref[gs.getProperty('x_kg.field')] = 'x'; g.updateWithReferences();",
+    ["NEVER-GRANT", "NEVER-CREDENTIAL"],
+  ],
+  ["a method by a joined name", "g.x_kg_ref.roles = 'x'; g['updateWith' + 'References']();", ["NEVER-GRANT"]],
+  ["a method taken by destructuring", "g.x_kg_ref.roles = 'x'; var { updateWithReferences: u } = g; u.call(g);", ["NEVER-GRANT"]],
+  ["a method read by Reflect.get", "g.x_kg_ref.roles = 'x'; Reflect.get(g, 'updateWithReferences').call(g);", ["NEVER-GRANT"]],
+  ["an element by its dotted name", "g.getElement('x_kg_ref.roles').setValue('x'); g.updateWithReferences();", ["NEVER-GRANT"]],
+  ["bare names inside `with`", "with (g.x_kg_ref) { roles = 'x'; } with (g) { updateWithReferences(); }", ["NEVER-GRANT"]],
+];
+for (const [name, body, expected] of REFERENCE_BLOCKED) RIGHTS_BLOCKED.push([`referenced records, ${name}`, REFERENCED(body), expected]);
+test("a write of the referenced records with no listed field keeps its verdict, on both paths (B-946)", () => {
+  for (const body of [
+    "g.x_kg_ref.phone = 'x'; g.updateWithReferences();",
+    "g.setValue('x_kg_ref.u_kg_note', 'x'); g.setValue('short_description', 'y'); g.updateWithReferences();",
+    "g.x_kg_ref.phone.setValue('x'); g.updateWithReferences();",
+    "g.getElement('x_kg_ref.phone').setValue('x'); g.updateWithReferences();",
+    // The record alone is written.
+    "g.x_kg_ref.user_password = 'x'; g.update();",
+  ]) {
+    for (const path of ["", RHINO_LINE]) {
+      const verdict = judgeScript(path + REFERENCED(body), {
+        flags: flags({ write: true, reason: "x", force: true }),
+        context: { protected: false },
+        all: true,
+      });
+      assert.deepEqual(
+        verdict.findings.filter((f) => f.never),
+        [],
+        path + body,
+      );
+      assert.notEqual(verdict.decision, "block", path + body);
+    }
+  }
+  // A method of the record's own, run through its call, sets no field; another object's gets the record whole.
+  const own = "g.update.call(g); g.update.bind(g)(); Reflect.apply(g.update, g, []); g.updateWithReferences();";
+  assert.ok(!analyze(REFERENCED(own)).some((f) => f.never), own);
+  for (const handed of [
+    "kgfixLib.get.call(kgfixLib, g);",
+    "Reflect.apply(kgfixLib.get, kgfixLib, [g]);",
+    "kgfixLib.fill({ a: [g] });",
+    "g.setValue.call(g, kgfixKey, 'x');",
+  ])
+    assert.ok(
+      analyze(REFERENCED(`${handed} g.updateWithReferences();`)).some((f) => f.never),
+      handed,
+    );
+  // The walk tells a field of the record itself, a read, and a record of another table handed on.
+  for (const script of [
+    REFERENCED("g.roles = 'x'; gs.info(g.x_kg_ref.roles); g.updateWithReferences();"),
+    `var o = new GlideRecord('x_kg_other'); kgfixLib.fill(o); ${REFERENCED("g.state = '1'; g.updateWithReferences();")}`,
+  ])
+    assert.ok(!analyze(script).some((f) => f.never), script);
+});
+for (const [name, script, expected, files] of RIGHTS_BLOCKED) {
+  test(`never list, rights and credentials: ${name} is refused whatever the flags, on both paths (B-946)`, () => {
+    for (const text of [script, RHINO_LINE + script]) {
+      const judge = (over, context = { protected: false }) =>
+        judgeScript(text, { flags: flags(over), context, all: true, target: ES2021, ...(files ? { files } : {}) });
+      const plain = judge({});
+      for (const rule of expected)
+        assert.ok(
+          plain.findings.some((f) => f.rule === rule && f.never && f.resolve === "none"),
+          `${rule}: ${text}`,
+        );
+      assert.equal(plain.decision, "block", text);
+      assert.equal(judge(everyFlagOf(plain)).decision, "block", text);
+      assert.equal(judge({ ...everyFlagOf(plain), allowProtected: true }, { protected: true }).decision, "block", text);
+    }
+  });
+}
 
 for (const [name, script, expected, files] of BLOCKED) {
   test(`bypass blocked: ${name}`, () => {
@@ -9061,6 +9200,51 @@ const GAPS = [
     "kgfixPrepare(); var p = new GlideRecord('sys_user_preference'); p.addQuery('name', 'x_kg.rows'); p.query(); if (p.next()) { kgfixLib.log(p.sys_id); p.value = '1'; p.update(); }",
     { write: true },
     "a script hands on a record's sys_id to log or to look up, so only the name field counts there (FIX-111)",
+  ],
+  // B-946: what the never list's rows about rights and credentials do not take. A password field's type is the
+  // run's knowledge's to tell; these runs have none.
+  [
+    "a password field of a table whose field types the run does not know",
+    "var v = new GlideRecord('x_kg_vault'); v.initialize(); v.u_kg_code = 'kgfix'; v.insert();",
+    { write: true },
+    "a field of a password type is known by the run's knowledge alone (B-946)",
+  ],
+  [
+    "a record of a credential type the list does not name, in a run without knowledge",
+    "var c = new GlideRecord('x_kg_credentials'); c.initialize(); c.name = 'kgfix'; c.insert();",
+    { write: true },
+    "a type that extends discovery_credentials is known by the run's knowledge alone, but for the types the list names (B-946)",
+  ],
+  [
+    "a role's containment in another role",
+    "var c = new GlideRecord('sys_user_role_contains'); c.initialize(); c.role = 'kgfix1'; c.contains = 'kgfix2'; c.insert();",
+    { write: true, allow: ["WRITE-SECURITY-TABLE"] },
+    "a role that contains another is WRITE-SECURITY-TABLE's, no grant of the list's (B-946)",
+  ],
+  [
+    "a secret read by a platform class the catalogue does not know",
+    "var v = new x_kg_app.Vault(); gs.info(v.kgfixReveal('kgfix1'));",
+    {},
+    "the list names the calls that decrypt; another class's method is unknown code (B-946)",
+  ],
+  // B-946 review round 1: the referenced records a write reaches.
+  [
+    "a field no row names, set on a referenced record whose table the run does not know",
+    REFERENCED("g.x_kg_ref.u_kg_code = 'kgfix'; g.updateWithReferences();"),
+    { write: true },
+    "a referenced record's table is the run's knowledge's to tell; without it only a field a row names counts (B-946)",
+  ],
+  [
+    "a reference handed whole to code the analyzer does not see, before a write of the referenced records",
+    REFERENCED("kgfixLib.fill(g.x_kg_ref); g.updateWithReferences();"),
+    { write: true },
+    "a script hands a reference on to read it, so only the record handed whole counts as set (B-946)",
+  ],
+  [
+    "a record kept in an array and handed on with it, before a write of the referenced records",
+    REFERENCED("var kgfixAll = [g]; kgfixLib.fill(kgfixAll); g.updateWithReferences();"),
+    { write: true },
+    "the analyzer reads a record in an argument, or in a literal there, not in what a variable's array holds (B-946)",
   ],
   // FIX-113: the never list reads the script of a javascript: value whose text the analyzer knows.
   [

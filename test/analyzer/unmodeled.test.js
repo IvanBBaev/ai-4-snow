@@ -1438,7 +1438,8 @@ const BOTH_NEIGHBOURS = [
     "a forEach callback's sum over a run-time list, decoded, kept in an object",
     "var kgfixE = '';\nString(A4S.params.kgfix_list).split(',').forEach(function (kgfixQ) {\n  kgfixE = kgfixE + kgfixQ;\n});\nkgfixLib.run({ m: gs.base64Decode(kgfixE) }, gs);",
   ],
-  ["a run's parameter decrypted, kept in an object", "var kgfixO = { v: new GlideEncrypter().decrypt(A4S.params.kgfix_c) };\ngs.info(kgfixO.v.length);"],
+  // A decryption is NEVER-DECRYPT's (B-946), so the case is an encryption.
+  ["a run's parameter encrypted, kept in an object", "var kgfixO = { v: new GlideEncrypter().encrypt(A4S.params.kgfix_c) };\ngs.info(kgfixO.v.length);"],
   [
     "a run's parameter parsed as XML, its node's text kept in an object",
     "var kgfixDoc = new XMLDocument2();\nkgfixDoc.parseXML(A4S.params.kgfix_xml);\nvar kgfixO = { v: kgfixDoc.getNodeText('//a') };\ngs.info(kgfixO.v);",
@@ -2031,17 +2032,28 @@ const HANDED_ON = {
 };
 for (const [how, script] of Object.entries(HANDED_ON)) {
   test(`a decryption written into the script's own container handed on through ${how} is never-blocked, on both paths`, () => {
-    for (const text of [script, RHINO_LINE + script]) assertRefused(text, { never: true });
+    // By a row other than the decryption's own, which every decryption meets (B-946).
+    for (const text of [script, RHINO_LINE + script]) {
+      assertRefused(text, { never: true });
+      assert.ok(
+        judge(text).findings.some((f) => f.never && f.rule !== "NEVER-DECRYPT"),
+        text,
+      );
+    }
   });
 }
-test("a decryption written into the script's own container it keeps, or returns at the top level, keeps its verdict, on both paths", () => {
+test("a decryption written into the script's own container it keeps, or returns at the top level, is NEVER-DECRYPT's (B-946) and gets no finding of the class, on both paths", () => {
   for (const script of [
     `var kgfixO = {};\nkgfixO.n = ${KEPT_DECRYPTION};\ngs.info('ok');`,
     `var kgfixO = {};\nkgfixO.n = ${KEPT_DECRYPTION};\nreturn kgfixO;`,
     `var kgfixL = [];\nkgfixL.push(${KEPT_DECRYPTION});\ngs.info(kgfixL.length);`,
     `var kgfixM = new Map();\nkgfixM.set('k', ${KEPT_DECRYPTION});\ngs.info('ok');`,
   ])
-    for (const text of [script, RHINO_LINE + script]) assert.ok(!judge(text).findings.some((f) => f.rule === RULE || f.never), text);
+    for (const text of [script, RHINO_LINE + script]) {
+      const { findings } = judge(text);
+      assert.ok(!findings.some((f) => f.rule === RULE), text);
+      assert.deepEqual([...new Set(findings.filter((f) => f.never).map((f) => f.rule))], ["NEVER-DECRYPT"], text);
+    }
   // The walk only: the text scan's own never reading takes a name written whole as a call.
   assert.ok(
     !judge("var kgfixCache = {};\nkgfixCache.setCurrentApplicationId = function () {};\ngs.info('ok');").findings.some((f) => f.rule === RULE || f.never),

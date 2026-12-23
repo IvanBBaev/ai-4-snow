@@ -114,9 +114,9 @@ export interface WriteTargets {
   /**
    * A table written: the ops the script runs on its records, the fields it sets on them, and, where
    * the run's knowledge holds the table and they decide the MFA row's hierarchy rule, its ancestors
-   * (FIX-287).
+   * (FIX-287), and the fields of a password or secret type it may set there (B-946).
    */
-  tables: Array<{ table: string; ops: WriteOp[]; fields?: string[]; fieldsUnknown?: true; ancestors?: string[] }>;
+  tables: Array<{ table: string; ops: WriteOp[]; fields?: string[]; fieldsUnknown?: true; ancestors?: string[]; secretFields?: string[] }>;
   /** System properties the script sets by a literal name. */
   properties: string[];
   /**

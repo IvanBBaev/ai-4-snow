@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntime } from "../../eval/fake-glide/index.mjs";
-import { NEVER_LIST, isTableMatcher } from "../../build/never/index.js";
+import { NEVER_LIST, isTableMatcher, matchesNeverPattern } from "../../build/never/index.js";
 import { preludeParts } from "../../build/prelude/index.js";
 import { newNonce, parseOutput, wrapScript } from "../../build/protocol.js";
 import { parse } from "../../vendor/acorn/acorn.mjs";
@@ -82,7 +82,8 @@ test("on: every table row of the list is refused at each class, trimmed and in a
     const { out, writes } = run("new GlideRecord(A4S.params.t);", { params: { t: name }, runtime });
     // The first row in file order that lists the table names it: sys_update_xml is NEVER-EVIDENCE's
     // before it is B-259's WRITE-UPDATESET-LIFECYCLE's.
-    const [first] = names.find(([, other]) => other === name);
+    // The guard reads no `except`: sys_auth_profile is NEVER-CONTROL's family's before it is a credential's (B-946).
+    const first = rows.find((row) => row.match.some((m) => isTableMatcher(m) && m.tables.some((pattern) => matchesNeverPattern(pattern, name)))).id;
     assert.ok(out.error.message.startsWith(`${first}: `), `${name}: ${out.error.message}`);
     assert.deepEqual(writes, []);
   }

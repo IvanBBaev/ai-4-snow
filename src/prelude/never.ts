@@ -27,10 +27,14 @@ export function neverCopy(list: Pick<NeverList, "version"> & { rows: readonly Ne
 // the run's knowledge, hold one of its tables, as it matches that table; a target whose ancestors
 // hold none of them it does not match; and a target without ancestors, whose hierarchy the run does
 // not know, it matches where the run sets a field whose name holds one of its parts.
+// A matcher with `knownExtensions` (B-946) matches a target whose ancestors hold one of its tables
+// the same way, and none without ancestors. One with `fieldTypes` (B-946) matches a target the
+// analysis gives a field of those types it may set (`secretFields`), as the run's knowledge has them.
 // A target without ops counts as every op (fail closed); a TableUtils drop's
 // target has every op and a field the analysis could not name (FIX-154). A property is taken by
 // the first matcher, in file order, that matches it, so `ai4snow.policy` is
-// WRITE-POLICY-PROPERTY. B-259's calls, preferences and class words are copied but not read here.
+// WRITE-POLICY-PROPERTY. B-259's calls, preferences and class words,
+// and B-946's namespaces, are copied but not read here.
 // The record matchers (FIX-154) are read for the run's sys_ids (FIX-273): where the analysis hands
 // it the sys_ids the script and its --file texts may hold (`recordKeys`, in a run that writes a
 // table of a control's named records, one the analysis cannot resolve, or runs a scheduled job),
@@ -51,7 +55,7 @@ const CHECK = [
   "function neverHas(list, n) { var i; for (i = 0; i < list.length; i++) { if (n.indexOf(list[i]) !== -1) { return true; } } return false; }",
   "function neverField(w, m) { var f = w.fields || [], i, n; if (!m.fields && !m.fieldsContaining) { return ''; } for (i = 0; i < f.length; i++) { n = neverName(f[i]); if ((m.fields && neverIn(m.fields, n)) || (m.fieldsContaining && neverHas(m.fieldsContaining, n))) { return '.' + n; } } return m.fieldNamedAtRunTime && w.fieldsUnknown === true ? '.<a field named at run time>' : null; }",
   "function neverPart(w, m) { var f = w.fields || [], i, n; for (i = 0; i < f.length; i++) { n = neverName(f[i]); if (neverHas(m.fieldsContaining || [], n)) { return '.' + n; } } return null; }",
-  "function neverOn(w, m, n) { var a = w.ancestors, i; if (!m.tables) { return null; } if (neverIn(m.tables, n)) { return m.except && neverIn(m.except, n) ? null : neverField(w, m); } if (!m.extensions) { return null; } if (!a) { return neverPart(w, m); } for (i = 0; i < a.length; i++) { if (neverIn(m.tables, neverName(a[i]))) { return neverField(w, m); } } return null; }",
+  "function neverOn(w, m, n) { var a = w.ancestors, i; if (m.fieldTypes) { return w.secretFields && w.secretFields.length ? '.' + neverName(w.secretFields[0]) : null; } if (!m.tables) { return null; } if (neverIn(m.tables, n)) { return m.except && neverIn(m.except, n) ? null : neverField(w, m); } if (!m.extensions && !m.knownExtensions) { return null; } if (!a) { return m.extensions ? neverPart(w, m) : null; } for (i = 0; i < a.length; i++) { if (neverIn(m.tables, neverName(a[i]))) { return neverField(w, m); } } return null; }",
   "function neverTable(w) { var n = neverName(w.table), ops = w.ops && w.ops.length ? w.ops : ['insert', 'update', 'delete'], rows = NEVER_LIST.rows, r, k, j, m, f; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; f = neverOn(w, m, n); if (f === null) { continue; } for (j = 0; j < ops.length; j++) { if (neverIn(m.ops, neverName(ops[j]))) { return { row: rows[r].id, target: n + f, op: neverName(ops[j]) }; } } } } return null; }",
   "function neverProperty(name) { var n = neverName(name), rows = NEVER_LIST.rows, r, k, m; for (r = 0; r < rows.length; r++) { for (k = 0; k < rows[r].match.length; k++) { m = rows[r].match[k]; if (m.properties && neverIn(m.properties, n)) { return { row: rows[r].id, target: n }; } } } return null; }",
   "function neverCheck(t) { var tables = (t && t.tables) || [], props = (t && t.properties) || [], hit = null, i; for (i = 0; i < tables.length && !hit; i++) { hit = neverTable(tables[i]); } for (i = 0; i < props.length && !hit; i++) { hit = neverProperty(props[i]); } return hit; }",
@@ -63,7 +67,8 @@ const REFUSE =
 /**
  * The never slot (B-034): in a write-mode run only, an ES5 literal of the never list's table,
  * field and property rows with its version, and the `before()` check of the run's targets
- * (`P.targets`), first in `before()`, ahead of the body's compile: a match ends with `P` `never`
+ * (`P.targets`), in `before()` after the clock, production and policy checks and ahead of the
+ * body's compile: a match ends with `P` `never`
  * before line 1. A read run carries none. The story
  * targets (B-917) and the engine's operations (B-916) join in their own items.
  */

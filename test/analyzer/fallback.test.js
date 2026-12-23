@@ -110,7 +110,13 @@ test("every catalogue method and global with a rule is found in an unparseable s
 
 test("typed receivers, tables, argument conditions and plain built-ins", () => {
   // FIX-273 review round 5: the text scan lists no form that pins a record, so a grant's insert is the never list's too.
-  assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), ["WRITE-DML@2:4", "WRITE-SECURITY-TABLE@2:4", "NEVER-CONTROL@2:4"]);
+  // B-946: and a grant's own row.
+  assert.deepEqual(rulesAt("var gr = new GlideRecord('sys_user_has_role');\ngr.insert();"), [
+    "WRITE-DML@2:4",
+    "WRITE-SECURITY-TABLE@2:4",
+    "NEVER-GRANT@2:4",
+    "NEVER-CONTROL@2:4",
+  ]);
   // A method of a closed catalogued class that the API reference does not list and no row names is
   // an unknown effect: EXEC-UNMODELED (B-026's draft, FIX-152).
   assert.deepEqual(rulesAt("var gr = new GlideRecord('incident');\ngr.set(1); gs.info('x');"), ["EXEC-UNMODELED@2:1"]);
@@ -200,7 +206,7 @@ test("the never list in an unparseable script: literal or joined names, any case
   assert.deepEqual([never.action, never.resolve, never.never, never.unlock, never.confidence], ["block", "none", true, undefined, "medium"]);
   assert.match(
     never.message,
-    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 9\), and no flag unlocks it\. The script does not parse/,
+    /^update\(\) on sys_history_line: updates records of sys_history_line, .*never list \(version 10\), and no flag unlocks it\. The script does not parse/,
   );
 });
 
@@ -229,7 +235,7 @@ test("a script only the scan judges fails closed on the never list: a write in a
   const [coarse] = never("var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.deleteMultiple();");
   assert.match(
     coarse.message,
-    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 9\)/,
+    /^deleteMultiple\(\): writes in a script whose text names a table matching sys_audit\*, .*the scan cannot tell what it writes; it is on ai-4-snow's never list \(version 10\)/,
   );
   // The ops of the write count: syslog's rows refuse an update or a delete, not an insert; a read is no write.
   assert.deepEqual(never("var t = 'syslog';\nvar gr = new GlideRecord(t);\ngr.insert();"), []);
@@ -245,8 +251,8 @@ test("a script only the scan judges fails closed on the never list: a write in a
 
 test("a table argument spelled in parts is read past any operand, any number of values and any depth (FIX-065)", () => {
   const never = (text) => rulesAt(`${text}\ngr.update();`).filter((r) => r.startsWith("NEVER"));
-  // A name that ends in '_scope' may be sys_scope's, an evidence table's and, by its families' prefixes, a control table's (FIX-154).
-  const both = ["NEVER-EVIDENCE@2:4", "NEVER-CONTROL@2:4", "NEVER-PLATFORM-APP@2:4"];
+  // A name that ends in '_scope' may be sys_scope's, an evidence table's and, by its families' prefixes, a control table's (FIX-154), or an OAuth record's (B-946).
+  const both = ["NEVER-EVIDENCE@2:4", "NEVER-CONTROL@2:4", "NEVER-PLATFORM-APP@2:4", "NEVER-CREDENTIAL@2:4"];
   for (const arg of [
     `f(${"x, ".repeat(400)}y) + '_scope'`,
     "new String(kind) + '_scope'",
@@ -308,33 +314,33 @@ test("a table argument the scan cannot place counts as listed: past its nesting,
   // A name no parser starts this way is any text, and no crash.
   assert.deepEqual([...rules("'sys_scop' + \u203fx", "(\u203fx) = 'a';\n")], ["NEVER-PLATFORM-APP@3:4"]);
   // A variable the script declares, also after a comma, holds what the script gives it; another may hold more: then
-  // its name, which ends in '_scope', may be sys_scope's, an evidence table's and, by a family's prefix, a control table's (FIX-154).
+  // its name, which ends in '_scope', may be sys_scope's, an evidence table's and, by a family's prefix, a control table's (FIX-154), or an OAuth record's (B-946).
   for (const [declare, count] of [
     ["var a = f(1, 2), t = 'x_kg';", 0],
     ["var a, b = c ? 1 : 2, t = 'x_kg';", 0],
     ["var { a } = o, [b] = l, t = 'x_kg';", 0],
     ["for (var i = 0, t = 'x_kg'; i < 1; i++) {}", 0],
     ["var t; try { t = 'x_kg'; } catch (e) { var u; }", 0],
-    ["f(a, t = 'x_kg');", 3],
-    ["for (var a in o, t = 'x_kg') {}", 3],
-    ["for (let t = 'x_kg'; ;) {}", 3],
-    ["function f() { var t = 'x_kg'; }", 3],
-    ["function f() { var t; }\nif (c) t = 'x_kg';", 3],
+    ["f(a, t = 'x_kg');", 4],
+    ["for (var a in o, t = 'x_kg') {}", 4],
+    ["for (let t = 'x_kg'; ;) {}", 4],
+    ["function f() { var t = 'x_kg'; }", 4],
+    ["function f() { var t; }\nif (c) t = 'x_kg';", 4],
     // One a statement gives a value before any use holds that value, declared or not.
     ["var a = 1; t = 'x_kg';", 0],
     ["f(a)\nt = 'x_kg'", 0],
     ["i++\nt = 'x_kg'", 0],
-    ["if (a)\nt = 'x_kg';", 3],
-    ["function f() t = 'x_kg';", 3],
-    ["function f()\nt = 'x_kg';", 3],
-    ["var g = function ()\nt = 'x_kg';", 3],
-    ["class A { static { var t = 'x_kg'; } }", 3],
-    ["if (a) {} else\nt = 'x_kg';", 3],
-    ["a = t; t = 'x_kg';", 3],
-    ["t = t ? t : 'x_kg';", 3],
-    ["with (o) t = 'x_kg';", 3],
+    ["if (a)\nt = 'x_kg';", 4],
+    ["function f() t = 'x_kg';", 4],
+    ["function f()\nt = 'x_kg';", 4],
+    ["var g = function ()\nt = 'x_kg';", 4],
+    ["class A { static { var t = 'x_kg'; } }", 4],
+    ["if (a) {} else\nt = 'x_kg';", 4],
+    ["a = t; t = 'x_kg';", 4],
+    ["t = t ? t : 'x_kg';", 4],
+    ["with (o) t = 'x_kg';", 4],
     ["var t = 'x_kg'; with (o) { a = 1; }", 0],
-    ["var t = 'x_kg'; with (o) { f(t); }", 3],
+    ["var t = 'x_kg'; with (o) { f(t); }", 4],
   ])
     assert.equal(rules("t", `${declare}\nt += '_scope';\n`).size, count, declare);
 });

@@ -23,6 +23,12 @@
 // extend its own, by the run's knowledge of the instance's hierarchy (`NeverPlace.hierarchy`), and
 // a write of a table whose hierarchy the place does not know that sets a field whose name holds
 // one of its parts, or one named at run time in a script whose text holds one (FIX-287).
+//
+// B-946 added two kinds, and one key of a table matcher: `fieldTypes`, a record write that sets a
+// field of one of those dictionary types, on any table, by the run's knowledge
+// (`NeverPlace.typed`); `namespaces` with `operationWords`, a use of an API namespace whose
+// operation holds one of the words, or that the place cannot read; and `knownExtensions`, the
+// tables the knowledge has extend a matcher's own, with no rule for a table it does not know.
 
 import neverData from "./never-v1.json" with { type: "json" };
 
@@ -68,6 +74,34 @@ export interface NeverTableMatcher extends MatcherBase {
    * a script whose text holds one (FIX-287 review round 1).
    */
   readonly extensions?: boolean;
+  /**
+   * The matcher also takes the tables the run's knowledge has extend one of `tables` (B-946: the
+   * credential types of `discovery_credentials`). Unlike `extensions`, a table whose hierarchy the
+   * place does not know is none of them.
+   */
+  readonly knownExtensions?: boolean;
+}
+
+/**
+ * Record writes of one of `ops` that set a field of one of these dictionary types, on any table
+ * (B-946: `password`, `password2`), by the run's knowledge of the table's fields. A place meets it
+ * as a table matcher of that table narrowed to those fields ({@link NeverTyped}); one without the
+ * knowledge, or whose knowledge does not hold the table, meets none.
+ */
+export interface NeverTypeMatcher extends MatcherBase {
+  readonly fieldTypes: readonly string[];
+  readonly ops: readonly NeverOp[];
+}
+
+/**
+ * Operations of an API whose namespace is one of `namespaces` (B-946: the Key Management
+ * Framework's `sn_kmf_ns`), where the operation's name holds one of `operationWords`, in any case.
+ * An operation the place cannot read counts as one (fail closed); one it reads without such a word
+ * (an encryption) keeps its own rules.
+ */
+export interface NeverNamespaceMatcher extends MatcherBase {
+  readonly namespaces: readonly string[];
+  readonly operationWords: readonly string[];
 }
 
 /**
@@ -126,7 +160,15 @@ export interface NeverClassMatcher extends MatcherBase {
 }
 
 export type NeverMatcher =
-  NeverTableMatcher | NeverPropertyMatcher | NeverUnresolvedMatcher | NeverCallMatcher | NeverPreferenceMatcher | NeverClassMatcher | NeverRecordMatcher;
+  | NeverTableMatcher
+  | NeverPropertyMatcher
+  | NeverUnresolvedMatcher
+  | NeverCallMatcher
+  | NeverPreferenceMatcher
+  | NeverClassMatcher
+  | NeverRecordMatcher
+  | NeverTypeMatcher
+  | NeverNamespaceMatcher;
 
 export interface NeverRow {
   /** The row's id, named in docs/story/story-v1.md section 13. */
@@ -164,7 +206,29 @@ export interface NeverPlace {
    * table's hierarchy.
    */
   hierarchy?: NeverHierarchy;
+  /**
+   * What the matchers with `fieldTypes` take of a table, as the run's knowledge holds its fields
+   * (B-946), read by {@link neverTyped}. Without it the place knows no field's type.
+   */
+  typed?: NeverTyped;
+  /**
+   * The table a reference field of `table` points at (normalized), as the run's knowledge holds it
+   * (B-946); undefined for a field it does not hold or that is no reference.
+   */
+  references?: (table: string, field: string) => string | undefined;
+  /**
+   * Whether the run's knowledge holds a table (normalized), and a field of it where one is named
+   * (B-946 review round 2). Absent where the knowledge is stale: what it holds may no longer be so.
+   */
+  holds?: (table: string, field: string | undefined) => boolean;
 }
+
+/**
+ * The hits of the `fieldTypes` matchers on a table (its name normalized), each as a table matcher
+ * of that table alone, narrowed to its fields of those types: none for a table that has none or
+ * that the knowledge does not hold (B-946).
+ */
+export type NeverTyped = (table: string) => readonly NeverHit<NeverTableMatcher>[];
 
 /** The tables that extend an `extensions` matcher's tables, as a knowledge build holds them (FIX-287). */
 export interface NeverHierarchy {
@@ -185,6 +249,10 @@ export interface NeverTableTree {
   ancestors(name: string): string[];
   /** The tables that extend `name`, directly or not. */
   descendants(name: string): string[];
+  /** The table's fields with their dictionary types, the inherited ones included (B-946). */
+  fields?(name: string): ReadonlyArray<{ readonly field: string; readonly type: string }>;
+  /** A field of the table, inherited or its own, with the table it references ("" for none). */
+  field?(table: string, name: string): { readonly type: string; readonly reference: string } | undefined;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -209,6 +277,10 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
   "fieldsContaining",
   "fieldNamedAtRunTime",
   "extensions",
+  "knownExtensions",
+  "fieldTypes",
+  "namespaces",
+  "operationWords",
   "properties",
   "unresolvedTable",
   "calls",
@@ -222,23 +294,30 @@ const MATCHER_KEYS: ReadonlySet<string> = new Set([
   "verified",
 ]);
 /** The kinds of matcher; each has exactly one of these keys. */
-const KINDS = ["tables", "properties", "unresolvedTable", "calls", "preferences", "classWords", "records"] as const;
+const KINDS = ["tables", "properties", "unresolvedTable", "calls", "preferences", "classWords", "records", "fieldTypes", "namespaces"] as const;
 /** The keys only a matcher of one kind may have. */
 const KIND_KEYS: Readonly<Record<(typeof KINDS)[number], readonly string[]>> = {
-  tables: ["ops", "fields", "fieldsContaining", "fieldNamedAtRunTime", "extensions"],
+  tables: ["ops", "fields", "fieldsContaining", "fieldNamedAtRunTime", "extensions", "knownExtensions"],
   properties: [],
   unresolvedTable: [],
   calls: ["except"],
   preferences: ["nameAtRunTime"],
   classWords: [],
   records: ["recordTables"],
+  fieldTypes: [],
+  namespaces: ["operationWords"],
 };
 /**
  * Keys a matcher of another kind has too: an `unresolvedTable` matcher's `ops` (B-036); a table
  * matcher's `except` (FIX-154), table patterns where a call matcher's are calls; a `records`
- * matcher's `ops` (FIX-154).
+ * and a `fieldTypes` matcher's `ops` (FIX-154, B-946).
  */
-const SHARED_KEYS: Readonly<Partial<Record<(typeof KINDS)[number], readonly string[]>>> = { unresolvedTable: ["ops"], tables: ["except"], records: ["ops"] };
+const SHARED_KEYS: Readonly<Partial<Record<(typeof KINDS)[number], readonly string[]>>> = {
+  unresolvedTable: ["ops"],
+  tables: ["except"],
+  records: ["ops"],
+  fieldTypes: ["ops"],
+};
 /** A record's name (FIX-154): printable, lower case, no white space at either end and no run of it. */
 const RECORD_NAME = /^[!-~](?:[!-~]| (?=[!-~]))*$/;
 /** The customer's own tables (global `u_`, scoped `x_`): no listed table is one, nor extends one (FIX-154). */
@@ -330,6 +409,16 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
       problems.push(...listProblems(matcher.recordTables, `${at}.recordTables`, tablePatternProblem));
       problems.push(...listProblems(matcher.ops, `${at}.ops`, opProblem));
       return problems;
+    case "fieldTypes":
+      problems.push(...listProblems(matcher.fieldTypes, `${at}.fieldTypes`, (type) => (FIELD.test(type) ? undefined : "is not a lower-case dictionary type")));
+      problems.push(...listProblems(matcher.ops, `${at}.ops`, opProblem));
+      return problems;
+    case "namespaces":
+      problems.push(...listProblems(matcher.namespaces, `${at}.namespaces`, (name) => (FIELD.test(name) ? undefined : "is not a lower-case namespace")));
+      problems.push(
+        ...listProblems(matcher.operationWords, `${at}.operationWords`, (word) => (CLASS_WORD.test(word) ? undefined : "is not a lower-case word")),
+      );
+      return problems;
     case "tables":
       break;
   }
@@ -382,6 +471,15 @@ function matcherProblems(matcher: unknown, at: string, ids: Set<string>): string
       if ("except" in matcher) problems.push(`${at}.extensions cannot be combined with except`);
       if (Array.isArray(matcher.tables) && matcher.tables.some((p) => typeof p === "string" && p.endsWith("*")))
         problems.push(`${at}.extensions needs whole table names, not a prefix`);
+    }
+  }
+  if ("knownExtensions" in matcher) {
+    if (typeof matcher.knownExtensions !== "boolean") problems.push(`${at}.knownExtensions must be true or false`);
+    else if (matcher.knownExtensions) {
+      if ("extensions" in matcher) problems.push(`${at}.knownExtensions cannot be combined with extensions`);
+      if ("except" in matcher) problems.push(`${at}.knownExtensions cannot be combined with except`);
+      if (Array.isArray(matcher.tables) && matcher.tables.some((p) => typeof p === "string" && p.endsWith("*")))
+        problems.push(`${at}.knownExtensions needs whole table names, not a prefix`);
     }
   }
   return problems;
@@ -464,6 +562,8 @@ export const isCallMatcher = (matcher: NeverMatcher): matcher is NeverCallMatche
 export const isPreferenceMatcher = (matcher: NeverMatcher): matcher is NeverPreferenceMatcher => "preferences" in matcher;
 export const isClassMatcher = (matcher: NeverMatcher): matcher is NeverClassMatcher => "classWords" in matcher;
 export const isRecordMatcher = (matcher: NeverMatcher): matcher is NeverRecordMatcher => "records" in matcher;
+export const isTypeMatcher = (matcher: NeverMatcher): matcher is NeverTypeMatcher => "fieldTypes" in matcher;
+export const isNamespaceMatcher = (matcher: NeverMatcher): matcher is NeverNamespaceMatcher => "namespaces" in matcher;
 
 interface Matchers {
   rows: readonly NeverRow[];
@@ -473,6 +573,8 @@ interface Matchers {
   preferences: ReadonlyArray<{ row: NeverRow; matcher: NeverPreferenceMatcher }>;
   classes: ReadonlyArray<{ row: NeverRow; matcher: NeverClassMatcher }>;
   records: ReadonlyArray<{ row: NeverRow; matcher: NeverRecordMatcher }>;
+  types: ReadonlyArray<{ row: NeverRow; matcher: NeverTypeMatcher }>;
+  namespaces: ReadonlyArray<{ row: NeverRow; matcher: NeverNamespaceMatcher }>;
 }
 
 function matchersOf(rows: readonly NeverRow[]): Matchers {
@@ -486,6 +588,8 @@ function matchersOf(rows: readonly NeverRow[]): Matchers {
     preferences: of(isPreferenceMatcher),
     classes: of(isClassMatcher),
     records: of(isRecordMatcher),
+    types: of(isTypeMatcher),
+    namespaces: of(isNamespaceMatcher),
   };
 }
 
@@ -519,15 +623,18 @@ export function matchesNeverPattern(pattern: string, name: string): boolean {
   return matchesNormalized(pattern, normalizeNeverName(name));
 }
 
+/** True for a matcher that also takes the tables the place's hierarchy has extend its own (FIX-287, B-946). */
+const takesExtending = (matcher: NeverTableMatcher): boolean => matcher.extensions === true || matcher.knownExtensions === true;
+
 /**
  * The pattern of a table matcher that takes the table `name` (normalized): one of its `tables`
- * matches it and none of its `except` does (FIX-154), or, for a matcher with `extensions`, the
+ * matches it and none of its `except` does (FIX-154), or, for a matcher with `extensions` or `knownExtensions`, the
  * place's hierarchy has it extend one of them (FIX-287: that table); else undefined.
  */
 function tablePattern(matcher: NeverTableMatcher, name: string, place: NeverPlace = {}): string | undefined {
   const pattern = matcher.tables.find((p) => matchesNormalized(p, name));
   if (pattern !== undefined) return matcher.except?.some((p) => matchesNormalized(p, name)) ? undefined : pattern;
-  const extended = matcher.extensions === true ? place.hierarchy?.extending.get(name) : undefined;
+  const extended = takesExtending(matcher) ? place.hierarchy?.extending.get(name) : undefined;
   return extended !== undefined && matcher.tables.includes(extended) ? extended : undefined;
 }
 
@@ -550,7 +657,7 @@ export function neverHierarchy(tree: NeverTableTree): NeverHierarchy | undefined
   const extending = new Map<string, string>();
   try {
     for (const { matcher } of IN_FRAME.tables) {
-      if (matcher.extensions !== true) continue;
+      if (!takesExtending(matcher)) continue;
       for (const table of matcher.tables) {
         if (!tree.hasTable(table)) continue;
         for (const child of tree.descendants(table)) {
@@ -582,9 +689,88 @@ export function neverHierarchy(tree: NeverTableTree): NeverHierarchy | undefined
 }
 
 /** The place of a run with a knowledge build's tables (FIX-287); without them, or where they cannot be read, one that knows no table's hierarchy. */
-export function neverKnowledgePlace(tree: NeverTableTree | undefined): NeverPlace {
+export function neverKnowledgePlace(tree: NeverTableTree | undefined, stale = false): NeverPlace {
   const hierarchy = tree ? neverHierarchy(tree) : undefined;
-  return hierarchy ? { hierarchy } : {};
+  const typed = tree ? neverTyped(tree) : undefined;
+  const references = tree && typeof tree.field === "function" ? neverReferences(tree) : undefined;
+  return {
+    ...(hierarchy ? { hierarchy } : {}),
+    ...(typed ? { typed } : {}),
+    ...(references ? { references } : {}),
+    ...(references && !stale ? { holds: neverHolds(tree!) } : {}),
+  };
+}
+
+/** Whether a knowledge build holds a table, and its field (B-946 review round 2); what it cannot read is not held. */
+const neverHolds =
+  (tree: NeverTableTree) =>
+  (table: string, field: string | undefined): boolean => {
+    try {
+      return tree.hasTable(table) && (field === undefined || tree.field!(table, field) !== undefined);
+    } catch {
+      return false;
+    }
+  };
+
+/** The references of a knowledge build's tables (B-946); a field it cannot read is one it does not hold. */
+const neverReferences =
+  (tree: NeverTableTree) =>
+  (table: string, field: string): string | undefined => {
+    try {
+      const found = tree.field!(table, field);
+      return found?.type.toLowerCase() === "reference" && found.reference !== "" ? normalizeNeverName(found.reference) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+/**
+ * The fields of the `fieldTypes` matchers' types as a knowledge build holds them (B-946), read once
+ * a table; undefined for a build that gives no field. A table whose fields it cannot read is one it
+ * does not hold.
+ */
+export function neverTyped(tree: NeverTableTree): NeverTyped | undefined {
+  if (typeof tree.fields !== "function") return undefined;
+  const read = new Map<string, readonly NeverHit<NeverTableMatcher>[]>();
+  return (table) => {
+    const name = normalizeNeverName(table);
+    let hits = read.get(name);
+    if (!hits) {
+      hits = typedHits(tree, name);
+      read.set(name, hits);
+    }
+    return hits;
+  };
+}
+
+function typedHits(tree: NeverTableTree, name: string): NeverHit<NeverTableMatcher>[] {
+  let fields: ReadonlyArray<{ readonly field: string; readonly type: string }>;
+  try {
+    fields = tree.hasTable(name) ? tree.fields!(name) : [];
+  } catch {
+    return [];
+  }
+  const out: NeverHit<NeverTableMatcher>[] = [];
+  for (const { row, matcher } of OUTSIDE_FRAME.types) {
+    const own = fields.filter((f) => matcher.fieldTypes.includes(normalizeNeverName(f.type))).map((f) => normalizeNeverName(f.field));
+    if (own.length === 0) continue;
+    const { id, source, verified, ops } = matcher;
+    out.push({ row, matcher: { id, source, verified, ops, tables: [name], fields: own, fieldNamedAtRunTime: true }, pattern: name });
+  }
+  return out;
+}
+
+/** The namespace matcher whose namespace `name` is, in any case (B-946), or undefined. */
+export function neverNamespaceHit(name: string, place: NeverPlace = {}): NeverHit<NeverNamespaceMatcher> | undefined {
+  const lower = normalizeNeverName(name);
+  const found = at(place).namespaces.find(({ matcher }) => matcher.namespaces.includes(lower));
+  return found ? { ...found, pattern: lower } : undefined;
+}
+
+/** The first of a namespace matcher's `operationWords` that an operation's name holds, in any case (B-946), or undefined. */
+export function neverOperationWord(matcher: NeverNamespaceMatcher, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  return matcher.operationWords.find((word) => lower.includes(word));
 }
 
 /** The pattern of a table matcher that takes `table`, whatever the write's op and fields, or undefined: for a place that sees tables only (the frame's validator). */
@@ -604,6 +790,7 @@ export function neverTableHits(table: string, op: NeverOp, place: NeverPlace = {
     const hit = tableHit(row, matcher, name, place);
     if (hit) out.push(hit);
   }
+  for (const hit of place.typed?.(name) ?? []) if (hit.matcher.ops.includes(op)) out.push(hit);
   return out;
 }
 
@@ -687,7 +874,9 @@ export const isFieldMatcher = (matcher: NeverTableMatcher): boolean => matcher.f
 /** True when a write on `table` counts only with the fields it sets (a matcher with `fields` or `fieldsContaining`). */
 export function isNeverFieldTable(table: string, place: NeverPlace = {}): boolean {
   const name = normalizeNeverName(table);
-  return at(place).tables.some(({ matcher }) => isFieldMatcher(matcher) && tablePattern(matcher, name, place) !== undefined);
+  return (
+    at(place).tables.some(({ matcher }) => isFieldMatcher(matcher) && tablePattern(matcher, name, place) !== undefined) || (place.typed?.(name).length ?? 0) > 0
+  );
 }
 
 /**
@@ -700,6 +889,24 @@ export function neverFieldsTaken(matcher: NeverTableMatcher, set: ReadonlySet<st
   const parts = matcher.fieldsContaining;
   if (parts) for (const field of set) if (!taken.includes(field) && parts.some((part) => field.includes(part))) taken.push(field);
   return taken;
+}
+
+/**
+ * The matchers narrowed to fields that take a field of this name (normalized; undefined: one the
+ * place cannot read) for one of `ops`, on whatever table: for a write of a table the place cannot
+ * tell (B-946 review round 1). A field of a password type is the knowledge's to tell, by its table.
+ */
+export function neverFieldNameHits(name: string | undefined, ops: readonly NeverOp[], place: NeverPlace = {}): NeverHit<NeverTableMatcher>[] {
+  // A flag, no secret, though its name holds a part of the OAuth secrets' names (B-946 review round 2).
+  if (name === "password_needs_reset") return [];
+  const set = name === undefined ? undefined : new Set([name]);
+  return at(place).tables.flatMap(({ row, matcher }) =>
+    isFieldMatcher(matcher) &&
+    matcher.ops.some((op) => ops.includes(op)) &&
+    (set ? neverFieldsTaken(matcher, set).length > 0 : matcher.fieldNamedAtRunTime === true)
+      ? [{ row, matcher, pattern: matcher.tables[0]! }]
+      : [],
+  );
 }
 
 /** The fields of `set` (normalized names) whose names hold one of a matcher's `fieldsContaining` (FIX-287's rule for a table whose hierarchy is unknown). */
@@ -880,6 +1087,8 @@ export function neverNamesIn(texts: Iterable<string>, place: NeverPlace = {}): N
     const hit = pattern !== undefined ? { row, matcher, pattern } : extendedIn(row, matcher, tableWords, place);
     if (hit) tables.push(hit);
   }
+  // A table the run's knowledge gives a field of a listed type (B-946).
+  if (place.typed) for (const word of tableWords) tables.push(...place.typed(word));
   const properties = new Map<NeverPropertyMatcher, NeverHit<NeverPropertyMatcher>>();
   for (const word of propertyWords) {
     const hit = neverPropertyHit(word, place);
@@ -931,7 +1140,7 @@ export function neverSpelledTableHits(mayMatch: (pattern: string) => boolean, pl
     }
     if (pattern !== undefined) out.push({ row, matcher, pattern });
     // FIX-287: a name that may spell a table the place's hierarchy has extend one of the matcher's.
-    else if (matcher.extensions === true) {
+    else if (takesExtending(matcher)) {
       const hit = extendedIn(row, matcher, [...(place.hierarchy?.extending.keys() ?? [])].filter(mayMatch), place);
       if (hit) out.push(hit);
     }
@@ -941,7 +1150,7 @@ export function neverSpelledTableHits(mayMatch: (pattern: string) => boolean, pl
 
 /** An `extensions` matcher's hit on the first of `names` (normalized) that the place's hierarchy has extend one of its tables (FIX-287), or undefined. */
 function extendedIn(row: NeverRow, matcher: NeverTableMatcher, names: Iterable<string>, place: NeverPlace): NeverHit<NeverTableMatcher> | undefined {
-  if (matcher.extensions !== true || !place.hierarchy) return undefined;
+  if (!takesExtending(matcher) || !place.hierarchy) return undefined;
   for (const name of names) {
     const extended = place.hierarchy.extending.get(name);
     if (extended !== undefined && matcher.tables.includes(extended)) return { row, matcher, pattern: extended, via: name };

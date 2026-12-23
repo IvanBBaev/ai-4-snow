@@ -71,7 +71,7 @@ import {
   type LineageEntry,
 } from "./lineage.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
-import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
+import { escapeTsv, FileWriter, readLines, tsvLine, unescapeTsv } from "./staging.js";
 
 export { escapeTsv, unescapeTsv };
 
@@ -775,21 +775,25 @@ export function invariantViolations(info: InstanceInfo, counts: Record<string, n
 
 export type Row = Record<string, string>;
 
-/** Rows of one TSV file of the current build (or of `build`, resolved earlier in the same command). */
+/** Rows of one TSV file of the current build (or of `build`, resolved earlier in the same command), read in chunks, line by line. */
 export function readTsv(instance: string, file: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): Row[] {
   if (!build) return [];
   const full = path.join(build.dir, `${file}.tsv`);
   if (!existsSync(full)) return [];
-  const lines = readFileSync(full, "utf8")
-    .split("\n")
-    .filter((line) => line.length > 0);
-  const header = (lines.shift() ?? "").split("\t");
-  return lines.map((line) => {
+  let header: string[] | undefined;
+  const rows: Row[] = [];
+  for (const line of readLines(full)) {
+    if (!line) continue;
     const cells = line.split("\t");
+    if (header === undefined) {
+      header = cells;
+      continue;
+    }
     const row: Row = {};
     header.forEach((name, i) => (row[name] = unescapeTsv(cells[i] ?? "")));
-    return row;
-  });
+    rows.push(row);
+  }
+  return rows;
 }
 
 /** overrides.tsv: each attribute is an `*_override` flag and the value that applies when it is set. */

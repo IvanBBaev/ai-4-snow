@@ -61,7 +61,8 @@
 //   that is code (`previous.u_token`, `gs.getProperty(…)`) stays; so is a script (maskScript: the
 //   journal keeps one so). In a log line (maskLogLine) a value is data, whatever its shape, and a
 //   `,` or `;` that more of it follows starts it (`apiKey=,…`), unless a field of its own follows
-//   (`token=,user=a`).
+//   (`token=,user=a`). The quoted value that the released masking left after its marker on `==`
+//   (`u_token=[REDACTED:secret]"…"`) is masked there too, in what the other readings leave (FIX-181).
 //   In an encoded query ("query" mode) a masked value ends at its term's `^`, and each of its
 //   `@` or `,` parts is masked on its own, so `u_token=x^state=1` keeps `^state=1`.
 // - Formats (B-240): a credential known by its own shape (masking.json tokens) goes wherever it
@@ -4500,9 +4501,66 @@ export function maskPlain(text: string, context: MaskContext = {}): string {
   return stable(text, (value, count) => maskFreeText(value, "text", { ...context, drop: true }, count, false)).value;
 }
 
-/** A log line of a run with its secrets masked, and how many were (B-216, B-250); FIX-145's reading only adds (additive). */
+/** False while maskAsVersion25 and earlier read: a log line's leftover (leftoverLiterals) is then left as before FIX-181. */
+let leftoverRead = true;
+/** An operator with a marker right after it, the name before it (also quoted, a member's or a getter's: `x['password']`, `getValue('u_token')`), and the white space before the operator and after the marker. The name is read back from the operator, so that a long line without one costs nothing. */
+const RELEASED_MARKER = /[=:](?<=([\w$.-]{1,128})(?:\\{0,4}["'`][\])]?)?(\s{0,64})[=:])\[REDACTED:[a-z]+\](\s*)(?=\\*["'`])/g;
+
+/**
+ * In a log line, the quoted value that the released masking left after its marker on `==` (FIX-181, releasedLeftover:
+ * `u_token=[REDACTED:secret]"…"`), masked whole. As in a condition, white space after the marker needs white space before
+ * the operator too. It closes on its line (one in backticks, anywhere); a quote right before a line break, an apostrophe
+ * of prose (`token=[REDACTED:secret]'s owner`) and the key of what follows (`"Cookie":`) start no such value.
+ */
+function leftoverLiterals(text: string): string {
+  const spans: Array<[number, number]> = [];
+  // The end of the line at hand, looked up once per line: many markers on one long line stay linear.
+  let line = -1;
+  for (const match of text.matchAll(RELEASED_MARKER)) {
+    if ((match[3] !== "" && match[2] === "") || !isSecretName(match[1] as string)) continue;
+    const at = match.index + match[0].length;
+    const delimiter = delimiterAt(text, at);
+    if (delimiter === undefined) continue;
+    if (line < at) line = lineEnd(text, at, text.length);
+    if (proseQuote(text, at, line)) continue;
+    const literal = literalAt(text, at, delimiter === "`" ? text.length : line, delimiter);
+    if (literal === undefined || keptValue(text.slice(literal.start, literal.end))) continue;
+    const next = skipSpace(text, literal.end + delimiter.length, text.length);
+    if (!/^(?::|=(?!=))/.test(text.slice(next, next + 2))) spans.push([literal.start, literal.end]);
+  }
+  return replaceRanges(text, spans);
+}
+
+/** True when the quote at `at` ends its line (`end`: the line's end), or is prose's apostrophe (`abc's owner`) that no `'` closes as a literal there (one that a letter, digit, `_` or `$` follows is the next apostrophe or literal). */
+function proseQuote(text: string, at: number, end: number): boolean {
+  if (/^["'`]\r?\n/.test(text.slice(at, at + 3))) return true;
+  if (!APOSTROPHE.test(text.slice(at, at + 4))) return false;
+  const close = quotedAt(text, at, end)?.end;
+  return close === undefined || VALUE_START.test(text[close + 1] ?? "");
+}
+
+/**
+ * A log line of a run with its secrets masked, and how many were (B-216, B-250); FIX-145's reading only adds (additive).
+ * FIX-181's reading (leftoverLiterals) only adds too: what it or the others hide of the line is hidden (unionOf), and it
+ * then takes what they leave, until neither changes the line. A line that does not settle fails closed: one marker.
+ */
 export function maskLogLine(line: string, context: MaskContext = {}): { value: string; count: number } {
-  return logLineMasked(line, context, true);
+  const masked = logLineMasked(line, context, true);
+  if (!leftoverRead) return masked;
+  const own = leftoverLiterals(line);
+  let current = masked;
+  if (own !== line) {
+    const union = unionOf(line, [masked.value, own]);
+    current = { value: union.value, count: Math.max(masked.count, union.count) };
+  }
+  for (let round = 0; round <= MERGE_ROUNDS; round++) {
+    const read = current === masked ? masked.value : logLineMasked(current.value, context, true).value;
+    const value = leftoverLiterals(read);
+    if (value === current.value) return current;
+    const added = (value.match(MARKERS_IN)?.length ?? 0) - (current.value.match(MARKERS_IN)?.length ?? 0);
+    current = { value, count: current.count + Math.max(0, added) };
+  }
+  return { value: MARKER, count: 1 };
 }
 
 /** maskLogLine; `shapes`: a literal is also read by its shape (FIX-148), which the text of a script's literal or comment (maskCodeText) is not. */
@@ -4687,11 +4745,21 @@ export function maskAsVersion23(text: string, kind: "script" | "text" | "query" 
 export function maskAsVersion24(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
   narrowRead = false;
   try {
+    return maskAsVersion25(text, kind, context);
+  } finally {
+    narrowRead = true;
+  }
+}
+
+/** For the tests: what version 25 (FIX-241) makes of a text, which FIX-181's reading only adds to. */
+export function maskAsVersion25(text: string, kind: "script" | "text" | "query" | "log", context: MaskContext = {}): string {
+  leftoverRead = false;
+  try {
     if (kind === "script") return maskScript(text, false, context).value;
     if (kind === "log") return maskLogLine(text, context).value;
     return maskText(text, kind, context);
   } finally {
-    narrowRead = true;
+    leftoverRead = true;
   }
 }
 

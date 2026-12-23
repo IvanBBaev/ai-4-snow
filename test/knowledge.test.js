@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIXED_NOW, runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
-import { fakeSysId, keysetPage, knowledgeFixture, pageRequest, plausible, sameKnowledge } from "./support/knowledge.mjs";
+import { fakeSysId, keysetPage, knowledgeFixture, pageRequest, plausible, READ_CHUNK, sameKnowledge, watchReads } from "./support/knowledge.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
@@ -2762,4 +2762,23 @@ test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL
   const late = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, lock: { ...unseen, now: () => expires } });
   assert.equal(late.ok, true, late.message);
   assert.match(late.warnings[0], new RegExp(`took over a stale lock of a discover started ${held.startedAt} \\(process ${child.pid} on `));
+});
+
+test("a TSV read takes a file larger than the chunk line by line and returns the same rows (FIX-181)", () => {
+  writeKnowledge("dev", "dev1.service-now.com", extracted, 1);
+  const file = path.join(currentBuild("dev").dir, "fields.tsv");
+  // Three-byte letters put a character over a chunk's end; an empty line is no row, and the last line has no line break.
+  const expected = Array.from({ length: 9000 }, (_, i) => ({ table: "task", name: `u_${i}`, label: `${"\u20ac".repeat(20 + (i % 13))}\t${i}\nend` }));
+  const lines = expected.map((row) => [row.table, row.name, escapeTsv(row.label)].join("\t"));
+  writeFileSync(file, `\ntable\tname\tlabel\n${lines.slice(0, 4000).join("\n")}\n\n${lines.slice(4000).join("\n")}`);
+  assert.ok(fs.statSync(file).size > 2 * READ_CHUNK, "the file spans several chunks");
+  const { value, whole, largest } = watchReads(file, () => readTsv("dev", "fields"));
+  assert.deepEqual(value, expected);
+  assert.equal(whole, 0, "the file is never read whole");
+  assert.ok(largest > 0 && largest <= READ_CHUNK, `one read asks for ${largest} bytes`);
+  // A row with fewer cells than the header reads the missing ones as empty; an empty file has no rows.
+  writeFileSync(file, "table\tname\tlabel\ntask\tu_short\n");
+  assert.deepEqual(readTsv("dev", "fields"), [{ table: "task", name: "u_short", label: "" }]);
+  writeFileSync(file, "");
+  assert.deepEqual(readTsv("dev", "fields"), []);
 });

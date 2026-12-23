@@ -90,12 +90,14 @@ export interface Condition {
  * `setLimit`/`chooseWindow` (`limit`: the smallest literal `setLimit`), `bounded` when those bound
  * the read for PERF ({@link PERF_BOUND_ROWS}), `single` by `get()`, and `ordered` by
  * `orderBy`/`orderByDesc`/`ORDERBY`. `cut` is set past {@link MAX_FILTER_GROUPS}: the groups are not
- * read and no fragment is kept, only the conditions added beside the groups.
+ * read and no fragment is kept, only the conditions added beside the groups. `cutWildcard` is set when
+ * a dropped group had a condition that matches inside its value ({@link isLeadingWildcard}).
  */
 export interface Filter {
   groups: Condition[][][];
   unknown: boolean;
   cut?: boolean;
+  cutWildcard?: boolean;
   fragments: string[];
   limit: number | undefined;
   limited: boolean;
@@ -480,6 +482,15 @@ export function stringFragments(node: AnyNode, known?: (n: AnyNode) => string | 
 /** The text index's own field: a search in it reads the index, whatever its operator (B-272). */
 export const TEXT_INDEX_FIELD = "123TEXTQUERY321";
 
+/**
+ * The operators that match inside the value (B-272; OD-30 C2): an index on the field does not help,
+ * so the database reads the table's rows until it has enough matches, whatever `setLimit` says.
+ */
+const LEADING_WILDCARDS: ReadonlySet<string> = new Set(["LIKE", "CONTAINS", "ENDSWITH", "NOT LIKE", "NOTLIKE", "DOES NOT CONTAIN", "MATCH_RGX"]);
+export const isLeadingWildcard = (c: Condition): boolean => c.field !== TEXT_INDEX_FIELD && LEADING_WILDCARDS.has(c.operator.trim().toUpperCase());
+/** Some condition of the groups matches inside its value. */
+export const anyWildcard = (groups: Condition[][][]): boolean => groups.some((group) => group.some((clause) => clause.some(isLeadingWildcard)));
+
 /** An encoded query as OR-ed groups of AND-ed clauses; undefined when it does not parse. */
 function encodedGroups(query: string): Condition[][][] | undefined {
   const parsed = parseEncodedQuery(query);
@@ -527,13 +538,16 @@ function addEncodedQuery(filter: Filter, and: Condition[][], arg: AnyNode | unde
   // An empty query has no group: it adds no condition (crossing with nothing would drop every group).
   if (groups.length === 0) return;
   if (groups.length === 1) and.push(...groups[0]!);
-  else if (filter.groups.length * groups.length > MAX_FILTER_GROUPS) filter.cut = true;
-  else filter.groups = cross(filter.groups, groups);
+  else if (filter.groups.length * groups.length > MAX_FILTER_GROUPS) {
+    filter.cut = true;
+    if (anyWildcard(groups)) filter.cutWildcard = true;
+  } else filter.groups = cross(filter.groups, groups);
 }
 
 /** Ends a filter under construction: every group has the conditions in `and`; past the bound they are all it holds. */
 function closeFilter(filter: Filter, and: Condition[][]): Filter {
   if (filter.cut) {
+    if (anyWildcard(filter.groups)) filter.cutWildcard = true;
     filter.groups = [[]];
     filter.fragments = [];
   }

@@ -321,3 +321,30 @@ test("next and the order of the blocks put KB and CORR fixes before PERF ones; t
   assert.match(verdict.findings.find((f) => f.rule === "PERF-HUGE-TABLE").fix, /Take the window from the question, or ask the user for one/);
   assert.match(judge("return A4S.count('task');").findings[0].fix, /Never narrow the question/);
 });
+
+// FIX-228 drops the groups of a filter past 64 queries of ^NQ: a limit must not hide a condition that was in them.
+test("past 64 queries of ^NQ a limit hides neither a condition that matches inside a value nor a missing bound", () => {
+  const states = (n, first) => [first, ...Array.from({ length: n - 1 }, (_, i) => `state=${i}`)].join("^NQ");
+  const read = (limit, ...queries) =>
+    `var gr = new GlideRecord('task');\n${queries.map((q) => `gr.addEncodedQuery('${q}');\n`).join("")}gr.setLimit(${limit});\ngr.query();\nwhile (gr.next()) A4S.log(gr.getUniqueValue());`;
+  const LIKE = "short_descriptionLIKEvpn";
+  const scan = (text, options) => perf(judge(text, options)).filter((f) => f.startsWith("PERF-HOT-TABLE-SCAN"));
+  const proven = { kb: knowledge(ROWS), isProtected: true };
+  assert.ok(ROWS.task > PROVEN_SCAN_ROWS);
+  for (const [name, text] of [
+    ["64 queries", read(5, states(64, LIKE))],
+    ["65 queries", read(5, states(65, LIKE))],
+    ["the last of 65", read(5, states(65, "state=x").replace("state=63", LIKE))],
+    ["8 x 9, in the first", read(5, states(8, LIKE), states(9, "active=true"))],
+    ["8 x 9, in the second", read(5, states(8, "active=true"), states(9, LIKE))],
+    ["beside 65 queries", read(5, states(65, "active=true"), LIKE)],
+    ["GlideQuery", `return GlideQuery.parse('task', '${states(65, LIKE)}').limit(5).select('number').toArray(5);`],
+  ]) {
+    assert.deepEqual(scan(text, { isProtected: true }), ["PERF-HOT-TABLE-SCAN:warn"], name);
+    assert.deepEqual(scan(text, proven), ["PERF-HOT-TABLE-SCAN:block"], name);
+  }
+  for (const n of [64, 65]) {
+    assert.deepEqual(perf(judge(read(5, states(n, "active=true")), proven)), [], `${n} queries without one, bounded`);
+    assert.deepEqual(scan(read(500000, states(n, "active=true")), { isProtected: true }), ["PERF-HOT-TABLE-SCAN:warn"], `${n} queries, a limit past the bound`);
+  }
+});

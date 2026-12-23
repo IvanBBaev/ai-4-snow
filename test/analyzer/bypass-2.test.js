@@ -1463,7 +1463,7 @@ test("PERF-HOT-TABLE-SCAN and PERF-UNBOUNDED-QUERY warn on a filter past 64 quer
     return `var kgfixRows = new GlideRecord('${table}');\nkgfixRows.addEncodedQuery('${query}');\nkgfixRows.query();\nwhile (kgfixRows.next()) A4S.log(kgfixRows.getValue('number'));`;
   };
   const found = (script, rule) => judgeScript(script, { flags: flags({}), context: { protected: false } }).findings.filter((f) => f.rule === rule);
-  // A read of a hot table gets the first warning alone, so the second is asked of another table.
+  // Each rule is asked of a table where it is judged alone.
   for (const [table, rule] of [
     ["task", "PERF-HOT-TABLE-SCAN"],
     ["sys_user", "PERF-UNBOUNDED-QUERY"],

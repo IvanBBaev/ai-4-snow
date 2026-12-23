@@ -56,6 +56,8 @@ import {
   PERF_BOUND_ROWS,
   recordTracker,
   TEXT_INDEX_FIELD,
+  anyWildcard,
+  isLeadingWildcard,
   UNKNOWN_OPERAND,
   unwrap,
   type Condition,
@@ -224,16 +226,10 @@ function sourceName(node: AnyNode): string {
   return "";
 }
 
-/**
- * The operators that match inside the value (B-272; OD-30 C2): an index on the field does not help,
- * so the database reads the table's rows until it has enough matches, whatever `setLimit` says.
- */
-const LEADING_WILDCARDS: ReadonlySet<string> = new Set(["LIKE", "CONTAINS", "ENDSWITH", "NOT LIKE", "NOTLIKE", "DOES NOT CONTAIN", "MATCH_RGX"]);
-const isLeadingWildcard = (c: Condition): boolean => c.field !== TEXT_INDEX_FIELD && LEADING_WILDCARDS.has(c.operator.trim().toUpperCase());
 /** A search in the text index for some text: an empty one is not known to filter anything. */
 const isTextSearch = (c: Condition): boolean => c.field === TEXT_INDEX_FIELD && isSelectiveOperator(c.operator) && c.empty !== true;
-/** Some condition of the filter matches inside its value. */
-const hasLeadingWildcard = (filter: Filter): boolean => filter.groups.some((group) => group.some((clause) => clause.some(isLeadingWildcard)));
+/** Some condition of the filter matches inside its value, those of the groups dropped past the bound included. */
+const hasLeadingWildcard = (filter: Filter): boolean => filter.cutWildcard === true || anyWildcard(filter.groups);
 
 const conditionOn =
   (keys: readonly string[]) =>

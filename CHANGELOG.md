@@ -49,6 +49,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   of it at any depth, FIX-272). The
   masking, now version 17, reads a secret assigned through a quoted property name in brackets
   (`x['password'] = '<value>'`) in `error.source` and in a log line as it reads a dotted name (FIX-212).
+- The masking, now version 26, reads in a log line, a failure and a reason the quoted value that an older build's masking left
+  after its marker on `==` (`u_token=[REDACTED:secret]"…"`) as the compared value it is, as in a condition, also where it
+  starts a new line or a regular expression with quotes stands on its line. `kb grep` and every read of a knowledge TSV file
+  read it in chunks, line by line, no longer whole (FIX-181).
 - The masking, now version 25, keeps what FIX-147's and FIX-148's catch-alls hid with no value in it: in a call in a
   secret's value, a literal a reading masked in part whose rest is only names before an operator and a marker, prose of two
   words or more that ends in a secret's name with no value after it as a message call's first argument, and the key of

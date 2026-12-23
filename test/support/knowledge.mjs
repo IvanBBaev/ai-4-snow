@@ -1,7 +1,8 @@
 // Knowledge fixtures. writeKnowledge() refuses implausible extractions (B-015), so a
 // small hand-written fixture is topped up with sys_user, task and filler tables.
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import fs, { existsSync, readdirSync, readFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { sqliteStatus } from "../../build/knowledge/index-db.js";
 import { MIN_TABLES, RAW_DIR } from "../../build/knowledge/store.js";
@@ -21,6 +22,32 @@ export function plausible(extracted) {
   for (const name of ["sys_user", "task"]) if (!tables.some((row) => row[1] === name)) add(name, name);
   for (let i = 1; tables.length < MIN_TABLES; i++) add(`u_filler_${i}`, `Filler ${i}`);
   return { ...extracted, datasets: { ...extracted.datasets, tables, fields } };
+}
+
+/** The most bytes one read of a TSV file may ask for (staging.ts, readLines). */
+export const READ_CHUNK = 256 * 1024;
+
+/** What `work` returns, how often it read `file` whole and the largest single read it asked for (FIX-181). */
+export function watchReads(file, work) {
+  const { readFileSync: realWhole, readSync: realRead } = fs;
+  let whole = 0;
+  let largest = 0;
+  fs.readFileSync = function (name, ...rest) {
+    if (name === file) whole++;
+    return realWhole.call(this, name, ...rest);
+  };
+  fs.readSync = function (fd, buffer, ...rest) {
+    largest = Math.max(largest, typeof rest[1] === "number" ? rest[1] : buffer.byteLength);
+    return realRead.call(this, fd, buffer, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    return { value: work(), whole, largest };
+  } finally {
+    fs.readFileSync = realWhole;
+    fs.readSync = realRead;
+    syncBuiltinESMExports();
+  }
 }
 
 /** sys_id of a fake instance's row i: zero-padded hex, so code-point order is row order. */

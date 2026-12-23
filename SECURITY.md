@@ -2092,8 +2092,8 @@ reviewed repository code).
   literal after any other marker is always read, a `,` or `;` that more of a value follows starts
   the value (`apiKey=,…`) unless a field of its own follows (`token=,user=admin` keeps `user=admin`,
   so a secret that itself starts like one, `apiKey=,k9=…`, shows as before FIX-002), and what the
-  released masking left after its marker on `==` is no compared value, as for B-250 (no fresh text
-  holds that marker; `kb` reads what an older build stored as a condition). A term's value in a
+  released masking left after its marker on `==` is a compared value, as in a condition (FIX-181;
+  no fresh text holds that marker). A term's value in a
   string is read on from a word in it that is such a name with an operator after it, or a term that
   ends it (`'u_tokenLIKEtoken == '…'`, where a quote of the string's own kind inside it opens the
   compared literal), and a value that took a call's start, whose "closing" quote opens the call's
@@ -2439,6 +2439,15 @@ reviewed repository code).
   inside it and no closing brace after) to the end of its field: the line, a connection string's member or a JSON string. A closed
   braced value and the text after it read as version 22 reads them. Measured over the tracked text files, each read three ways, it
   changes 0 of 248,445 distinct lines (0.000%, the 2% line of FIX-248 is far off), so it is a rule, not a limit.
+  Masking version 26 (FIX-181) masks in a log line, a failure and a reason the quoted value that the released masking left after its
+  marker on `==`, as a condition does, also where a line break stands between them or a regular expression with quotes on the
+  line misleads the line's quotes. It reads the line beside version 25's readings and then what they leave, so what version 25
+  hides stays hidden. As in a condition, white space after the marker needs white space before the operator too
+  (`u_token=[REDACTED:secret] "…"` keeps the literal unless another rule masks it). A quoted literal glued to a masked bare value
+  (`token=<value>"<literal>"`) is masked with it. A quoted text that `:` or `=` follows is the key of what follows and stays as
+  version 25 left it; a quote right before a line break and an apostrophe of prose (`token=abc's owner`) that no `'` of its line
+  closes start no value, and in `'` or `"` such a value ends on its line. A quote that closes the string the marker stands in
+  can be read as the start of a value, so more of that line is masked than its secret. Version 26 relaxes nothing.
   Every value, stored or shown,
   is masked again until masking it again changes nothing (three passes at most; text that a third
   pass still changes, such as

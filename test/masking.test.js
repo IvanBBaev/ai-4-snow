@@ -15,7 +15,7 @@ import path from "node:path";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "../build/analyzer/api.js";
 import { MARKER, MASK_VERSION, maskColumn, maskLogLine, maskText, maskUrl } from "../build/mask/index.js";
 import { namesSecret, parsesAsCode } from "../build/mask/broken.js";
-import { maskAsVersion19, readingsOf } from "../build/mask/text.js";
+import { maskAsVersion19, maskAsVersion25, readingsOf } from "../build/mask/text.js";
 import { redactLogs, redactValue } from "../build/redact.js";
 import { maskLine as maskJournalLine } from "../build/history.js";
 import { sanitiseReason } from "../build/protocol.js";
@@ -1264,6 +1264,111 @@ test("re-masking what the released version stored hides the compared value it le
   assert.equal(maskText(`token =${S} "${S}"`), `token =${M} "${M}"`);
 });
 
+test("what the released masking left after its marker on `==` is masked in a log line, a failure and a reason as in a condition (FIX-181)", () => {
+  const S = "plainaword";
+  const surfaces = (x) => [
+    ["a condition", maskText(x)],
+    ["a log line", maskLogLine(x).value],
+    ["a kept log", redactLogs([x]).value[0]],
+    ["an outcome's failure", maskJournalLine({ kind: "finished", outcome: { ok: false, failure: x } }).outcome.failure],
+    ["a reason", sanitiseReason(x)],
+    ["the journal's reason", maskJournalLine({ kind: "started", reason: x }).reason],
+  ];
+  for (const stored of [
+    `u_token=${M}"${S}"`,
+    `current.u_token =${M} '${S}' && x`,
+    `it's off: current.u_token =${M} "${S}"`,
+    // Over a line break, and beside a regular expression whose quotes mislead the line's.
+    `current.u_token =${M}\n"${S}" && b == 'c'`,
+    `x['password'] =${M}\r\n  '${S}'\nnext line`,
+    `foo('a', u_token :${M}\n'${S}')`,
+    `current.getValue('u_token') =${M}\n"${S}"`,
+    `/['"]/.test(z) && u_token =${M}'${S}'`,
+    `/['"]/.test(z) && x['password']=${M}'${S}'\nnext line`,
+  ]) {
+    for (const [surface, shown] of surfaces(stored)) {
+      assert.ok(!shown.includes(S), `${surface}: ${JSON.stringify(stored)} -> ${JSON.stringify(shown)}`);
+    }
+    const once = maskLogLine(stored).value;
+    assert.equal(maskLogLine(once).value, once, "masking twice changes nothing");
+  }
+  assert.equal(maskLogLine(`current.u_token =${M}\n"${S}" ok`).value, `current.u_token =${M}\n"${M}" ok`, "the marker's place and the text after it stay");
+});
+
+test("a string's end, a stray quote and an apostrophe after a marker start no value in a log line (FIX-181)", () => {
+  for (const kept of [
+    `token=${M}'s owner is gone`,
+    `token =${M}'s owner is gone\nsecond line\nit's fine here`,
+    `token=${M}"\nnext line, 3 rows`,
+    `token=${M}\n"Import finished" 12 rows`,
+  ]) {
+    assert.equal(maskLogLine(kept).value, kept);
+  }
+  assert.equal(maskLogLine(`r.get('https://h.example.com/x?token=${M}')\nrows read`).value, `r.get('${M}')\nrows read`);
+  // A fresh value: its text goes, and nothing read as a literal after it runs over a line break into the next line.
+  assert.equal(maskLogLine("password=abc's owner is gone\nit's fine").value, `password=${M}'s owner is gone\nit's fine`);
+  assert.equal(maskLogLine("password=owner1's owner is gone\nit's fine").value, `password=${M}'${M}\nit's fine`);
+  assert.equal(maskLogLine(`password=${M}'${M}\nit's fine`).value, `password=${M}'${M}\nit's fine`);
+});
+
+test("a quoted key after a masked value stays a key in a log line, so that its own value is masked as before (FIX-181)", () => {
+  const S = "Zq7MKHanT4Pu8HnT";
+  for (const first of ["abc", "sid=abc}{", M, `${M}}{`])
+    for (const quote of ['"', "'", '\\"'])
+      for (const [name, operator] of [
+        ["Cookie", ":"],
+        ["Cookie", ":s="],
+        ["password", ":"],
+        ["password", " : "],
+        ["u_token", "="],
+        ["u_token", "=="],
+        ["u_token", " != "],
+        ["X-API-Key", ", "],
+        ["name", ':"u_token","value":'],
+      ])
+        for (const wrap of ["", quote]) {
+          if (operator === ", " && wrap === "") continue;
+          for (const field of ["Cookie:", "token=", `${quote}Cookie${quote}:`, `{${quote}token${quote}:`]) {
+            const text = `${field}${first}${quote}${name}${quote}${operator}${wrap}${S}${wrap}}`;
+            // Only what version 25 hid is held here: some of these forms no version reads as a named value.
+            const released = maskAsVersion25(text, "log");
+            if (released.includes(S)) continue;
+            const once = maskLogLine(text).value;
+            assert.ok(!once.includes(S), `${JSON.stringify(text)} -> ${JSON.stringify(once)}`);
+            // Version 25 masks a few of these keys only when it reads its own result again; the reading adds no such text.
+            if (maskAsVersion25(released, "log") !== released) assert.equal(once, released);
+            else assert.equal(maskLogLine(once).value, once, "masking twice changes nothing");
+          }
+        }
+  for (const text of [`{"Cookie":sid=abc}{"Cookie":s=${S}}`, `token=abc"password":"${S}"`, `token=${M}"password":"${S}"`, `token=${M}"password":${S}`])
+    assert.ok(!maskLogLine(text).value.includes(S), text);
+});
+
+test("the reading of a leftover looks a line's end up once per line and never lowers the count of what is masked (FIX-181)", () => {
+  // The characters read in search of a line break, counted and not timed, so that the machine's load decides nothing.
+  const searched = (mask) => {
+    const original = String.prototype.indexOf;
+    let sum = 0;
+    String.prototype.indexOf = function (what, from = 0) {
+      const at = original.call(this, what, from);
+      if (what === "\n") sum += (at < 0 ? this.length : at) - from;
+      return at;
+    };
+    try {
+      mask();
+    } finally {
+      String.prototype.indexOf = original;
+    }
+    return sum;
+  };
+  for (const unit of [`u_token=${M}'s `, `u_token=${M}"x" `]) {
+    const line = unit.repeat(500);
+    const added = searched(() => maskLogLine(line)) - searched(() => maskAsVersion25(line, "log"));
+    assert.ok(added < line.length * 20, `${unit}: ${added} characters for a line of ${line.length}`);
+  }
+  assert.ok(maskLogLine(`'u_token'=${M}= password\r\n:${M}\`QH6pEMueNgvR\nQmUnSGJUXyqD\`\n`).count >= 3);
+});
+
 // --- properties of the tokenizer -------------------------------------------------------------------
 
 const NAMES = [
@@ -1606,6 +1711,10 @@ const PINNED = {
   25: {
     data: "d2c86f2ff3b464f2d1f9d2e5fffe1c4542ce696bd7eb5cceb16eded28b7ae7f9",
     engine: "b309448f68a56c79803c5c4d5a37d71a50c1b2739e5343fa1cf6ac89c9cb1fad",
+  },
+  26: {
+    data: "61d1550e52a2d0d0cdce3d55a77479832fcca1251af05bee66a4a0e1824702c0",
+    engine: "eb0569fc9efacab1954e02d0e1fc310556a2fa29291e82899dc77bd1e8bdd898",
   },
 };
 

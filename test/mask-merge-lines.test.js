@@ -100,6 +100,7 @@ test("version 20 hides what version 19 hid over generated and mutated texts, sho
           // What version 25 shows of what version 19 hid is FIX-241's narrowing (a getter's key, prose, a literal masked in part, a
           // commit id): there version 24, which FIX-248 made, is held to version 19, and the texts are counted, so that the
           // narrowing cannot grow unseen; the planted values are held to version 19 below whatever the version.
+          // Version 26 (FIX-181) hides one of version 25's 174 again: a getter's key after a masked value, in a log line.
           if (unionOf(text, [now, before]).value !== unionOf(text, [now]).value) {
             narrowed++;
             const v24 = readV24[reading](text);
@@ -114,7 +115,7 @@ test("version 20 hides what version 19 hid over generated and mutated texts, sho
   }
   assert.ok(texts > 3000 && planted > 6000, `${texts} texts, ${planted} values planted`);
   assert.deepEqual(hiddenLess.slice(0, 5), []);
-  assert.equal(narrowed, 174);
+  assert.equal(narrowed, 173);
   assert.deepEqual(lost.slice(0, 5), []);
   assert.deepEqual(changed.slice(0, 5), []);
 });

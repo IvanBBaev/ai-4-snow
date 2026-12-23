@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeKnowledge } from "../build/knowledge/store.js";
+import { statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { grepKnowledge } from "../build/knowledge/grep.js";
+import { currentBuild, writeKnowledge } from "../build/knowledge/store.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
-import { plausible } from "./support/knowledge.mjs";
+import { plausible, READ_CHUNK, watchReads } from "./support/knowledge.mjs";
 
 const info = (name) => ({ instanceName: name, build: "glide-x", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "", discoveredBy: "admin" });
 const field = (table, name, label) => [table, name, label, "string", "", "40", "0", "0", "1", "0", "global"];
@@ -109,4 +112,24 @@ test("grep matches the whole line; a hit over 2,000 characters is cut with the c
   ]);
   const whole = await runCli(["kb", "grep", sysId, "--in", "business_rules", "--max", "1", "-i", "dev"], { env });
   assert.deepEqual(hits(whole.stdout), [`[acme-dev] business_rules.tsv:2: ${line}`], "--max 1 prints the hit whole");
+});
+
+test("kb grep reads a file larger than the chunk line by line, with the same hits and line numbers (FIX-181)", () => {
+  const env = setup();
+  const build = currentBuild("dev", dataDir(env));
+  const file = path.join(build.dir, "fields.tsv");
+  // Three-byte letters of varying number put a character over a chunk's end; every 7th line is empty and the last has no line break.
+  const lines = ["table\tname\tlabel"];
+  for (let i = 1; i < 12_000; i++)
+    lines.push(i % 7 === 0 ? "" : `x_acme_wo_order\tu_field_${i}\t${"\u20ac".repeat(10 + (i % 13))} ${i % 1000 === 1 ? "marked" : "plain"}`);
+  lines.push("x_acme_wo_order\tu_last\t\u20ac marked");
+  writeFileSync(file, lines.join("\n"));
+  assert.ok(statSync(file).size > 2 * READ_CHUNK, "the file spans several chunks");
+  const expected = lines.flatMap((line, i) => (line.endsWith("marked") ? [`[acme] fields.tsv:${i + 1}: ${line.replaceAll("\t", " | ")}`] : []));
+  assert.ok(expected.length > 10);
+  const { value, whole, largest } = watchReads(file, () => grepKnowledge(build, "acme", /marked$/, { in: ["fields"], max: 1000 }));
+  assert.deepEqual(value.hits, expected);
+  assert.equal(value.more, 0);
+  assert.equal(whole, 0, "the file is never read whole");
+  assert.ok(largest > 0 && largest <= READ_CHUNK, `one read asks for ${largest} bytes`);
 });

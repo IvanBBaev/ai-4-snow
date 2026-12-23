@@ -30,8 +30,8 @@ test("the wrapper and every discovery script match their golden file byte for by
 // B-020: the wrapper's trailer, right before its suffix, carries the tag of the golden nonce.
 test("every golden script carries the attribution trailer right after its last line", () => {
   for (const name of readdirSync(dir).filter(isGolden)) {
-    // A fragment is a part of another script's prelude: the script that carries it has the trailer.
-    if (name.startsWith("fragment-")) {
+    // B-968's fragment is a part of another script's prelude: the script that carries it has the trailer.
+    if (name === "fragment-table-access.js") {
       assert.doesNotMatch(readFileSync(path.join(dir, name), "utf8"), /ai-4-snow/, name);
       continue;
     }

@@ -43,7 +43,7 @@ export const TABLE_ACCESS_MAX = 64;
 
 const TABLE_NAME = /^[a-z][a-z0-9_]{0,79}$/;
 
-/** The permissions one table needs: an entry of the check's parameter, and the decision's input. */
+/** The permissions one table needs, `reach` always among them: an entry of the check's parameter, and the decision's input. */
 export interface TableNeed {
   table: Identifier;
   needs: TablePermission[];
@@ -70,7 +70,10 @@ export interface TableAccessRefusal {
 
 const NEEDED: Readonly<Record<ChangeOp["op"], TablePermission>> = { insert: "create", update: "update", remove: "delete" };
 
-/** The permissions a step's operations need, one entry per table. Throws on an operation or a table name that is none, and past the most tables. */
+/**
+ * The permissions a step's operations need, one entry per table. A step without operations needs
+ * no table and does not ask: both sides refuse the empty list this gives for it. Throws on an operation or a table name that is none, and past the most tables.
+ */
 export function tableNeeds(ops: readonly Pick<ChangeOp, "op" | "table">[]): TableNeed[] {
   const needs = new Map<Identifier, Set<TablePermission>>();
   for (const { op, table } of ops) {
@@ -88,7 +91,21 @@ const MESSAGE_END = ". The step wrote nothing, and no flag unlocks this.";
 const MESSAGE_UNREADABLE =
   "The step came without a readable list of the tables and permissions it needs, so their access was not checked. The step wrote nothing, and no flag unlocks this.";
 export const TABLE_ACCESS_NEXT =
-  "Tell the user: the person grants it in the instance UI, in the Application Access settings of the table record. reach is Accessible from: All application scopes, with Can read; create, update and delete are Can create, Can update and Can delete. The CLI never sets these fields. Then run the command again.";
+  "Tell the user: the table must exist and its record be readable, and the person grants the access in the instance UI, in the Application Access settings of the table record. reach is Accessible from: All application scopes, with Can read; create, update and delete are Can create, Can update and Can delete. The CLI never sets these fields. Then run the command again.";
+export const TABLE_ACCESS_UNREADABLE_NEXT =
+  "Tell the user: this is a fault in how the CLI called its own check, not a setting of the instance. There is nothing to grant, and running the command again does not help.";
+
+/** Whether a list of needs is one the decision may judge; tableAccessNeeds below is the same rule on the instance. */
+function readableNeeds(list: unknown): list is TableNeed[] {
+  if (!Array.isArray(list) || !list.length || list.length > TABLE_ACCESS_MAX) return false;
+  return list.every((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return false;
+    const { table, needs } = entry as { table?: unknown; needs?: unknown };
+    return (
+      typeof table === "string" && Array.isArray(needs) && needs.includes("reach") && needs.every((need) => TABLE_PERMISSIONS.includes(need as TablePermission))
+    );
+  });
+}
 
 /** The rows of a fragment's result for one table: any other shape is no row. */
 function factFor(facts: unknown, table: Identifier): Record<string, unknown> | undefined {
@@ -102,9 +119,11 @@ function factFor(facts: unknown, table: Identifier): Record<string, unknown> | u
 /**
  * The decision: null when every table grants what the step needs, else the refusal, naming each
  * table and permission. `facts` is the fragment's result as it came back, not trusted: only an
- * explicit `true` grants, and a table it has no row for, or two, grants nothing.
+ * explicit `true` grants, and a table it has no row for, or two, grants nothing. A list of needs
+ * that is empty or malformed, or an entry without `reach`, is refused with no grant to name.
  */
 export function tableAccessRefusal(needs: readonly TableNeed[], facts: unknown): TableAccessRefusal | null {
+  if (!readableNeeds(needs)) return { kind: "table-access", message: MESSAGE_UNREADABLE, grants: [], next: TABLE_ACCESS_UNREADABLE_NEXT };
   const grants: TableGrant[] = [];
   for (const { table, needs: permissions } of needs) {
     const fact = factFor(facts, table);
@@ -157,18 +176,21 @@ export const TABLE_ACCESS_PARAM = "tableAccess";
 /**
  * The decision on the instance, for the prelude's `table-access` slot (B-917): these helpers after
  * the fragment's, and TABLE_ACCESS_CHECK in `before`. It uses the wrapper's isArray, q and refuse.
- * A parameter that is missing or malformed is refused before any read.
+ * A parameter that is missing, empty or malformed, or an entry without `reach`, is refused before
+ * any read, so the slot is filled only for a step with operations.
  */
 export const TABLE_ACCESS_HELPERS: readonly string[] = [
   ...TABLE_ACCESS_FRAGMENT,
-  `function tableAccessRefuse(message, grants) { refuse('table-access', '{"message":' + q(message) + ',"grants":[' + grants + '],"next":' + q('${TABLE_ACCESS_NEXT}') + '}'); }`,
+  `function tableAccessRefuse(message, grants, next) { refuse('table-access', '{"message":' + q(message) + ',"grants":[' + grants + '],"next":' + q(next) + '}'); }`,
   [
     "function tableAccessNeeds(list) {",
-    "var i, k, p;",
-    `if (!isArray(list) || list.length > ${TABLE_ACCESS_MAX}) { return false; }`,
+    "var i, k, p, reach;",
+    `if (!isArray(list) || !list.length || list.length > ${TABLE_ACCESS_MAX}) { return false; }`,
     "for (i = 0; i < list.length; i++) {",
-    "if (!list[i] || typeof list[i].table !== 'string' || !isArray(list[i].needs) || !list[i].needs.length) { return false; }",
-    `for (k = 0; k < list[i].needs.length; k++) { p = list[i].needs[k]; if (${TABLE_PERMISSIONS.map((p) => `p !== '${p}'`).join(" && ")}) { return false; } }`,
+    "if (!list[i] || typeof list[i].table !== 'string' || !isArray(list[i].needs)) { return false; }",
+    "reach = false;",
+    `for (k = 0; k < list[i].needs.length; k++) { p = list[i].needs[k]; if (${TABLE_PERMISSIONS.map((p) => `p !== '${p}'`).join(" && ")}) { return false; } if (p === 'reach') { reach = true; } }`,
+    "if (!reach) { return false; }",
     "}",
     "return true;",
     "}",
@@ -176,7 +198,7 @@ export const TABLE_ACCESS_HELPERS: readonly string[] = [
   [
     "function tableAccessCheck(list) {",
     "var named = '', grants = '', i, k, p, fact;",
-    `if (!tableAccessNeeds(list)) { tableAccessRefuse('${MESSAGE_UNREADABLE}', ''); }`,
+    `if (!tableAccessNeeds(list)) { tableAccessRefuse('${MESSAGE_UNREADABLE}', '', '${TABLE_ACCESS_UNREADABLE_NEXT}'); }`,
     "for (i = 0; i < list.length; i++) {",
     "fact = tableAccessOf(list[i].table);",
     "if (fact.global === true) { continue; }",
@@ -185,7 +207,7 @@ export const TABLE_ACCESS_HELPERS: readonly string[] = [
     `grants = grants + (grants ? ',' : '') + '{"table":' + q(list[i].table) + ',"permission":' + q(p) + '}';`,
     "} }",
     "}",
-    `if (grants) { tableAccessRefuse('${MESSAGE_START}' + named + '${MESSAGE_END}', grants); }`,
+    `if (grants) { tableAccessRefuse('${MESSAGE_START}' + named + '${MESSAGE_END}', grants, '${TABLE_ACCESS_NEXT}'); }`,
     "}",
   ].join(" "),
 ];

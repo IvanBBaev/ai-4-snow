@@ -15,6 +15,7 @@ import {
   TABLE_ACCESS_HELPERS,
   TABLE_ACCESS_MAX,
   TABLE_ACCESS_NEXT,
+  TABLE_ACCESS_UNREADABLE_NEXT,
   TABLE_PERMISSIONS,
   tableAccessRefusal,
   tableNeeds,
@@ -54,15 +55,18 @@ const BODY = {
   remove: `var gr = new GlideRecord('${TABLE}'); gr.get('${ID}'); return gr.deleteRecord();`,
 };
 
+/** Stands for no `tableAccess` parameter at all. */
+const NO_LIST = Symbol("no list");
+
 /** The step posted through the runner, with the check in the prelude's table-access slot. */
-async function post(runtime, op, tableAccess = tableNeeds([{ op, table: TABLE }]), body = BODY[op]) {
+async function post(runtime, op, tableAccess = tableNeeds([{ op, table: TABLE }]), body = BODY[op], slot = tableAccessSlot) {
   runtime.placeRecord(TABLE, ID, { text: "seeded" });
   const before = runtime.writes.length;
   const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
   const out = await runScript(PROFILE, body, {
     trailer: "// ai-4-snow test",
-    params: tableAccess === undefined ? {} : { tableAccess },
-    hooks: { write: true, slots: { "table-access": tableAccessSlot } },
+    params: tableAccess === NO_LIST ? {} : { tableAccess },
+    hooks: { write: true, slots: { "table-access": slot } },
     fetchImpl: instance.fetchImpl,
   });
   return { out, writes: runtime.writes.length - before };
@@ -137,7 +141,10 @@ test("AC 1: without create access an insert is refused, with it it passes; an up
 test("the refusal's next sends the person to the table's settings and says that the CLI never sets them", async () => {
   const { out } = await post(instanceWith(), "insert");
   assert.equal(out.precondition.detail.next, TABLE_ACCESS_NEXT);
-  assert.match(TABLE_ACCESS_NEXT, /the person grants it in the instance UI, in the Application Access settings of the table record/);
+  assert.match(
+    TABLE_ACCESS_NEXT,
+    /the table must exist and its record be readable, and the person grants the access in the instance UI, in the Application Access settings of the table record/,
+  );
   assert.match(TABLE_ACCESS_NEXT, /Can read.*Can create, Can update and Can delete/);
   assert.match(TABLE_ACCESS_NEXT, /The CLI never sets these fields/);
   assert.match(out.precondition.message, /no flag unlocks this/);
@@ -260,7 +267,6 @@ test("the decision trusts no fact it cannot read: a missing, doubled or malforme
   const needs = tableNeeds([{ op: "insert", table: TABLE }]);
   const good = { table: TABLE, global: false, scope: ID, reach: true, create: true, update: false, delete: false };
   assert.equal(tableAccessRefusal(needs, [good]), null);
-  assert.equal(tableAccessRefusal([], undefined), null, "no operation needs nothing");
   const both = ["reach", "create"];
   for (const [rows, missing] of [
     [undefined, both],
@@ -274,6 +280,7 @@ test("the decision trusts no fact it cannot read: a missing, doubled or malforme
     [[{ ...good, table: "x_acme_story_item" }], both],
     [[{ table: TABLE, global: "true" }], both],
     [[Object.assign(Object.create({ global: true, reach: true, create: true }), { table: TABLE })], both],
+    [[Object.assign(Object.create({ table: TABLE }), { global: false, reach: true, create: true })], both],
     [[{ ...good, create: "true" }], ["create"]],
     [[{ ...good, reach: 1 }], ["reach"]],
   ])
@@ -284,23 +291,77 @@ test("the decision trusts no fact it cannot read: a missing, doubled or malforme
     );
 });
 
-test("the check refuses a parameter that is missing or malformed, before any read", async () => {
+/** The slot with the check's own setWorkflow and query calls printed, so a test sees what it read. */
+const spiedSlot = () => {
+  const { helpers, before } = tableAccessSlot();
+  const spy =
+    "var spied = GlideRecord.prototype, realQuery = spied.query, realFlow = spied.setWorkflow; spied.setWorkflow = function (on) { PRINT('READ workflow ' + on); return realFlow.call(this, on); }; spied.query = function () { PRINT('READ query ' + this.getTableName()); return realQuery.apply(this, arguments); };";
+  return { helpers, before: [`${spy} try { ${before.join(" ")} } finally { spied.query = realQuery; spied.setWorkflow = realFlow; }`] };
+};
+const readsOf = (out) => (out.logs ?? []).filter((line) => line.includes("READ "));
+
+test("the read turns workflow off before its one query per table", async () => {
+  const { out } = await post(instanceWith(), "insert", undefined, undefined, spiedSlot);
+  assert.equal(out.precondition.kind, "table-access");
+  assert.deepEqual(
+    readsOf(out).map((line) => line.replace(/^.*READ /, "")),
+    ["workflow false", "query sys_db_object"],
+  );
+});
+
+test("Accessible from alone: package_private with every Can on is refused for reach, on both sides", async () => {
+  const own = () => instanceWith(ALL, (row) => (row.access = "package_private"));
+  const [fact] = facts(own(), [TABLE]);
+  assert.deepEqual([fact.reach, fact.create, fact.update, fact.delete], [false, true, true, true]);
+  for (const op of ["insert", "update", "remove"]) {
+    const { out, writes } = await post(own(), op);
+    assert.deepEqual([out.ran, out.precondition?.kind, writes], ["no", "table-access", 0], op);
+    assert.deepEqual(out.precondition.detail.grants, [{ table: TABLE, permission: "reach" }], op);
+    assert.deepEqual(tableAccessRefusal(tableNeeds([{ op, table: TABLE }]), [fact]).grants, out.precondition.detail.grants, op);
+  }
+});
+
+test("needs that are missing, empty or malformed, or without reach, get the same refusal on both sides, before any read", async () => {
+  const good = { table: TABLE, needs: ["reach", "create"] };
+  // Facts that grant everything, so only the list can refuse.
+  const granted = [
+    { table: TABLE, global: false, scope: ID, reach: true, create: true, update: true, delete: true },
+    { table: "incident", global: true },
+  ];
   for (const list of [
-    undefined,
+    NO_LIST,
     null,
     {},
+    "",
     "x",
+    [],
+    { 0: good, length: 1 },
     [null],
+    [5],
+    [good, null],
     [{ table: TABLE }],
     [{ table: TABLE, needs: [] }],
+    [{ table: TABLE, needs: "reach" }],
+    [{ table: TABLE, needs: { 0: "reach", length: 1 } }],
     [{ table: 7, needs: ["reach"] }],
-    [{ table: TABLE, needs: ["read"] }],
+    [{ table: TABLE, needs: ["reach", "read"] }],
+    [{ table: TABLE, needs: ["create"] }],
+    [good, { table: "incident", needs: ["update"] }],
+    [{ table: "incident", needs: [["reach"], "update"] }],
+    [{ table: "incident", needs: ["reach", ["update"]] }],
     Array(TABLE_ACCESS_MAX + 1).fill({ table: "incident", needs: ["reach"] }),
   ]) {
-    const { out, writes } = await post(instanceWith(ALL), "insert", list ?? null);
-    assert.deepEqual([out.precondition?.kind, out.ran, out.precondition?.detail.grants, writes], ["table-access", "no", [], 0], JSON.stringify(list));
-    assert.match(out.precondition.message, /without a readable list/);
+    const label = String(JSON.stringify(list)).slice(0, 80);
+    const { out, writes } = await post(instanceWith(ALL), "insert", list, undefined, spiedSlot);
+    assert.deepEqual([out.ran, out.precondition?.kind, writes, readsOf(out)], ["no", "table-access", 0, []], label);
+    const { message, detail } = out.precondition;
+    assert.match(message, /without a readable list/);
+    assert.deepEqual(detail, { grants: [], next: TABLE_ACCESS_UNREADABLE_NEXT }, label);
+    assert.deepEqual(tableAccessRefusal(list === NO_LIST ? undefined : list, granted), { kind: "table-access", message, ...detail }, label);
   }
+  assert.match(TABLE_ACCESS_UNREADABLE_NEXT, /fault in how the CLI called its own check.*nothing to grant/);
+  // At the bound the list is read.
+  assert.equal(tableAccessRefusal(Array(TABLE_ACCESS_MAX).fill({ table: "incident", needs: ["reach"] }), granted), null);
   // Names no table can have: refused as not granted.
   const { out } = await post(instanceWith(ALL), "insert", [{ table: "a^NQb", needs: ["reach"] }]);
   assert.deepEqual(out.precondition.detail.grants, [{ table: "a^NQb", permission: "reach" }]);

@@ -3701,14 +3701,8 @@ const COMMANDS: readonly Command[] = [
       if (result.ran !== "no") refreshProduction(ctx, profile, output, observedProduction ?? (result.ran === "yes" && !values.raw ? "unknown" : undefined));
       else if (refusedAsProduction) refreshProduction(ctx, profile, output, "true");
       if (writeMode && result.ran !== "no") {
-        // The class after the run counts too: the run may have raised it. A profile that is gone counts as confidential.
-        let now: Pick<ReturnType<typeof classOf>, "dataClass" | "role"> = { dataClass: "confidential", role: atStart.role };
-        try {
-          now = classStateOf(ctx, profile);
-        } catch {
-          // warned of above
-        }
-        const mail = smtpWriteWarning({ dataClass: atStart.dataClass === "confidential" ? "confidential" : now.dataClass, role: now.role }, smtp);
+        // The document's class: confidential at the start, after the run, or by what the run reported and no record holds.
+        const mail = smtpWriteWarning({ dataClass: documentProfile.policy.dataClass, role: atStart.role }, smtp);
         if (mail) output.warnings = [...(output.warnings ?? []), mail];
       }
       if (!values["no-history"] && historyFile) {

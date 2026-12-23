@@ -25,8 +25,8 @@ export function productionView(dataDir: string, profile: string, host: string, o
   return observed ?? last ?? "unknown";
 }
 
-/** The roles whose data may be real and whose profile may allow writes; `undeclared` is one of them for all the CLI knows. */
-const WARNED_ROLES: readonly EnvironmentRole[] = ["dev", "test", "clone", "undeclared"];
+/** The roles the warning is for (B-268's step 6); a profile without a declared role gets none. */
+const WARNED_ROLES: readonly EnvironmentRole[] = ["dev", "test", "clone"];
 
 /** The warning of a write that ran, or may have, on a `confidential` instance that sends e-mail or did not say; never a refusal. */
 export function smtpWriteWarning(inForce: { dataClass: DataClass; role: EnvironmentRole }, smtp: "true" | "false" | undefined): string | undefined {

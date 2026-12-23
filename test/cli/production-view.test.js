@@ -9,8 +9,8 @@ import { liveRecord, saveLive } from "../../build/knowledge/identity.js";
 import { knowledgeDir } from "../../build/knowledge/store.js";
 import { productionView, smtpWriteWarning } from "../../build/production-view.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
-import { FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
-import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
+import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { fakeFetch, scriptOutput, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const PRODUCTION = "glide.installation.production";
@@ -67,14 +67,14 @@ test("a write on a confidential instance warns while outbound e-mail is on or un
   }
 });
 
-test("the e-mail warning follows the role: dev, test, clone and no declared role warn", async () => {
+test("the e-mail warning follows the role: dev, test and clone warn, a profile without a role does not", async () => {
   for (const role of ["dev", "test", "clone", undefined]) {
     const env = testEnv();
     writeInstance(env, "dev", { dataClass: "confidential", role });
     const { json } = await run(env, { [PRODUCTION]: "false", [SMTP]: "true" }, ["--write", "--reason", "fix"], INSERT);
-    assert.equal(mailWarnings(json).length, 1, String(role));
+    assert.equal(mailWarnings(json).length, role ? 1 : 0, String(role));
   }
-  for (const role of ["uat", "staging"]) assert.equal(smtpWriteWarning({ dataClass: "confidential", role }, "true"), undefined, role);
+  for (const role of ["uat", "staging", "undeclared"]) assert.equal(smtpWriteWarning({ dataClass: "confidential", role }, "true"), undefined, role);
 });
 
 test("no e-mail warning on a read, on synthetic or internal, or where the instance refused the run", async () => {
@@ -106,6 +106,38 @@ test("a write that lost its answer warns too: the CLI did not learn whether e-ma
   assert.equal(json.ran, "unknown", JSON.stringify(json));
   assert.equal(mailWarnings(json).length, 1);
   assert.match(mailWarnings(json)[0], UNKNOWN);
+});
+
+test("a class that the write itself raises counts, also when no class record holds the raise", async () => {
+  for (const lost of [false, true]) {
+    const env = testEnv();
+    writeInstance(env, "dev", { dataClass: "internal", role: "dev" });
+    const file = path.join(tempDir("ai4snow-view-"), "q.js");
+    const answer = async (live, during, argv) => {
+      const page = scriptOutput((m) => [`${m.result}1`, `${m.meta}${JSON.stringify({ capture: {}, production: "false", ...live })}`]);
+      const post = (call) => {
+        during?.();
+        return page(call);
+      };
+      const { json } = await runCli(["run", file, "-i", "dev", ...argv], { env, fetchImpl: fakeFetch(scriptsBackground(post)).fetchImpl, approve: true });
+      assert.equal(json.ran, "yes", JSON.stringify(json));
+      return json;
+    };
+    writeFileSync(file, "return 1;");
+    await answer({ instanceName: "dev1" }, undefined, []);
+    writeFileSync(file, INSERT);
+    const write = ["--write", "--reason", "fix"];
+    assert.deepEqual(mailWarnings(await answer({ instanceName: "dev1", smtp: "true" }, undefined, write)), [], "still internal");
+    const during = lost ? () => rmSync(classFile(dataDir(env), "dev")) : undefined;
+    const json = await answer({ instanceName: "acmeprod", smtp: "true" }, during, write);
+    assert.equal(
+      json.warnings.some((one) => one.includes("its class record does not hold that")),
+      lost,
+      JSON.stringify(json.warnings),
+    );
+    assert.equal(mailWarnings(json).length, 1, `lost ${lost}: ${JSON.stringify(json.warnings)}`);
+    assert.match(mailWarnings(json)[0], ON);
+  }
 });
 
 test("instances, doctor and the dry run's target show what the last run read of the production property", async () => {

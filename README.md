@@ -156,8 +156,8 @@ SN_PROTECTED=false
   `kb`'s tag line.
 - `production` in `instances`, `doctor` and every `target` is what the CLI last recorded of
   `glide.installation.production` for the instance: `true`, `false`, or `unknown` (no run read it
-  yet, or its value was neither). A `--write` on a `confidential` instance of role `dev`, `test`,
-  `clone` or none declared warns when the run read `glide.email.smtp.active` as `true` or could not
+  yet, its value was neither, or the class record cannot be read). A write run on a `confidential` instance of role `dev`, `test`,
+  or `clone` warns when the run read `glide.email.smtp.active` as `true` or could not
   read it, since the write may send e-mail to real people; it is never refused for that.
 - A protected instance refuses `run`, `probe`, `discover` and `doctor --online` with exit 3 and
   `{"failure":"protected","needsUserConfirmation":true}` before any request. The message asks

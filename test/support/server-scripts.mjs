@@ -4,6 +4,7 @@
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { attributionTrailer, withTrailer, wrapScript } from "../../build/protocol.js";
 import { DATASETS, datasetsFor, infoTrailer, INSTANCE_SCRIPT, pageScript, pageTrailer } from "../../build/knowledge/extract.js";
+import { TABLE_ACCESS_CHECK, TABLE_ACCESS_HELPERS } from "../../build/story/table-access.js";
 
 export const GOLDEN_NONCE = "00112233445566778899aabbccddeeff";
 /** The keyset cursor of the golden next-page scripts: the sys_id of the previous page's last row. */
@@ -67,6 +68,13 @@ export function postedScripts() {
     posted[`read-only wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true });
     posted[`write-mode wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { write: true, targets: WRITE_TARGETS });
   }
+  posted["wrapper (table access)"] = wrapScript(
+    SAMPLE_BODY,
+    GOLDEN_NONCE,
+    { tableAccess: [{ table: "x_acme_story_item", needs: ["reach", "create"] }] },
+    RUN_TRAILER,
+    { slots: { "table-access": tableAccessSlot } },
+  );
   for (const [name, body] of Object.entries(discoveryScripts())) {
     posted[name] = wrapScript(body, GOLDEN_NONCE);
     posted[`${name} (read-only)`] = wrapScript(body, GOLDEN_NONCE, {}, undefined, { readOnly: true });
@@ -74,19 +82,23 @@ export function postedScripts() {
   return posted;
 }
 
+/** The table-access slot filled with B-968's fragment and check, as B-917 fills it. */
+export const tableAccessSlot = () => ({ helpers: [...TABLE_ACCESS_HELPERS], before: [TABLE_ACCESS_CHECK] });
+
 /** The write targets of the write-mode golden wrapper (B-034): a table with a field, and a property. */
 const WRITE_TARGETS = { tables: [{ table: "incident", ops: ["update"], fields: ["short_description"] }], properties: ["x_acme.flag"] };
 
 /**
  * The committed golden files (test/golden/*.js) by file name: the wrapper around a run, the wrapper a protected
  * instance gets (B-227), the wrapper of a write-mode run with the never list's copy and its targets (B-034) and the
- * discovery scripts.
+ * discovery scripts; and `fragment-table-access.js`, B-968's part of a story POST's prelude, posted only inside a wrapper.
  */
 export function goldenFiles() {
   const files = {
     "wrapper-v2.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER)}\n`,
     "wrapper-v2-read-only.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true })}\n`,
     "wrapper-v2-write.js": `${wrapScript(SAMPLE_BODY, GOLDEN_NONCE, {}, RUN_TRAILER, { write: true, targets: WRITE_TARGETS })}\n`,
+    "fragment-table-access.js": `${[...TABLE_ACCESS_HELPERS, TABLE_ACCESS_CHECK].join("\n")}\n`,
   };
   for (const [name, body] of Object.entries(discoveryScripts())) files[`${name}.js`] = `${body}\n`;
   return files;

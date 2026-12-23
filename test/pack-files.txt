@@ -258,6 +258,7 @@ build/story/render.js
 build/story/report.js
 build/story/stop.js
 build/story/store.js
+build/story/table-access.js
 build/story/types.js
 build/story/verify.js
 build/untrusted.js

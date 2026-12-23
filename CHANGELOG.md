@@ -1899,7 +1899,9 @@ show` prints the same text. Until now a string nested deeper than the members FI
   there only `WRITE-UNRESOLVED-TABLE` was reported, so allowing it sent a write on a role, code or
   schema table. In such a function a table that only the instance's knowledge makes a code table
   (one with a script field) still gets no `WRITE-CODE`, and SECURITY.md names the handed records
-  the analyzer does not follow. A read through such a name is judged as before (FIX-140).
+  the analyzer does not follow (FIX-140). A read through such a name is judged as before, but
+  its `setLimit` does not make the reads of its loop few (`PERF-GR-IN-LOOP` warns), and its
+  `isValid()` and `isValidField()` vouch for no table or field (FIX-201).
 - Claude Code's recipe denies `add`, `use` and `class` in the forms that name the CLI, also in
   `auto` mode (FIX-194): with one space between the command word and the name, a quote that
   closes the name or its path, `ai-4-snow.cmd`, `ai-4-snow.ps1` or `npm exec`'s `--`, so a path

@@ -26,7 +26,8 @@ export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggre
  * the tag runs (FIX-108); `taken` marks the helper's in a form the analyzer follows from its function
  * (FIX-142). Past the bound a union drops the taken records first, then the doubted ones (FIX-197).
  * `handed` marks a declared alias's record, and what is read from it, where the script gives `A4S` to
- * a name it does not declare and calls code the analyzer does not see (FIX-227): no unknown value is
+ * a name it does not declare and calls code the analyzer does not see (FIX-227), and the record of an
+ * alias that may not hold `A4S` where it is read (FIX-140, FIX-201): no unknown value is
  * beside it, and every rule judges it as before, but no check or limit of it vouches for anything.
  */
 export type AbstractValue =
@@ -119,7 +120,7 @@ const TAG_MARK = "``";
 const TAKEN_MARK = "``taken:";
 /** The mark of a record in doubt beside the unknown value in {@link describeValue}: it is neither a taken helper's nor one a tag or an alias gives alone. */
 const DOUBTED_MARK = "``doubted:";
-/** The mark of a declared alias's record that vouches for nothing in {@link describeValue}. */
+/** The mark of an alias's record that vouches for nothing in {@link describeValue}. */
 const HANDED_MARK = "``handed:";
 
 /**
@@ -135,7 +136,7 @@ export const isTaken = (value: AbstractValue): boolean => "taken" in value && va
 /** True for an alias's or a tag's record in doubt that holds the unknown value beside it, and what is read from it (FIX-197). */
 export const isDoubted = (value: AbstractValue): boolean => "doubted" in value && value.doubted === true;
 
-/** True for a declared alias's record where code the analyzer does not see may have reached the helper through an undeclared name, and what is read from it (FIX-227). */
+/** True for a declared alias's record where code the analyzer does not see may have reached the helper through an undeclared name (FIX-227), for the record of an alias that may not hold `A4S` (FIX-201), and for what is read from either. */
 export const isHanded = (value: AbstractValue): boolean => "handed" in value && value.handed === true;
 
 /** A value the analyzer cannot type, or whose type it does not rely on. */
@@ -520,11 +521,12 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
     // wrapper's, and so does an alias with `--raw` (FIX-141). The one doubt the direct form has and
     // FIX-089's reading of an alias does not is `A4S` given to a name the script does not declare,
     // where it calls code the analyzer does not see: there a declared alias's record is marked `handed`
-    // (FIX-227).
+    // (FIX-227). So is the record of an alias where an undeclared name on the way to it may hold
+    // another value (FIX-140, FIX-201).
     if (method === "table" && (receiver === "A4S" || isHelper(callee.object, scopes))) {
       const ofAlias = receiver !== "A4S";
       const doubted = ofAlias && mayReplaceTable(scopes);
-      const handed = ofAlias && !doubted && isDeclared(callee.object) && mayReplaceHelper(scopes);
+      const handed = ofAlias && !doubted && ((isDeclared(callee.object) && mayReplaceHelper(scopes)) || throughDoubt(callee.object));
       const records = tablesIn(argument).map((table): AbstractValue => ({
         kind: "GR",
         class: "GlideRecord",

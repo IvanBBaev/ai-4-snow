@@ -9,8 +9,9 @@
 //
 // A name the script assigns `A4S` without declaring it is a member of the global object (FIX-140): a
 // read may still see the instance's own value of that name, or one that code the analyzer does not see
-// put there. Its record stays one on its table for every rule, and a write on it is also one on a table
-// the analyzer cannot resolve, beside the table's own rules, wherever the write stands (global-names.ts,
+// put there. Its record stays one on its table for every rule, marked so that no check or limit on it
+// vouches for anything (values.ts `isHanded`, FIX-201), and a write on it is also one on a table the
+// analyzer cannot resolve, beside the table's own rules, wherever the write stands (global-names.ts,
 // unresolved-table.ts), unless the assignment provably runs before the name's only read
 // ({@link mayHoldOther}).
 

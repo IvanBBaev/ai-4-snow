@@ -363,7 +363,7 @@ export function recordTracker(options: { doubted?: boolean } = {}): RecordTracke
         fresh: binding.definitions.every((d) => d.value !== undefined && made(d.value)),
         members: uses,
         escapes: escapes.has(binding),
-        // A handed alias's record is kept as before, but vouches for nothing either (FIX-227).
+        // A record marked `handed` is kept as before, but vouches for nothing either (FIX-227, FIX-201).
         doubted: doubted || records.some(isHanded),
       });
     }

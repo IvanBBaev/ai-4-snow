@@ -352,23 +352,32 @@ test("a declared alias's record is marked as one that vouches for nothing where 
   ]) {
     assert.deepEqual(valueOfLast(`h = A4S; f(); ${alias} api.table('incident')`), handed, alias);
     assert.deepEqual(valueOfLast(`${alias} h = A4S; global.f(); api.table\`incident\``), handed, alias);
-    // No unseen call, and code the script or the catalogue shows, are no hand-off.
+    // No unseen call, and code the script or the catalogue shows, are no hand-off; a call before a read of
+    // the undeclared name itself puts that name in doubt (FIX-201).
     assert.deepEqual(valueOfLast(`h = A4S; ${alias} api.table('incident')`), plain, alias);
-    assert.deepEqual(valueOfLast(`function f() {} h = A4S; f(); gs.info('x'); ${alias} api.table('incident')`), plain, alias);
+    assert.deepEqual(
+      valueOfLast(`function f() {} h = A4S; f(); gs.info('x'); ${alias} api.table('incident')`),
+      alias === "var api = h;" ? handed : plain,
+      alias,
+    );
   }
   assert.deepEqual(valueOfLast("f(); var api = A4S; api.table('incident')"), plain);
-  // An undeclared alias keeps its own reading, and a helper the script may replace its stronger doubt.
-  assert.deepEqual(valueOfLast("h = A4S; f(); h.table('incident')"), plain);
+  // An undeclared alias in doubt has the mark too (FIX-201), one assigned right before its only read has none,
+  // and a helper the script may replace keeps its stronger doubt.
+  assert.deepEqual(valueOfLast("h = A4S; f(); h.table('incident')"), handed);
+  assert.deepEqual(valueOfLast("h = A4S; h.table('incident')"), plain);
   assert.deepEqual(valueOfLast("h = A4S; f(h); var api = A4S; api.table('incident')"), ["GR{``doubted:GlideRecord,incident}", "?"]);
   // What is read from the record keeps the mark.
   const before = "h = A4S; f(); var api = A4S; var gr = api.table('incident');";
   assert.deepEqual(valueOfLast(`${before} gr.caller_id.name`), ["Element{``handed:incident,caller_id.name}"]);
   assert.deepEqual(valueOfLast(`${before} gr.getElement('caller_id').getRefRecord()`), ["GR{``handed:GlideRecord,?}"]);
   // Beside the same record marked only as one that may be another value, in either order, it is one value, and it takes one place in a union.
-  assert.deepEqual(valueOfLast(`${before} c ? h.table('incident') : api.table('incident')`), handed);
-  assert.deepEqual(valueOfLast(`${before} c ? api.table('incident') : h.table('incident')`), handed);
+  const mixed = "h = A4S; var one = h.table('incident'); f(); var api = A4S;";
+  assert.deepEqual(valueOfLast(`${mixed} one`), plain);
+  assert.deepEqual(valueOfLast(`${mixed} c ? one : api.table('incident')`), handed);
+  assert.deepEqual(valueOfLast(`${mixed} c ? api.table('incident') : one`), handed);
   const tables = Array.from({ length: MAX_UNION }, (_, i) => `'t${i}'`).reduceRight((rest, table) => `c ? ${table} : ${rest}`);
-  assert.equal(valueOfLast(`${before} c ? h.table(${tables}) : api.table(${tables})`).length, MAX_UNION);
+  assert.equal(valueOfLast(`h = A4S; var one = h.table(${tables}); f(); var api = A4S; c ? one : api.table(${tables})`).length, MAX_UNION);
 });
 
 test("a tag on an alias of A4S gives what it gives on A4S (FIX-089, FIX-108)", () => {

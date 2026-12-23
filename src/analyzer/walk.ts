@@ -859,9 +859,9 @@ function isRecordCheck(node: AnyNode, { values }: WalkContext): boolean {
 /**
  * `rule`, and the rules it is made of, reading the doubt of a helper's call as FIX-142's "a record or
  * anything": for a rule that judges such a record, its findings as where the helper is the
- * wrapper's, and lets no check of it vouch for anything (FIX-141). A check of a declared alias's
- * record vouches for nothing either where the script hands `A4S` out through an undeclared name; the
- * rule reads that record at every other place as it reads one it relies on (FIX-227).
+ * wrapper's, and lets no check of it vouch for anything (FIX-141). A check of a record
+ * marked `handed` vouches for nothing either; the rule reads that record at every other place as it
+ * reads one it relies on (FIX-227, FIX-201).
  */
 export function readsLikely(rule: WalkRule): WalkRule {
   const wrap = (handlers: Handlers): Handlers =>

@@ -4829,8 +4829,8 @@ for (const [form, alias] of KGFIX_DECLARED) {
       assert.deepEqual(loop(`kgfixHeld = A4S;\n${unseen}${alias}`), ["warn"], unseen);
     assert.deepEqual(loop(`${alias}kgfixHeld = A4S;\nx_kg_patch();\n`, "kgfixApi.table`incident`"), ["warn"], "a tag");
     for (const before of ["", "kgfixHeld = A4S;\n", "function kgfixOwn() {}\nkgfixHeld = A4S;\nkgfixOwn();\n"])
-      // An info, which these runs leave out.
-      assert.deepEqual(loop(`${before}${alias}`), [], `no hand-off: ${before}`);
+      // An info, which these runs leave out; an alias of the name assigned twice is in doubt itself (FIX-201).
+      assert.deepEqual(loop(`${before}${alias}`), before && alias.startsWith("kgfixHeld") ? ["warn"] : [], `no hand-off: ${before}`);
   });
 }
 test("a hand-off through an undeclared name leaves the other findings of a declared alias's record as they are (FIX-227)", () => {

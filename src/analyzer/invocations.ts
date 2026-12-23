@@ -1667,6 +1667,11 @@ export function methodRuns(node: CallNode, ctx: InvocationContext): readonly Met
   return found;
 }
 
+/** The methods a variable may hold, each with the value `.bind` gave it (undefined when none did, or the analyzer cannot tell which). */
+export function heldMethods(binding: Binding, ctx: InvocationContext): ReadonlyArray<{ readonly member: MemberExpression; readonly on: AnyNode | undefined }> {
+  return takenInto(binding, ctx, 0).methods.map(({ member, bound }) => ({ member, on: bound?.on }));
+}
+
 /** True when `node` may run a method that the analyzer did not read. */
 export function runsOthers(node: CallNode, ctx: InvocationContext): boolean {
   methodRuns(node, ctx);

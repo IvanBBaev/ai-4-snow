@@ -51,6 +51,7 @@ build/analyzer/rules/kb.js
 build/analyzer/rules/namespaces.js
 build/analyzer/rules/negated-text.js
 build/analyzer/rules/never.js
+build/analyzer/rules/own-calls.js
 build/analyzer/rules/perf.js
 build/analyzer/rules/points-to.js
 build/analyzer/rules/property-rows.js

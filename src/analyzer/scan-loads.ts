@@ -8,9 +8,10 @@
 // parameter, a loop's or a catch's variable and the names of a pattern hold values the scan does
 // not know.
 //
-// A load is a next(), insert() or isValidRecord() on the variable, A4S.mustInsert() of it, or a
-// get() whose result is used: one that stands as a statement of its own may have found nothing,
-// and an update() then inserts a new record (I4-SCR-04's p17). When the script hands the variable
+// A load is an insert() or isValidRecord() on the variable, A4S.mustInsert() of it, or a get() or
+// next() whose result is used: one that stands as a statement of its own may have found nothing,
+// and an update() then inserts a new record (I4-SCR-04's p17; next() since FIX-252). A write on a
+// record made in place, in no variable (`new GlideRecord(t).update()`), has no load at all. When the script hands the variable
 // to other code, such a call on a name that holds no record the scan knows of (a function's
 // parameter) counts as well.
 //
@@ -18,20 +19,27 @@
 // stop carries `--force` already, since no script that does not parse is sent without it.
 
 import { knownClass, serverGlobal, stripGlobal } from "./api.js";
-import { DECLARES, HEADS, OPERATORS, STARTS, type ScanText } from "./scan-text.js";
+import { DECLARES, HEADS, OPERATORS, STARTS, type ScanText, type Word } from "./scan-text.js";
 
 export interface UnloadedWrite {
   /** Offset of the method's name. */
   offset: number;
-  variable: string;
+  /** The record's variable; undefined for a record made in place. */
+  variable?: string;
   method: string;
-  /** The variable of the record whose get() is called and nothing uses the result of. */
-  untested?: string;
+  /** The get() or next() on the record that nothing uses the result of, with its variable. */
+  untested?: Untested;
+}
+
+export interface Untested {
+  readonly variable: string;
+  readonly method: string;
 }
 
 const WRITES: ReadonlySet<string> = new Set(["update", "updateWithReferences", "deleteRecord"]);
-const GETS: ReadonlySet<string> = new Set(["get", "_get"]);
-const LOADS: ReadonlySet<string> = new Set([...GETS, "next", "_next", "insert", "insertWithReferences", "isValidRecord"]);
+/** The loads that may find no record: only a used result tells. */
+const TRIES: ReadonlySet<string> = new Set(["get", "_get", "next", "_next"]);
+const LOADS: ReadonlySet<string> = new Set([...TRIES, "insert", "insertWithReferences", "isValidRecord"]);
 const RECORDS: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure"]);
 /** Values that are no record. */
 const NO_RECORD: ReadonlySet<string> = new Set(["null", "undefined", "true", "false", "NaN"]);
@@ -60,6 +68,9 @@ const KEYWORDS: ReadonlySet<string> = new Set([
   "continue",
 ]);
 
+/** The words a record made in place starts with. */
+const MAKERS: ReadonlySet<string> = new Set(["new", "A4S", "global"]);
+
 /** A compound assignment's operator. */
 const COMPOUND = /^(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])=(?!=)/;
 
@@ -70,7 +81,8 @@ interface Variable {
   values: Value[];
   writes: Array<{ offset: number; method: string }>;
   loaded: boolean;
-  untested: boolean;
+  /** The method of {@link TRIES} called on it that nothing uses the result of. */
+  untested: string | undefined;
   /** The variable stands where its value goes elsewhere: an argument, a returned or assigned value, a parameter. */
   handed: boolean;
 }
@@ -95,25 +107,30 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
     starts,
   } = scan;
   const { memberAfter, callEnd } = scan;
+  /** Where a record made in place at the word `new`, `A4S` or `global` ends; undefined for another value. */
+  const madeUntil = (word: Word): number | undefined => {
+    let at = word.text === "new" ? skip(word.end) : word.start;
+    const names: string[] = [];
+    for (let part = wordFrom.get(at); part && names.length < 4; part = wordFrom.get(at)) {
+      names.push(part.text);
+      at = skip(part.end);
+      if (m[at] !== ".") break;
+      at = skip(at + 1);
+    }
+    const name = stripGlobal(names.join("."));
+    const close = m[at] === "(" ? closeOf.get(at) : word.text === "new" ? at - 1 : undefined;
+    const made = word.text === "new" ? RECORDS.has(name) : name === "A4S.table";
+    return made && close !== undefined ? close + 1 : undefined;
+  };
   /** The value an assignment gives at `k`. */
   const valueAt = (k: number): Value => {
     const literal = literalAt.get(k);
     if (literal) return ends(literal.end) ? "none" : "unknown";
     const word = wordFrom.get(k);
     if (!word) return "unknown";
-    if (word.text === "new" || word.text === "A4S" || word.text === "global") {
-      let at = word.text === "new" ? skip(word.end) : k;
-      const names: string[] = [];
-      for (let part = wordFrom.get(at); part && names.length < 4; part = wordFrom.get(at)) {
-        names.push(part.text);
-        at = skip(part.end);
-        if (m[at] !== ".") break;
-        at = skip(at + 1);
-      }
-      const name = stripGlobal(names.join("."));
-      const close = m[at] === "(" ? closeOf.get(at) : word.text === "new" ? at - 1 : undefined;
-      const made = word.text === "new" ? RECORDS.has(name) : name === "A4S.table";
-      return made && close !== undefined && ends(close + 1) ? "record" : "unknown";
+    if (MAKERS.has(word.text)) {
+      const end = madeUntil(word);
+      return end !== undefined && ends(end) ? "record" : "unknown";
     }
     // `a = b = new GlideRecord(t)`: the value of `b`, which its own assignment gives.
     const chained = m[skip(word.end)] === "=" && m[skip(word.end) + 1] !== "=" && m[skip(word.end) + 1] !== ">";
@@ -124,7 +141,7 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
   const variables = new Map<string, Variable>();
   const variable = (name: string): Variable => {
     let found = variables.get(name);
-    if (!found) variables.set(name, (found = { values: [], writes: [], loaded: false, untested: false, handed: false }));
+    if (!found) variables.set(name, (found = { values: [], writes: [], loaded: false, untested: undefined, handed: false }));
     return found;
   };
   /** The name given alone as the first argument of the call at `paren`. */
@@ -153,6 +170,19 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
     const loop = wordFrom.get(after)?.text;
     return assignedAt(after) || loop === "in" || loop === "of" ? close : undefined;
   };
+  /** `(gr).get(id)` is `gr.get(id)`: the expression from `start` to `end` with the parentheses around it alone. */
+  const inParentheses = (start: number, end: number): { start: number; end: number } => {
+    for (let left = lastChar[start]!; m[left] === "(" && m[skip(end)] === ")"; left = lastChar[start]!) {
+      const callee = wordTo.get(lastChar[left]! + 1);
+      const tested = openOf.get(lastChar[left]!);
+      const afterTest = m[lastChar[left]!] === ")" && tested !== undefined && HEADS.has(wordBefore(tested) ?? "");
+      if (callee ? !OPERATORS.has(callee.text) && !STARTS.has(callee.text) : !afterTest && ")]".includes(m[lastChar[left]!] ?? " ")) break;
+      start = left;
+      end = skip(end) + 1;
+    }
+    return { start, end };
+  };
+  const inPlace: UnloadedWrite[] = [];
   const inWith = new Set<string>();
   let bareLoad = false;
   let bound = -1;
@@ -173,22 +203,25 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
       const name = firstArgument(skip(word.end));
       if (name !== undefined) inWith.add(name);
     }
+    if (MAKERS.has(word.text)) {
+      // `new GlideRecord(t).update()`: a write on a record nothing can have loaded.
+      const until = madeUntil(word);
+      const write = until === undefined ? undefined : memberAfter(inParentheses(word.start, until).end);
+      if (write?.name !== undefined && WRITES.has(write.name) && callEnd(write.end) !== undefined) {
+        // `new GlideRecord(t).update.call(gr)` writes the other record.
+        const through = memberAfter(write.end);
+        const runsOther = through?.name === "call" || through?.name === "apply";
+        const on = runsOther ? firstArgument(skip(through.end)) : undefined;
+        if (on !== undefined) variable(on).writes.push({ offset: write.at, method: write.name });
+        else if (!runsOther) inPlace.push({ offset: write.at, method: write.name });
+      }
+    }
     if (/^\d/.test(word.text) || KEYWORDS.has(word.text)) continue;
     if (word.start < bound) {
       variable(word.text).values.push("unknown");
       continue;
     }
-    // `(gr).get(id)` is `gr.get(id)`.
-    let end = word.end;
-    let start = word.start;
-    for (let left = lastChar[start]!; m[left] === "(" && m[skip(end)] === ")"; left = lastChar[start]!) {
-      const callee = wordTo.get(lastChar[left]! + 1);
-      const tested = openOf.get(lastChar[left]!);
-      const afterTest = m[lastChar[left]!] === ")" && tested !== undefined && HEADS.has(wordBefore(tested) ?? "");
-      if (callee ? !OPERATORS.has(callee.text) && !STARTS.has(callee.text) : !afterTest && ")]".includes(m[lastChar[left]!] ?? " ")) break;
-      start = left;
-      end = skip(end) + 1;
-    }
+    const { start, end } = inParentheses(word.start, word.end);
     const at = skip(end);
     const member = memberAfter(end);
     if (member) {
@@ -204,7 +237,7 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
       if (member.name === undefined ? called === undefined : !LOADS.has(member.name)) continue;
       const record = variable(word.text);
       const statement = called !== undefined && starts(start) && ends(called);
-      if (member.name !== undefined && GETS.has(member.name) && statement) record.untested = true;
+      if (member.name !== undefined && TRIES.has(member.name) && statement) record.untested ??= member.name;
       else record.loaded = true;
     } else if (assignedAt(at)) variable(word.text).values.push(valueAt(skip(at + 1)));
     else if (m[at] === "(") bareLoad ||= LOADS.has(word.text);
@@ -232,7 +265,7 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
       if (a !== b) parent.set(a, b);
     }
   }
-  const groups = new Map<string, { record: boolean; unknown: boolean; loaded: boolean; untested?: string; handed: boolean }>();
+  const groups = new Map<string, { record: boolean; unknown: boolean; loaded: boolean; untested?: Untested; handed: boolean }>();
   for (const [name, of] of variables) {
     const root = rootOf(name);
     const group = groups.get(root) ?? { record: false, unknown: false, loaded: false, handed: false };
@@ -241,17 +274,18 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
     group.unknown ||= of.values.includes("unknown");
     // Inside `with (gr)` a load may be called by its bare name.
     group.loaded ||= of.loaded || (bareLoad && inWith.has(name));
-    if (of.untested) group.untested ??= name;
+    if (of.untested !== undefined) group.untested ??= { variable: name, method: of.untested };
     group.handed ||= of.handed;
   }
   const loadedElsewhere = [...variables].some(
     ([name, of]) => of.loaded && !groups.get(rootOf(name))!.record && knownClass(name) === undefined && serverGlobal(name) === undefined,
   );
   return [...variables]
-    .flatMap(([name, of]) => {
+    .flatMap(([name, of]): UnloadedWrite[] => {
       const group = groups.get(rootOf(name))!;
       if (!group.record || group.unknown || group.loaded || (group.handed && loadedElsewhere)) return [];
       return of.writes.map(({ offset, method }) => ({ offset, variable: name, method, ...(group.untested === undefined ? {} : { untested: group.untested }) }));
     })
+    .concat(inPlace)
     .sort((a, b) => a.offset - b.offset);
 }

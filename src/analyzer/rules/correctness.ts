@@ -42,13 +42,15 @@ import { scopeNamespace, serverGlobal, stripGlobal } from "../api.js";
 import { calledMember, childrenOf, isFunction, isLoop, isVariableName, parentMap, staticPropertyName, type CallNode } from "../ast.js";
 import { parseEncodedQuery } from "../encoded-query.js";
 import { TABLE_HELPER } from "../helper-runs.js";
-import { memberNameOf, methodRuns, runsOthers } from "../invocations.js";
+import { heldMethods, mayRebind, memberNameOf, methodRuns, OWN_BUILT_INS, runsOthers, type InvocationContext } from "../invocations.js";
 import { A4S_MEMBERS } from "../params-trust.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
+import { READ_ONLY_SINKS } from "../record-escapes.js";
 import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, likely, mayBeOther, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
+import { leavesOf, ownCalls, type OwnCalls, type Place } from "./own-calls.js";
 import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordTracker, type RecordUse } from "./records.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
@@ -1961,12 +1963,31 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
 // code around both. A variable written once with another record variable, or with an assignment
 // to one (`var g = gr`, `var gr = g2 = new GlideRecord(t)`), is that record; another variable
 // that may hold it (`var g = gr || null`, `x = gr` in an expression, one written more than once)
-// counts with its calls, though its loads prove nothing; code the record is handed to is not
-// followed. The finding is certain when no load call and no hand-over of the record (as an
+// counts with its calls, though its loads prove nothing. The finding is certain when no load call and no hand-over of the record (as an
 // argument, a tagged template's value too, a property or array value, a returned, thrown or
 // assigned value) can come before the write, and every value the variable can hold there is a
 // record made in place (new GlideRecord(…), A4S.table(…), a ?: of them) or no record at all;
 // otherwise it is uncertain, and --force lowers it.
+//
+// Since FIX-252 it follows a record further (own-calls.ts):
+// - a parameter holds the records the script's calls give it: a write on it is judged in its
+//   function and, where nothing there loads the record, at each of those calls, as if the call were
+//   the write;
+// - a function of the script that the record is given to unloads it at the call when its body may:
+//   by one of the calls above, by giving it to another function that may, or by handing it to code
+//   the analyzer does not see. Code outside the script that gets the record directly is not followed.
+//   A function that keeps it in a variable of the code around it, unloaded somewhere, may unload it
+//   at any later time;
+// - what unloads a parameter's record by another name while its function runs unloads the parameter:
+//   another parameter that a call gives the same record (`s(gr, gr)`), or the record's own variable;
+// - where the write's function may run again before it returns, a call that leads there unloads a
+//   record that the function unloads through a variable of the code around it;
+// - an alias that outlives the turn of the loop or the call that makes the record (`first = gr`)
+//   holds the same record only where it is written on this turn's path, after the record; elsewhere
+//   only its own loads count for it;
+// - a method called by a name the analyzer cannot read is a possible write too, a bound or stored
+//   method unloads the record at each call that runs it and at each call it is given to, and one
+//   bound into its own variable unloads each record it may be bound to.
 
 /** The record methods CORR-UPDATE-UNLOADED judges; A4S.mustUpdate(gr) runs gr.update(). */
 const UNLOADED_WRITES: ReadonlySet<string> = new Set(["update", "updateWithReferences", "deleteRecord"]);
@@ -1993,10 +2014,20 @@ export const MAX_GUARD_WORK = 10_000;
 /** The resets skipped for one write as unable to run between a load and it (`apart`); past it the next one counts (fail closed). */
 export const MAX_SKIPPED_RESETS = 64;
 
+/** The calls of a method bound into its own variable that are read as running on each record it may be bound to; past it no load is proven (fail closed). */
+export const MAX_UNBOUND_RUNS = 64;
+
+/** The calls followed that are given a list or an object the record is kept in; past it no load is proven (fail closed). */
+export const MAX_LIST_RUNS = 64;
+/** The parameters of one function that calls may give the same record, whose unloads count for each other; past it no load on them is proven (fail closed). */
+export const MAX_TWINS = 16;
+/** The steps spent finding which parameters may hold a record that another function unloads by its own name; past it no load on a parameter is proven (fail closed). */
+export const MAX_SHARED_WORK = 100_000;
+
 /** What a call does to a record. */
 interface RecordCall {
-  /** The method that runs on the record: A4S.mustInsert(gr) runs insert(), A4S.mustUpdate(gr) update(). */
-  method: string;
+  /** The method that runs on the record: A4S.mustInsert(gr) runs insert(), A4S.mustUpdate(gr) update(). Undefined for a name the analyzer cannot read. */
+  method: string | undefined;
   record: AnyNode;
   /** The method's name in the source, where a finding points. */
   at: AnyNode;
@@ -2008,8 +2039,8 @@ interface RecordCall {
 interface UnloadedWrite {
   /** The call, or the template whose tag is the method (`gr.update`x``). */
   call: CallNode;
-  /** `update`, `updateWithReferences`, `deleteRecord` or `A4S.mustUpdate`. */
-  method: string;
+  /** `update`, `updateWithReferences`, `deleteRecord` or `A4S.mustUpdate`; undefined for a name the analyzer cannot read. */
+  method: string | undefined;
   record: AnyNode;
   /** The record's variable; undefined for a record the call makes in place. */
   binding: Binding | undefined;
@@ -2020,6 +2051,29 @@ interface UnloadedWrite {
   ancestors: readonly AnyNode[];
   /** The function the call is in; the program for the script body. */
   fn: AnyNode;
+}
+
+/** Where a record is judged: a write, or a value given to a call. */
+interface Site {
+  /** The write, or the value given. */
+  readonly at: AnyNode;
+  /** Where the call around it ends: an argument before that runs first. */
+  readonly end: number;
+  readonly binding: Binding;
+  /** What is no unload before it: the call itself. */
+  readonly own: ReadonlySet<AnyNode>;
+  readonly fn: AnyNode;
+  /** Its enclosing nodes within its function, outermost first. */
+  readonly path: readonly AnyNode[];
+  /** The loops of them that repeat it. */
+  readonly loops: readonly AnyNode[];
+}
+
+/** A call of a method on a value the analyzer cannot tell: one bound into its own variable. */
+interface UnboundRun {
+  readonly node: AnyNode;
+  readonly fn: AnyNode;
+  readonly method: string | undefined;
 }
 
 /** A use of a record variable other than as the object of its own member. */
@@ -2042,6 +2096,8 @@ interface RecordRef {
   methods?: ReadonlyArray<string | undefined>;
   /** Where the method of a `member` is named; the write's own `at` for the write itself. */
   at?: AnyNode;
+  /** For `handed`: what is handed on, the reference or what passes its value on. */
+  value?: AnyNode;
   /** The variables the record is stored in on the way: `var g2 = gr || null`, `(x = gr).initialize()`. */
   holders: Binding[];
 }
@@ -2055,6 +2111,8 @@ interface Point {
   self: AnyNode;
   /** The function that declares the variable it acts on; the program for the script body's. */
   owner: AnyNode;
+  /** The variable gets another value there: no call on the record it had. */
+  given?: true;
 }
 
 /** A record variable with its plain aliases. */
@@ -2067,6 +2125,19 @@ interface RecordGroup {
   resets: Map<AnyNode, Point[]>;
   /** What may load it (loads of any kind, unknown methods, hand-overs to other code), by position. */
   loads: Point[];
+  /** Where the record is given to a function of the script; `resets` gets the ones that may unload it when the group is first judged. */
+  handed: Array<{ readonly places: readonly Place[]; readonly bound: boolean; readonly point: Point }>;
+  /** How far `resets` is complete: with the calls in `handed`, and with what the record's other names do. */
+  settled: "no" | "calls" | "all";
+  /** It is handed to code the analyzer does not see. */
+  unseen: boolean;
+  /**
+   * Where a function that may unload it later gets it: `.bind` keeps it as an argument, or the function
+   * keeps it in a variable of the code around it. By function, each by position: from there on it may be unloaded anywhere.
+   */
+  adrift: Map<AnyNode, Point[]>;
+  /** Its aliases that may hold the record of an earlier turn. */
+  stale: ReadonlySet<Binding>;
 }
 
 /** What an expression's value is, for a record: `fresh` when it may be a record made in place, `unloaded` when every value is one or no record at all. */
@@ -2144,15 +2215,25 @@ function recordCall(call: CallNode, scopes: ScopeAnalysis, values: Values): Reco
   return { method: name, record: inner, at: callee.property };
 }
 
+/** Whether a method taken from `member` may be a record's: of a record, of a parameter, which may hold one, or of the class. */
+function ofRecord(member: MemberExpression, scopes: ScopeAnalysis, values: Values): boolean {
+  if (mayBeRecord(values.valueOf(member.object))) return true;
+  const object = valueNode(member.object);
+  if (object.type === "Identifier" && scopes.resolve(object)?.kind === "param") return true;
+  const owner = globalThrough(object, scopes);
+  return owner !== undefined && RECORD_PROTOTYPES.has(stripGlobal(owner));
+}
+
+/** Whether a member by a name the analyzer cannot read may be a write: some name it may have is one, or is not known. */
+const mayNameWrite = (member: MemberExpression, values: Values): boolean =>
+  values.valueOf(member.property).some((v) => v.kind !== "Str" || UNLOADED_WRITES.has(v.value));
+
 /** The record methods a call runs without calling them by their name: a bound one, one kept in variables, or through `Reflect.apply` (FIX-106). */
 function recordRuns(call: CallNode, scopes: ScopeAnalysis, values: Values): RecordCall[] {
   const runs: RecordCall[] = [];
   for (const run of methodRuns(call, { scopes, values })) {
-    const method = methodName(run.member, values);
-    if (!run.detached || method === undefined || !run.on) continue;
-    const owner = globalThrough(run.member.object, scopes);
-    const own = mayBeRecord(values.valueOf(run.member.object)) || (owner !== undefined && RECORD_PROTOTYPES.has(stripGlobal(owner)));
-    if (own) runs.push({ method, record: valueNode(run.on), at: run.at });
+    if (!run.detached || !run.on || !ofRecord(run.member, scopes, values)) continue;
+    runs.push({ method: methodName(run.member, values), record: valueNode(run.on), at: run.at });
   }
   return runs;
 }
@@ -2297,7 +2378,7 @@ function exits(node: AnyNode, depth = 0): boolean {
 const byStart = (a: Point, b: Point): number => a.start - b.start;
 
 /** The index of the first point at or after `position` in points sorted by start. */
-function firstFrom(points: readonly Point[], position: number): number {
+function firstFrom(points: ReadonlyArray<{ readonly start: number }>, position: number): number {
   let low = 0;
   let high = points.length;
   while (low < high) {
@@ -2309,12 +2390,18 @@ function firstFrom(points: readonly Point[], position: number): number {
 }
 
 /** True when a point of `points` (sorted by start) starts within `part`. */
-const anyWithin = (points: readonly Point[], part: AnyNode): boolean => (points[firstFrom(points, part.start)]?.start ?? Infinity) < part.end;
+const anyWithin = (points: ReadonlyArray<{ readonly start: number }>, part: AnyNode): boolean =>
+  (points[firstFrom(points, part.start)]?.start ?? Infinity) < part.end;
 
 /** CORR-UPDATE-UNLOADED as a part of the correctness walk: what it collects, and its findings after the walk. */
 function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(ctx: FinishContext): Reported[] } {
   const writes: UnloadedWrite[] = [];
+  /** Possible writes on a variable that is no record by its own values: a parameter may get one. */
+  const givenWrites: UnloadedWrite[] = [];
   const refs: RecordRef[] = [];
+  /** The references of the variables that are no records by their own values, read when a record may reach one. */
+  const others = new Map<Binding, Array<{ node: AnyNode; fn: AnyNode }>>();
+  const unbound: UnboundRun[] = [];
   const functions: AnyNode[] = [];
   const tagged = new Set<AnyNode>();
   const noteFunction = (node: AnyNode): void => {
@@ -2328,9 +2415,9 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
    * may still lead to one: a record, so its overflow makes the
    * finding uncertain (fail closed).
    */
-  const isRecord = (expr: AnyNode, ctx: WalkContext): boolean => {
+  const isRecord = (expr: AnyNode, ctx: Pick<FinishContext, "scopes" | "values" | "valueOf">): boolean => {
     if (expr.type !== "Identifier") return mayBeRecord(ctx.valueOf(expr)) || made(expr, ctx.scopes, ctx.values).fresh;
-    const binding = ctx.binding(expr);
+    const binding = ctx.scopes.resolve(expr);
     if (!binding) return false;
     let known = recordVariables.get(binding);
     if (known === undefined) {
@@ -2357,23 +2444,31 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
     (p.type === "SequenceExpression" && p.expressions[p.expressions.length - 1] === child) ||
     (storesIn(p) && p.right === child);
 
-  /** What a reference to a record variable does with the record; undefined when it only reads or tests it. */
-  const classify = (node: AnyNode, binding: Binding, ctx: WalkContext): RecordRef | undefined => {
-    const ancestors = ctx.ancestors;
+  /**
+   * What a reference to a record variable in the function `fn` does with the record; undefined when it
+   * only reads or tests it. `around(i)` is the i-th node around it, the innermost first.
+   */
+  const classify = (
+    node: AnyNode,
+    binding: Binding,
+    fn: AnyNode,
+    around: (i: number) => AnyNode | undefined,
+    ctx: InvocationContext,
+  ): RecordRef | undefined => {
     const holders: Binding[] = [];
-    const ref = { binding, node, site: node, fn: ctx.fn.node, holders };
+    const ref = { binding, node, site: node, fn, holders };
     let child: AnyNode = node;
-    let i = ancestors.length - 1;
+    let i = 0;
     // Up through what passes the value on, noting the variables it is stored in: x = gr, var y = (x = gr).
-    for (let steps = 0; i >= 0 && passes(ancestors[i]!, child); i--, steps++) {
+    for (let p = around(0); p && passes(p, child); p = around(++i)) {
       // Past the bound the value may still reach anything: as a call of a method the analyzer cannot read.
-      if (steps === MAX_GUARD_DEPTH) return { ...ref, use: "member", at: node };
-      const p = ancestors[i]!;
-      const held = storesIn(p) ? ctx.binding(p.left) : undefined;
+      if (i === MAX_GUARD_DEPTH) return { ...ref, use: "member", at: node };
+      const held = storesIn(p) ? ctx.scopes.resolve(p.left) : undefined;
       if (held) holders.push(held);
       child = p;
     }
-    const parent = ancestors[i];
+    const parent = around(i);
+    const handed: RecordRef = { ...ref, use: "handed", value: child };
     // Only stored in variables (`g = gr;`, `if ((g = gr))`), or only read or tested.
     const stored: RecordRef | undefined = holders.length > 0 ? { ...ref, use: "alias" } : undefined;
     switch (parent?.type) {
@@ -2381,7 +2476,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         return stored;
       case "MemberExpression": {
         // A member called through (0, gr), gr || x or (x = gr) (a tagged template calls its tag); reading or writing a field does not load.
-        const outer = ancestors[i - 1];
+        const outer = around(i + 1);
         const called = (outer?.type === "CallExpression" && outer.callee === parent) || (outer?.type === "TaggedTemplateExpression" && outer.tag === parent);
         if (parent.object !== child || !called) return stored;
         return { ...ref, site: parent, use: "member", method: methodName(parent, ctx.values), at: parent.property };
@@ -2393,23 +2488,28 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         if (call?.record === node) return { ...ref, site: parent, use: "call", method: call.method, at: parent };
         // `Reflect.apply(gr.update, gr, [])`, or a method kept in a variable that may hold more than one.
         const runs = parent.type === "CallExpression" ? recordRuns(parent, ctx.scopes, ctx.values).filter((run) => run.record === node) : [];
-        if (parent.type !== "CallExpression" || runs.length === 0) return { ...ref, use: "handed" };
+        if (parent.type !== "CallExpression" || runs.length === 0) return handed;
         const methods: Array<string | undefined> = runs.map((run) => run.method);
         if (runsOthers(parent, ctx)) methods.push(undefined);
         return { ...ref, site: parent, use: "call", methods, at: parent };
       }
       // `var g = gr`: an alias when g is written once (plainAlias), else another variable that may hold the record.
       case "VariableDeclarator": {
-        const held = parent.id.type === "Identifier" ? ctx.binding(parent.id) : undefined;
-        return held ? { ...ref, holders: [...holders, held], use: "alias" } : { ...ref, use: "handed" };
+        const held = parent.id.type === "Identifier" ? ctx.scopes.resolve(parent.id) : undefined;
+        return held ? { ...ref, holders: [...holders, held], use: "alias" } : handed;
+      }
+      // A default (`function s(p = gr)`): p may hold it.
+      case "AssignmentPattern": {
+        const held = parent.right === child && parent.left.type === "Identifier" ? ctx.scopes.resolve(parent.left) : undefined;
+        return held ? { ...ref, holders: [...holders, held], use: "alias" } : handed;
       }
       // `obj.r = gr` stores it where the analyzer does not follow it; `s += gr` makes a string of it.
       case "AssignmentExpression":
-        return parent.operator === "=" || LOGICAL_ASSIGNMENTS.has(parent.operator) ? { ...ref, use: "handed" } : stored;
+        return parent.operator === "=" || LOGICAL_ASSIGNMENTS.has(parent.operator) ? handed : stored;
       // A tagged template hands its values to the tag function; a plain one makes a string of them.
       case "TemplateLiteral": {
-        const outer = ancestors[i - 1];
-        return outer?.type === "TaggedTemplateExpression" && outer.quasi === parent ? { ...ref, use: "handed" } : stored;
+        const outer = around(i + 1);
+        return outer?.type === "TaggedTemplateExpression" && outer.quasi === parent ? handed : stored;
       }
       case "WithStatement":
         return { ...ref, use: "member", at: node };
@@ -2430,28 +2530,41 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       case "ExpressionStatement":
         return stored;
       default:
-        return { ...ref, use: "handed" };
+        return handed;
     }
   };
 
   const noteWrite = (node: CallNode, ctx: WalkContext): void => {
     const own = recordCall(node, ctx.scopes, ctx.values);
     const runs = recordRuns(node, ctx.scopes, ctx.values);
-    const calls = own && UNLOADED_WRITES.has(own.method) ? [own] : runs;
+    const isWrite = ({ method }: RecordCall): boolean => method === undefined || UNLOADED_WRITES.has(method);
+    // `gr[m]()`: a method by a name the analyzer cannot read may be a write.
+    const member = calledMember(node);
+    const named = member && methodName(member, ctx.values) === undefined && mayNameWrite(member, ctx.values);
+    const direct = named ? { method: undefined, record: valueNode(member.object), at: member.property } : own;
+    const calls: readonly RecordCall[] = direct && isWrite(direct) ? [direct] : runs;
     // A bound or stored method unloads the record at each call that runs it, not only where it is taken.
+    for (const run of methodRuns(node, ctx)) {
+      const method = methodName(run.member, ctx.values);
+      // Bound where the analyzer cannot tell on what: into its own variable, or past a bound.
+      if (run.detached && !run.on && run.cut && (method === undefined || UNLOADS.has(method)) && ofRecord(run.member, ctx.scopes, ctx.values))
+        unbound.push({ node, fn: ctx.fn.node, method });
+    }
     for (const run of runs) {
-      const binding = UNLOADS.has(run.method) && !TESTED_LOADS.has(run.method) && run.record.type === "Identifier" ? ctx.binding(run.record) : undefined;
+      const binding = (run.method === undefined || UNLOADS.has(run.method)) && run.record.type === "Identifier" ? ctx.binding(run.record) : undefined;
       if (binding) refs.push({ binding, node: run.record, site: node, fn: ctx.fn.node, use: "call", method: run.method, at: node, holders: [] });
     }
     const seen = new Set<AnyNode | Binding>();
     for (const call of calls) {
-      if (!UNLOADED_WRITES.has(call.method) || !isRecord(call.record, ctx)) continue;
       const binding = call.record.type === "Identifier" ? ctx.binding(call.record) : undefined;
+      const record = isRecord(call.record, ctx);
+      if (!isWrite(call) || (!record && !binding)) continue;
       if ((call.record.type === "Identifier" && !binding) || seen.has(binding ?? call.record)) continue;
       seen.add(binding ?? call.record);
       const own = new Set<AnyNode>([node, call.at, ...methodRuns(node, ctx).map((run) => run.member.property)]);
-      const { method, helper, record, at } = call;
-      writes.push({ call: node, method: helper ?? method, record, binding, at, own, ancestors: ctx.ancestors, fn: ctx.fn.node });
+      const { method, helper, at } = call;
+      const write = { call: node, method: helper ?? method, record: call.record, binding, at, own, ancestors: ctx.ancestors, fn: ctx.fn.node };
+      (record ? writes : givenWrites).push(write);
     }
   };
 
@@ -2465,8 +2578,16 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         if (!parent || !isVariableName(parent, key) || (parent.type === "MemberExpression" && key === "object")) return;
         if ((parent.type === "VariableDeclarator" && key === "id") || (parent.type === "AssignmentExpression" && key === "left")) return;
         const binding = ctx.binding(node);
-        if (!binding || !isRecord(node, ctx)) return;
-        const ref = classify(node, binding, ctx);
+        if (!binding) return;
+        if (!isRecord(node, ctx)) {
+          const list = others.get(binding);
+          if (list) list.push({ node, fn: ctx.fn.node });
+          else others.set(binding, [{ node, fn: ctx.fn.node }]);
+          return;
+        }
+        // The walk copies its ancestors at each read.
+        const { ancestors } = ctx;
+        const ref = classify(node, binding, ctx.fn.node, (i) => ancestors[ancestors.length - 1 - i], ctx);
         if (ref) refs.push(ref);
       },
       FunctionDeclaration: noteFunction,
@@ -2482,16 +2603,32 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
   };
 
   const findings = (ctx: FinishContext): Reported[] => {
-    if (writes.length === 0) return [];
+    if (writes.length === 0 && givenWrites.length === 0) return [];
     const { scopes, values, program } = ctx;
 
+    /** The functions by position, each with the innermost one around it. */
+    const nested: Array<{ fn: AnyNode; outer: number }> = [];
+    for (const fn of [...functions].sort((a, b) => a.start - b.start || b.end - a.end)) {
+      let outer = nested.length - 1;
+      while (outer >= 0 && nested[outer]!.fn.end < fn.end) outer = nested[outer]!.outer;
+      nested.push({ fn, outer });
+    }
+    /** The innermost function a node is in, or the function itself. */
     const functionOf = (node: AnyNode): AnyNode => {
-      let best: AnyNode = program;
-      for (const f of functions) if (f.start <= node.start && node.end <= f.end && (best === program || f.start > best.start)) best = f;
-      return best;
+      let low = 0;
+      let high = nested.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (nested[mid]!.fn.start <= node.start) low = mid + 1;
+        else high = mid;
+      }
+      let at = low - 1;
+      while (at >= 0 && nested[at]!.fn.end < node.end) at = nested[at]!.outer;
+      return at < 0 ? program : nested[at]!.fn;
     };
     /** The node `node` is a child of (the tree's parent map, built once when needed). */
-    const parentOf = (node: AnyNode): AnyNode | undefined => parentMap(program).get(node);
+    const parents = parentMap(program);
+    const parentOf = (node: AnyNode): AnyNode | undefined => parents.get(node);
     /** The enclosing nodes of `node` within its function, outermost first. */
     const pathTo = (node: AnyNode): AnyNode[] => {
       const out: AnyNode[] = [];
@@ -2510,11 +2647,131 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
     }
 
     const refsOf = new Map<Binding, RecordRef[]>();
-    for (const ref of refs) {
-      const list = refsOf.get(ref.binding) ?? [];
-      list.push(ref);
-      refsOf.set(ref.binding, list);
+    const noteRef = (ref: RecordRef): void => {
+      const list = refsOf.get(ref.binding);
+      if (list) list.push(ref);
+      else refsOf.set(ref.binding, [ref]);
+    };
+    for (const ref of refs) noteRef(ref);
+    /** The references of a variable; one that is no record by its own values is read here, when a record may reach it. */
+    const refsTo = (binding: Binding): readonly RecordRef[] => {
+      for (const { node, fn } of others.get(binding) ?? []) {
+        const around: AnyNode[] = [];
+        const ref = classify(node, binding, fn, (i) => (around[i] ??= parentOf(i === 0 ? node : around[i - 1]!)!), ctx);
+        if (ref) noteRef(ref);
+      }
+      others.delete(binding);
+      return refsOf.get(binding) ?? [];
+    };
+
+    // -------------------------------------------------------------------------------------
+    // Bound and stored methods given to other code (FIX-252)
+
+    const runAt = (record: AnyNode | undefined, node: AnyNode, fn: AnyNode, method: string | undefined): void => {
+      const on = record && valueNode(record);
+      const binding = on?.type === "Identifier" ? scopes.resolve(on) : undefined;
+      if (binding) noteRef({ binding, node, site: node, fn, use: "call", method, at: node, holders: [] });
+    };
+    /** The call a variable is given to as an argument, through what passes its value on and a `.bind` of it. */
+    const givenTo = (node: AnyNode): CallNode | undefined => {
+      let child = node;
+      for (let p = parentOf(child); p; p = parentOf(child)) {
+        if (p.type === "MemberExpression" && p.object === child && methodName(p, values) === "bind") {
+          const call = parentOf(p);
+          if (call?.type !== "CallExpression" || call.callee !== p) return undefined;
+          child = call;
+        } else if (passes(p, child) || p.type === "SpreadElement") child = p;
+        else if (p.type === "CallExpression") return p.callee === child ? undefined : p;
+        else if (p.type === "TemplateLiteral") {
+          const tag = parentOf(p);
+          return tag?.type === "TaggedTemplateExpression" ? tag : undefined;
+        } else return undefined;
+      }
+      return undefined;
+    };
+    for (const [binding, uses] of [...others]) {
+      const methods = heldMethods(binding, ctx).filter(({ member }) => {
+        const method = methodName(member, values);
+        return (method === undefined || UNLOADS.has(method)) && ofRecord(member, scopes, values);
+      });
+      if (methods.length === 0) continue;
+      const seen = new Set<AnyNode>();
+      for (const { node, fn } of uses) {
+        const call = givenTo(node);
+        if (!call || seen.has(call)) continue;
+        seen.add(call);
+        const args = call.type === "CallExpression" ? call.arguments : [];
+        for (const { member, on } of methods) {
+          const method = methodName(member, values);
+          runAt(on ?? member.object, call, fn, method);
+          // `list.forEach(f, gr)` runs f on gr.
+          if (!on) for (const arg of args) runAt(arg, call, fn, method);
+        }
+      }
     }
+    /** The records given to the `.bind` of a variable: what a method bound into its own variable may run on. */
+    const bound = new Set<Binding>();
+    if (unbound.length > 0) {
+      for (const { binding, use, value } of refs) {
+        const call = use === "handed" && value ? parentOf(value) : undefined;
+        const callee = call?.type === "CallExpression" && call.arguments[0] === value ? unwrap(call.callee) : undefined;
+        if (callee?.type === "MemberExpression" && methodName(callee, values) === "bind") bound.add(binding);
+      }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // The script's own functions a record is given to (FIX-252)
+
+    let ownCallsRead: OwnCalls | undefined;
+    const ownRuns = (): OwnCalls => (ownCallsRead ??= ownCalls({ program, scopes, values, unloads: UNLOADS }));
+    /** The call a handed value is given to, as an argument or in a list or an object written there; or, in a list, the call of the list's method (`[gr].forEach(f)`). */
+    const callAround = (value: AnyNode): { call: AnyNode; direct: boolean } | undefined => {
+      let direct = true;
+      for (let p = parentOf(value); p; p = parentOf(p)) {
+        if (p.type === "CallExpression" || p.type === "NewExpression" || p.type === "TaggedTemplateExpression") return { call: p, direct };
+        if (p.type === "MemberExpression" && !direct) {
+          const call = parentOf(p);
+          return call?.type === "CallExpression" && call.callee === p ? { call, direct } : undefined;
+        }
+        if (p.type === "ArrayExpression" || p.type === "ObjectExpression" || p.type === "Property" || p.type === "SpreadElement") direct = false;
+        else if (p.type !== "TemplateLiteral") return undefined;
+      }
+      return undefined;
+    };
+    const keptRuns = new Map<Binding, readonly AnyNode[]>();
+    /** The calls that are given the list or the object a value is written in, when a variable is written with it (`var a = [gr]; save.apply(null, a)`). */
+    const runsOfList = (value: AnyNode): readonly AnyNode[] => {
+      let child = value;
+      let p = parentOf(child);
+      for (; p?.type === "ArrayExpression" || p?.type === "ObjectExpression" || p?.type === "Property"; p = parentOf(p)) child = p;
+      if (child === value) return [];
+      const target = p?.type === "VariableDeclarator" && p.init === child ? p.id : p?.type === "AssignmentExpression" && p.right === child ? p.left : undefined;
+      const binding = target?.type === "Identifier" ? scopes.resolve(target) : undefined;
+      if (!binding) return [];
+      let calls = keptRuns.get(binding);
+      if (!calls) {
+        const found = new Set<AnyNode>();
+        for (const use of binding.references) {
+          const call = found.size > MAX_LIST_RUNS ? undefined : callAround(use)?.call;
+          if (call && ownRuns().placesOf(call, value)) found.add(call);
+        }
+        keptRuns.set(binding, (calls = [...found]));
+      }
+      return calls;
+    };
+    /** Code the analyzer sees nothing of, as far as a record given to `call` goes: not the platform's `gs` or a function that only reads, nor a method of a value it types. */
+    const isUnseen = (call: AnyNode): boolean => {
+      const callee = unwrap(call.type === "TaggedTemplateExpression" ? call.tag : (call as CallExpression).callee);
+      const name = globalThrough(callee, scopes);
+      if (name !== undefined && name !== PAST_BOUND) {
+        const plain = stripGlobal(name);
+        const root = plain.split(".")[0]!;
+        if (root === "A4S" || ((root === "gs" || READ_ONLY_SINKS.has(plain)) && !mayRebind(root, ctx))) return false;
+      }
+      if (callee.type !== "MemberExpression") return true;
+      const method = methodName(callee, values);
+      return method === undefined || (!OWN_BUILT_INS.has(method) && values.valueOf(callee.object).some((v) => v.kind === "Unknown" || v.kind === "Class"));
+    };
 
     /** The function whose scope declares `binding`; the program for the script body and an undeclared name. */
     const declaredIn = (binding: Binding): AnyNode => {
@@ -2522,11 +2779,36 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       while (scope && scope.kind !== "function" && scope.kind !== "program") scope = scope.parent;
       return scope?.node ?? program;
     };
+    /** The aliases of a group that outlive the turn of the loop, or the call, that makes its record. */
+    const staleOf = (root: Binding, members: ReadonlySet<Binding>): ReadonlySet<Binding> => {
+      const stale = new Set<Binding>();
+      if (members.size < 2) return stale;
+      for (const d of root.definitions) {
+        const fn = functionOf(d.node);
+        let turn: AnyNode | undefined = fn === program ? undefined : fn;
+        for (let p = parentOf(d.node), child = d.node; p && !isFunction(p); child = p, p = parentOf(p)) {
+          if (isLoop(p) && repeats(p, child)) {
+            turn = p;
+            break;
+          }
+        }
+        if (!turn) continue;
+        for (const member of members) {
+          if (member === root) continue;
+          const scope = member.kind === "let" || member.kind === "const" ? member.scope.node : declaredIn(member);
+          if (!scope || !inside(turn, scope) || (turn === scope && isLoop(turn))) stale.add(member);
+        }
+      }
+      return stale;
+    };
     const point = (node: AnyNode, fn: AnyNode, self: AnyNode, on: Binding): Point => ({ start: node.start, node, fn, self, owner: declaredIn(on) });
     const build = (root: Binding, members: Set<Binding>, overflowing: boolean): RecordGroup => {
       let overflow = overflowing;
       const resets = new Map<AnyNode, Point[]>();
       const loads: Point[] = [];
+      const handed: RecordGroup["handed"] = [];
+      let unseen = false;
+      let runsUnbound = false;
       const reset = (p: Point): void => {
         const list = resets.get(p.fn) ?? [];
         list.push(p);
@@ -2551,15 +2833,29 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         queue.push(binding);
       };
       const visit = (binding: Binding): void => {
+        runsUnbound ||= bound.has(binding);
         for (const use of tracker.membersOf(binding)) {
           // A computed member only read or written is a field (`gr[f] = v`); called, it may be any method.
           if (use.name === undefined && !use.call && !tagged.has(use.member)) continue;
           called(point(use.member, use.fn, use.member.property, binding), use.name);
         }
-        for (const ref of refsOf.get(binding) ?? []) {
+        for (const ref of refsTo(binding)) {
           for (const held of ref.holders) hold(held);
           const p = point(ref.site, ref.fn, ref.at ?? ref.node, binding);
           // Handed to other code, or stored in a variable that is not one of the record's: it may be loaded there.
+          if (ref.use === "handed") {
+            const given = callAround(ref.value!);
+            const target = given && ownRuns().placesOf(given.call, ref.value!);
+            if (target) handed.push({ places: target.places, bound: target.bound, point: { ...p, self: given.call } });
+            if (!given) {
+              const calls = runsOfList(ref.value!);
+              if (calls.length > MAX_LIST_RUNS) overflow = true;
+              else
+                for (const call of calls)
+                  handed.push({ places: ownRuns().placesOf(call, ref.value!)!.places, bound: false, point: point(call, functionOf(call), call, binding) });
+            }
+            if (!target?.seen && given?.direct && isUnseen(given.call)) unseen = true;
+          }
           if (ref.use === "handed" || (ref.use === "alias" && !ref.holders.every((held) => members.has(held)))) loads.push(p);
           else if (ref.methods) for (const method of ref.methods) called(p, method);
           else if (ref.use === "member" || ref.use === "call") called(p, ref.method);
@@ -2567,7 +2863,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       };
       for (const member of members) visit(member);
       for (const d of root.definitions) {
-        reset(point(d.node, functionOf(d.node), d.node, root));
+        reset({ ...point(d.node, functionOf(d.node), d.node, root), given: true });
         // `gr = g2 = new GlideRecord(…)`: g2 holds the record too.
         if (d.value && !storedAlong(d.value, scopes, hold)) overflow = true;
       }
@@ -2575,8 +2871,14 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
         visit(binding);
         for (const alias of aliases.get(binding) ?? []) hold(alias);
       }
+      if (runsUnbound) {
+        // Past the bound each may run anywhere (fail closed).
+        if (unbound.length > MAX_UNBOUND_RUNS) overflow = true;
+        else for (const run of unbound) called(point(run.node, run.fn, run.node, root), run.method);
+      }
       for (const list of resets.values()) list.sort(byStart);
-      return { root, members, overflow, resets, loads: loads.sort(byStart) };
+      const stale = staleOf(root, members);
+      return { root, members, overflow, resets, loads: loads.sort(byStart), handed, settled: "no", unseen, adrift: new Map(), stale };
     };
 
     const groups = new Map<Binding, RecordGroup>();
@@ -2608,6 +2910,227 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       const group = build(root, members, overflow);
       groups.set(root, group);
       return group;
+    };
+
+    const isParameter = (binding: Binding): boolean => binding.definitions.some((d) => d.kind === "param");
+    let unloading: { readonly unloads: ReadonlySet<Binding | Place>; readonly keeps: ReadonlySet<Binding | Place> } | undefined;
+    /**
+     * The parameters, and the places the calls give a record to, whose function may unload the record it
+     * gets: by a call on it, by handing it to code the analyzer does not see, or by giving it to such a
+     * place. A record a function gets in no parameter counts where the function, or one it may run, calls
+     * an unloading method on a value the analyzer cannot type. `keeps`: the function keeps it in a
+     * variable that outlives the call and is unloaded somewhere: that may happen at any later time.
+     */
+    const unloadingPlaces = (): NonNullable<typeof unloading> => {
+      if (unloading) return unloading;
+      const from = new Map<Binding | Place, Array<Binding | Place>>();
+      const edge = (to: Binding | Place, by: Binding | Place): void => {
+        const list = from.get(to);
+        if (list) list.push(by);
+        else from.set(to, [by]);
+      };
+      const spread = (found: Set<Binding | Place>): Set<Binding | Place> => {
+        const queue = [...found];
+        for (let at = queue.pop(); at; at = queue.pop()) {
+          for (const by of from.get(at) ?? []) {
+            if (found.has(by)) continue;
+            found.add(by);
+            queue.push(by);
+          }
+        }
+        return found;
+      };
+      const parameters = scopes.bindings.filter(isParameter).map((binding) => ({ binding, group: groupOf(binding) }));
+      const seeds = new Set<Binding | Place>();
+      for (const { binding, group } of parameters) {
+        if (group.overflow || group.unseen || [...group.resets.values()].some((points) => points.some((p) => !p.given))) seeds.add(binding);
+        for (const { places } of group.handed) for (const place of places) edge(place, binding);
+      }
+      for (const place of ownRuns().places) {
+        if (place.lost.some((fn) => ownRuns().unloadsUntyped(fn))) seeds.add(place);
+        for (const to of [...place.params, ...place.also]) edge(to, place);
+      }
+      const unloads = spread(seeds);
+      const keeping = new Set<Binding | Place>();
+      for (const { binding, group } of parameters) {
+        const fn = declaredIn(binding);
+        const outlives = (p: Point): boolean => !p.given && !inside(fn, p.owner);
+        if (
+          [...group.resets.values()].some((points) => points.some(outlives)) ||
+          group.handed.some(({ places, point: p }) => outlives(p) && places.some((place) => unloads.has(place)))
+        )
+          keeping.add(binding);
+      }
+      return (unloading = { unloads, keeps: spread(keeping) });
+    };
+    const addPoint = (to: Map<AnyNode, Point[]>, p: Point): Point[] => {
+      const list = to.get(p.fn);
+      if (list) list.push(p);
+      else to.set(p.fn, [p]);
+      return to.get(p.fn)!;
+    };
+    const addPoints = (to: Map<AnyNode, Point[]>, points: Iterable<Point>): void => {
+      const touched = new Set<Point[]>();
+      for (const p of points) touched.add(addPoint(to, p));
+      for (const list of touched) list.sort(byStart);
+    };
+    /** Adds to a group's resets the calls of the script's functions that may unload its record. */
+    const settleCalls = (group: RecordGroup): void => {
+      if (group.settled !== "no") return;
+      group.settled = "calls";
+      if (group.handed.length === 0) return;
+      const { unloads, keeps } = unloadingPlaces();
+      addPoints(
+        group.resets,
+        group.handed.filter(({ places }) => places.some((place) => unloads.has(place))).map(({ point: p }) => p),
+      );
+      addPoints(
+        group.adrift,
+        group.handed.filter(({ places, bound: kept }) => places.some((place) => (kept ? unloads : keeps).has(place))).map(({ point: p }) => p),
+      );
+    };
+
+    // -------------------------------------------------------------------------------------
+    // One record under two names in a function (FIX-252)
+
+    /** The parameters that one call may give the same record (`s(gr, gr)`), by their function. */
+    let doubledIn: Map<AnyNode, Binding[]> | undefined;
+    const doubled = (): Map<AnyNode, Binding[]> => {
+      if (doubledIn) return doubledIn;
+      const found = (doubledIn = new Map<AnyNode, Binding[]>());
+      const calls = new Map<AnyNode, Array<{ place: Place; roots: readonly Binding[] }>>();
+      for (const place of ownRuns().places) {
+        for (const { call, value } of place.given) {
+          const roots: Binding[] = [];
+          for (const leaf of leavesOf(value)) {
+            const binding = leaf.type === "Identifier" ? scopes.resolve(leaf) : undefined;
+            const root = binding && groupOf(binding).root;
+            if (root && (isRecord(leaf, ctx) || isParameter(root))) roots.push(root);
+          }
+          if (roots.length === 0) continue;
+          const list = calls.get(call);
+          if (list) list.push({ place, roots });
+          else calls.set(call, [{ place, roots }]);
+        }
+      }
+      const queue: Array<Binding | Place> = [];
+      /** What gets one record twice when a function does: the places its call gives two of its parameters to. */
+      const then = new Map<AnyNode, Place[]>();
+      for (const given of calls.values()) {
+        if (given.length < 2) continue;
+        const byRoot = new Map<Binding | AnyNode, Set<{ place: Place }>>();
+        const note = (key: Binding | AnyNode, arg: { place: Place }): void => {
+          const args = byRoot.get(key);
+          if (args) args.add(arg);
+          else byRoot.set(key, new Set([arg]));
+        };
+        for (const arg of given) {
+          for (const root of arg.roots) {
+            note(root, arg);
+            if (isParameter(root)) note(declaredIn(root), arg);
+          }
+        }
+        for (const [key, args] of byRoot) {
+          if (args.size < 2) continue;
+          const places = [...args].map(({ place }) => place);
+          if ("references" in key) queue.push(...places);
+          else then.set(key, [...(then.get(key) ?? []), ...places]);
+        }
+      }
+      const seen = new Set<Binding | Place>();
+      for (let at = queue.pop(); at; at = queue.pop()) {
+        if (seen.has(at)) continue;
+        seen.add(at);
+        if ("given" in at) queue.push(...at.params, ...at.also);
+        else {
+          const fn = declaredIn(at);
+          const list = found.get(fn);
+          if (list) list.push(at);
+          else found.set(fn, [at]);
+          queue.push(...(then.get(fn) ?? []));
+          then.delete(fn);
+        }
+      }
+      return found;
+    };
+    /** The records that a function other than the one that declares them unloads, each with where. */
+    let sharedRecords: Array<{ readonly group: RecordGroup; readonly points: readonly Point[] }> | undefined;
+    const recordsUnloadedOutside = (): NonNullable<typeof sharedRecords> => {
+      if (sharedRecords) return sharedRecords;
+      const roots = new Set<Binding>();
+      for (const binding of scopes.bindings) if (isParameter(binding) || refsOf.has(binding)) roots.add(groupOf(binding).root);
+      sharedRecords = [];
+      for (const root of roots) {
+        const group = groupOf(root);
+        if (group.handed.length === 0) continue;
+        settleCalls(group);
+        const points = [...group.resets].flatMap(([fn, list]) => list.filter((p) => !p.given && p.owner !== fn));
+        if (points.length > 0) sharedRecords.push({ group, points });
+      }
+      return sharedRecords;
+    };
+    let sharedWork = 0;
+    const reached = new Map<RecordGroup, ReadonlySet<Binding | Place>>();
+    /** Every place and parameter a record may go to by the script's calls. */
+    const reachOf = (group: RecordGroup): ReadonlySet<Binding | Place> => {
+      const known = reached.get(group);
+      if (known) return known;
+      const found = new Set<Binding | Place>();
+      const queue: Array<Binding | Place> = group.handed.flatMap(({ places }) => places);
+      for (let at = queue.pop(); at && sharedWork <= MAX_SHARED_WORK; at = queue.pop()) {
+        if (found.has(at)) continue;
+        found.add(at);
+        const next = "given" in at ? [...at.params, ...at.also] : groupOf(at).handed.flatMap(({ places }) => places);
+        sharedWork += 1 + next.length;
+        queue.push(...next);
+      }
+      reached.set(group, found);
+      return found;
+    };
+    const runsOf = new Map<AnyNode, ReadonlySet<AnyNode> | undefined>();
+    /** Adds to a parameter's resets what unloads its record under another name while its function runs. */
+    const settle = (group: RecordGroup): void => {
+      settleCalls(group);
+      if (group.settled === "all") return;
+      group.settled = "all";
+      const { root } = group;
+      if (!isParameter(root)) return;
+      unloadingPlaces();
+      const fn = declaredIn(root);
+      const added = new Set<Point>();
+      const twins = doubled().get(fn) ?? [];
+      if (twins.includes(root)) {
+        if (twins.length > MAX_TWINS) group.overflow = true;
+        else
+          for (const twin of twins) {
+            const other = groupOf(twin);
+            if (other === group) continue;
+            settleCalls(other);
+            for (const list of other.resets.values()) for (const p of list) if (!p.given) added.add(p);
+            if (other.overflow || other.adrift.size > 0) group.overflow = true;
+          }
+      }
+      for (const { group: other, points } of recordsUnloadedOutside()) {
+        if (other === group || !reachOf(other).has(root)) {
+          if (++sharedWork > MAX_SHARED_WORK) break;
+          continue;
+        }
+        if (!runsOf.has(fn)) runsOf.set(fn, ownRuns().runs(fn, MAX_SHARED_WORK - sharedWork));
+        const runs = runsOf.get(fn);
+        sharedWork += points.length + (runs?.size ?? 0);
+        for (const p of points) if (!runs || runs.has(p.fn)) added.add(p);
+      }
+      // Past the bound any record may be this one too.
+      if (sharedWork > MAX_SHARED_WORK) group.overflow = true;
+      addPoints(group.resets, added);
+    };
+    /** Whether a function that may unload the record later may have got it before `site`. */
+    const isAdrift = (site: Site, group: RecordGroup): boolean => {
+      for (const [fn, points] of group.adrift) {
+        if (fn !== site.fn || points[0]!.start < site.end) return true;
+        if (site.loops.some((loop) => anyWithin(points, loop))) return true;
+      }
+      return false;
     };
 
     const jumps = new Map<AnyNode, { exits: boolean; targets: AnyNode[] }>();
@@ -2678,51 +3201,161 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       return found;
     };
 
-    /** True when a load on the write's path holds at the write (see the section's comment). */
-    const loaded = (write: UnloadedWrite, group: RecordGroup, path: readonly AnyNode[], loops: readonly AnyNode[]): boolean => {
-      const { call } = write;
-      if (group.overflow || group.loads.length === 0 || group.loads[0]!.start >= call.start) return false;
+    /** Whether the function unloads the record through a variable of the code around it: run again, it unloads the same record. */
+    const sharedIn = new Map<RecordGroup, Map<AnyNode, boolean>>();
+    const isShared = (group: RecordGroup, fn: AnyNode): boolean => {
+      let byFunction = sharedIn.get(group);
+      if (!byFunction) sharedIn.set(group, (byFunction = new Map()));
+      let shared = byFunction.get(fn);
+      if (shared === undefined) byFunction.set(fn, (shared = (group.resets.get(fn) ?? []).some((p) => p.owner !== fn)));
+      return shared;
+    };
+    /** What may unload the record in the function of `site`: its resets there, and the calls that may run the function again. */
+    const unloadsIn = (site: Site, group: RecordGroup): ReadonlyArray<ReadonlyArray<{ start: number; node: AnyNode; self?: AnyNode; given?: true }>> => {
+      const points = group.resets.get(site.fn) ?? [];
+      return isShared(group, site.fn) ? [points, reentriesOf(site.fn)] : [points];
+    };
+    const reentered = new Map<AnyNode, ReadonlyArray<{ start: number; node: AnyNode }>>();
+    const reentriesOf = (fn: AnyNode): ReadonlyArray<{ start: number; node: AnyNode }> => {
+      let points = reentered.get(fn);
+      if (!points)
+        reentered.set(
+          fn,
+          (points = ownRuns()
+            .reentries(fn)
+            .map((node) => ({ start: node.start, node }))),
+        );
+      return points;
+    };
+    /**
+     * The last reset that may run between a load and the site: before it or within its call (the
+     * arguments run first), not the site's own, and not one in a part of the code that cannot run
+     * between them (apart; loops are resetLoops'). -1 for none. `called`: only calls on the record count,
+     * not a value given to its variable.
+     */
+    const lastReset = (site: Site, group: RecordGroup, called = false): number => {
+      let last = -1;
+      for (const points of unloadsIn(site, group)) {
+        for (let k = firstFrom(points, site.end) - 1, seen = 0; k >= 0;) {
+          const r = points[k]!;
+          if ((r.self && site.own.has(r.self)) || (called && r.given)) {
+            k--;
+            continue;
+          }
+          const part = ++seen <= MAX_SKIPPED_RESETS ? apart(r.node, site.at) : undefined;
+          if (!part) {
+            last = Math.max(last, r.start);
+            break;
+          }
+          k = firstFrom(points, part.start) - 1;
+        }
+      }
+      return last;
+    };
+    /** The loops around the site that a reset is repeated by. */
+    const resetLoopsOf = (site: Site, group: RecordGroup, called = false): AnyNode[] => {
+      const lists = unloadsIn(site, group);
+      return site.loops.filter((loop) =>
+        lists.some((points) => {
+          for (let i = firstFrom(points, loop.start); i < points.length && points[i]!.start < loop.end; i++)
+            if (!(called && points[i]!.given) && repeats(loop, points[i]!.node)) return true;
+          return false;
+        }),
+      );
+    };
+    /**
+     * Whether the record a parameter gets reaches `site` as it was given: nothing in the function may
+     * unload it before.
+     */
+    const keptFromEntry = (site: Site, group: RecordGroup): boolean => {
+      settle(group);
+      if (group.overflow || isAdrift(site, group)) return false;
+      for (const [fn, points] of group.resets) if (fn !== site.fn && points.some((p) => !p.given)) return false;
+      return lastReset(site, group, true) < 0 && resetLoopsOf(site, group, true).length === 0;
+    };
+
+    /** The single write of an alias, when it always runs before `at` on a run of the code around it: a statement of a block around `at`, or a for loop's start. */
+    const writtenBefore = (alias: Binding, at: AnyNode): AnyNode | undefined => {
+      const d = alias.definitions[0]!.node;
+      let statement = parentOf(d);
+      if (statement?.type !== "VariableDeclaration" && statement?.type !== "ExpressionStatement") return undefined;
+      const node = statement;
+      if (node.end > at.start) return undefined;
+      statement = parentOf(node);
+      if (!statement || !inside(statement, at) || functionOf(d) !== functionOf(at)) return undefined;
+      const block =
+        statement.type === "BlockStatement" ||
+        statement.type === "Program" ||
+        statement.type === "SwitchCase" ||
+        statement.type === "StaticBlock" ||
+        (statement.type === "ForStatement" && (statement.init as AnyNode | null) === node);
+      return block ? d : undefined;
+    };
+    /** Whether an alias holds, at `at`, the record its group's root holds there: written before it on this turn, with no new record since. */
+    const isCurrent = (alias: Binding, at: AnyNode, group: RecordGroup): boolean => {
+      let to = at;
+      for (let variable: Binding | undefined = alias; variable && variable !== group.root; variable = aliasSource(variable)) {
+        const d = writtenBefore(variable, to);
+        if (!d) return false;
+        const between = (p: Point): boolean => p.given === true && p.start > d.start && p.start < to.start;
+        const points = group.resets.get(functionOf(d)) ?? [];
+        for (let i = firstFrom(points, d.start); i < points.length && points[i]!.start < to.start; i++) if (between(points[i]!)) return false;
+        // A loop around `at` that makes the record again must write the alias again too.
+        for (let p = parentOf(to); p && !isFunction(p); p = parentOf(p)) {
+          if (inside(p, d)) break;
+          if (!isLoop(p)) continue;
+          for (let i = firstFrom(points, p.start); i < points.length && points[i]!.start < p.end; i++) if (points[i]!.given) return false;
+        }
+        to = d;
+      }
+      return true;
+    };
+
+    /** Whether something may unload the record at any time: then no load before the site is proven, wherever it is. */
+    const unloadedAnywhere = (site: Site, group: RecordGroup): boolean => {
+      settle(group);
+      if (group.overflow || isAdrift(site, group)) return true;
       // A call that may unload the record in another function may run between any load and the
       // write, unless that function declares the record's variables and encloses the write's: it
       // waits while the write's function runs, so its own calls come before or after the whole call.
       for (const [fn, points] of group.resets) {
-        const suspended = (fn === program || write.ancestors.includes(fn)) && points.every((p) => p.owner === fn);
-        if (fn !== write.fn && !suspended) return false;
+        const suspended = (fn === program || inside(fn, site.fn)) && points.every((p) => p.owner === fn);
+        if (fn !== site.fn && !suspended) return true;
       }
-      const own = group.resets.get(write.fn) ?? [];
-      // The last reset that may run between a load and the write: before the write or within its call
-      // (its arguments run first), not the write's own, and not one in a part of the code that cannot
-      // run between them (apart; loops are resetLoops').
-      let lastReset = -1;
-      for (let k = firstFrom(own, call.end) - 1, seen = 0; k >= 0;) {
-        const r = own[k]!;
-        if (write.own.has(r.self)) {
-          k--;
-          continue;
-        }
-        const part = ++seen <= MAX_SKIPPED_RESETS ? apart(r.node, call) : undefined;
-        if (!part) {
-          lastReset = r.start;
-          break;
-        }
-        k = firstFrom(own, part.start) - 1;
-      }
-      const resetLoops = loops.filter((loop) => {
-        for (let i = firstFrom(own, loop.start); i < own.length && own[i]!.start < loop.end; i++) if (repeats(loop, own[i]!.node)) return true;
-        return false;
-      });
-      const holds = (load: AnyNode): boolean => load.start >= lastReset && resetLoops.every((loop) => repeats(loop, load));
+      return false;
+    };
+    /** Whether the record comes from a call or an earlier turn, so that a test at the write is what shows it loaded there. */
+    const needsTest = (site: Site, group: RecordGroup, given: boolean): boolean =>
+      (given || group.handed.length > 0 || group.stale.size > 0) && !unloadedAnywhere(site, group);
+
+    /** True when a load on the site's path holds at the site (see the section's comment). */
+    const loaded = (site: Site, group: RecordGroup): boolean => {
+      const { at: call, path, loops } = site;
+      if (unloadedAnywhere(site, group) || group.loads.length === 0 || group.loads[0]!.start >= call.start) return false;
+      const unloads = unloadsIn(site, group);
+      const last = lastReset(site, group);
+      const resetLoops = resetLoopsOf(site, group);
+      const holds = (load: AnyNode): boolean => load.start >= last && resetLoops.every((loop) => repeats(loop, load));
       // Shared only when the root holds one record: one of its values may be a record object at all.
       const objects = group.root.definitions.filter((d) => {
         const m = d.value === undefined ? undefined : made(d.value, scopes, values);
         return m === undefined || m.fresh || !m.unloaded;
       });
-      const evidence = objects.length <= 1 ? group.members : new Set<Binding>([write.binding!]);
+      const evidence = objects.length <= 1 ? group.members : new Set<Binding>([site.binding]);
+      // An alias that may hold the record of an earlier turn is this record only where it was just written;
+      // its own loads count while it is not written again.
+      const sameRecord = (binding: Binding, load: AnyNode): boolean => {
+        if (group.stale.size === 0) return true;
+        if (binding !== site.binding) return isCurrent(binding, load, group) && isCurrent(site.binding, call, group);
+        if (!group.stale.has(binding)) return true;
+        const d = binding.definitions[0]!.node;
+        return functionOf(d) === site.fn && !(d.start >= load.start && d.start < call.start) && loops.every((loop) => !repeats(loop, d) || repeats(loop, load));
+      };
       const loadCall = (node: AnyNode, names: ReadonlySet<string>): boolean => {
         if (node.type !== "CallExpression") return false;
         const c = recordCall(node, scopes, values);
-        const binding = c && names.has(c.method) && c.record.type === "Identifier" ? scopes.resolve(c.record) : undefined;
-        return binding !== undefined && evidence.has(binding);
+        const binding = c?.method !== undefined && names.has(c.method) && c.record.type === "Identifier" ? scopes.resolve(c.record) : undefined;
+        return binding !== undefined && evidence.has(binding) && sameRecord(binding, node);
       };
       // A variable's value is evidence only when it was written on this run of the path: never in a
       // loop the write is not in, and, while a loop around the write unloads the record, by a
@@ -2743,8 +3376,8 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       // reset and loops around them, the record's variables as evidence, and no loop around them
       // that unloads it (then a variable's reading depends on nothing else of the write).
       const proven =
-        evidence === group.members && resetLoops.length === 0
-          ? provenFor(group, `${write.fn.type}:${write.fn.start}:${write.fn.end}:${lastReset}:${path.filter((n) => isLoop(n)).map((n) => n.start)}`)
+        evidence === group.members && resetLoops.length === 0 && group.stale.size === 0
+          ? provenFor(group, `${site.fn.type}:${site.fn.start}:${site.fn.end}:${last}:${path.filter((n) => isLoop(n)).map((n) => n.start)}`)
           : newProven();
       /**
        * What testing a variable proves: its stored result (`var found = gr.get(id);`), or, as a flag
@@ -2799,7 +3432,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
             // A variable written only in this function before the test, on this run of the path.
             const binding = scopes.resolve(t);
             const defs = binding?.definitions ?? [];
-            if (!binding || defs.length === 0 || defs.some((d) => d.node.end > t.start || functionOf(d.node) !== write.fn || !onPath(d.node))) return undefined;
+            if (!binding || defs.length === 0 || defs.some((d) => d.node.end > t.start || functionOf(d.node) !== site.fn || !onPath(d.node))) return undefined;
             // Read once per write and truth value; a variable whose proof needs itself proves nothing.
             const cache = proven[truth ? 1 : 0];
             const known = cache.get(binding);
@@ -2885,7 +3518,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       };
 
       // No load before this point can hold: the first load of the record, or the last reset.
-      const floor = Math.max(lastReset, group.loads[0]!.start);
+      const floor = Math.max(last, group.loads[0]!.start);
       /** A load on the path to `target` (`nodes`: its enclosing nodes in the write's function) that holds at the write. */
       const search = (nodes: readonly AnyNode[], target: AnyNode, depth: number): AnyNode | undefined => {
         let scanned = 0;
@@ -2908,7 +3541,7 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
             case "ForStatement":
               if (node.test && (child === node.body || child === node.update)) found = implies(node.test, true, depth);
               // In the update clause the body has run since the test: an unload there comes between them.
-              if (child === node.update && anyWithin(own, node.body)) found = undefined;
+              if (child === node.update && unloads.some((points) => anyWithin(points, node.body))) found = undefined;
               break;
             case "Program":
             case "BlockStatement":
@@ -2933,22 +3566,156 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       return search(path, call, 0) !== undefined;
     };
 
+    interface RecordsGiven {
+      readonly gets: ReadonlySet<Binding | Place>;
+      readonly unloaded: ReadonlySet<Binding | Place>;
+      readonly later: ReadonlySet<Binding | Place>;
+    }
+    /** Whether the site's variable may hold the record of an earlier call or turn. */
+    const isOld = (site: Site, group: RecordGroup): boolean => group.stale.has(site.binding) && !isCurrent(site.binding, site.at, group);
+    const lastCalled = new WeakMap<readonly Point[], number>();
+    const again = new WeakMap<readonly Point[], Map<AnyNode, boolean>>();
+    /** Whether a loop unloads the record and makes no new one. */
+    const sameRecordAgain = (points: readonly Point[], loop: AnyNode): boolean => {
+      let byLoop = again.get(points);
+      if (!byLoop) again.set(points, (byLoop = new Map()));
+      let known = byLoop.get(loop);
+      if (known === undefined) {
+        const within = points.slice(firstFrom(points, loop.start), firstFrom(points, loop.end));
+        byLoop.set(loop, (known = within.length > 0 && within.every((p) => !p.given)));
+      }
+      return known;
+    };
+    /** Whether something may unload the record after `site`: later in its function, in another one, or in a later turn of a loop that makes no new record. */
+    const unloadedAfter = (site: Site, group: RecordGroup): boolean => {
+      for (const [fn, points] of group.resets) {
+        let last = lastCalled.get(points);
+        if (last === undefined) lastCalled.set(points, (last = points.reduce((at, p) => (p.given ? at : p.start), -1)));
+        if (last < 0) continue;
+        if (fn !== site.fn || last >= site.end) return true;
+        if (site.loops.some((loop) => sameRecordAgain(points, loop))) return true;
+      }
+      return false;
+    };
+    /**
+     * The parameters that a call gives a record (`gets`), the ones it may give a record nothing
+     * loaded (`unloaded`), and the ones whose record may be unloaded after the call (`later`), through the parameters of the functions between: of `wanted` and all they
+     * get theirs from.
+     */
+    const recordsGiven = (wanted: readonly Binding[]): RecordsGiven => {
+      const gets = new Set<Binding | Place>();
+      const unloaded = new Set<Binding | Place>();
+      const later = new Set<Binding | Place>();
+      /** How a record goes on: as it is (`kept`), loaded on the way, or after something may have unloaded it. */
+      type Way = "kept" | "loaded" | "unloaded";
+      /** `old`: it may be the record of an earlier call. */
+      const flows = new Map<Binding | Place, Array<{ to: Binding | Place; way: Way; old: boolean }>>();
+      const into = new Map<Binding | Place, Place[]>();
+      for (const place of ownRuns().places)
+        for (const to of [...place.params, ...place.also]) {
+          const list = into.get(to);
+          if (list) list.push(place);
+          else into.set(to, [place]);
+        }
+      const facts: Array<{ at: Binding | Place; way: Way | "later" }> = [];
+      const flow = (from: Binding | Place, to: Binding | Place, way: Way, old = false): void => {
+        const list = flows.get(from);
+        if (list) list.push({ to, way, old });
+        else flows.set(from, [{ to, way, old }]);
+      };
+      /** What a call gives the place: a record, or what a parameter of its own function holds. */
+      const give = (place: Place, call: AnyNode, leaf: AnyNode): void => {
+        const binding = leaf.type === "Identifier" ? scopes.resolve(leaf) : undefined;
+        const group = binding && groupOf(binding);
+        const record = isRecord(leaf, ctx);
+        if (!record && !(group && isParameter(group.root))) return;
+        const site = binding && siteOf(leaf, call.end, binding, new Set([call]), functionOf(leaf), pathTo(leaf));
+        const isLoaded = site !== undefined && loaded(site, group!);
+        if (site && unloadedAfter(site, group!)) facts.push({ at: place, way: "later" });
+        if (record) facts.push({ at: place, way: isLoaded ? "loaded" : "unloaded" });
+        else {
+          flow(group!.root, place, isLoaded ? "loaded" : keptFromEntry(site!, group!) ? "kept" : "unloaded", isOld(site!, group!));
+          reach(group!.root);
+        }
+      };
+      const reached = new Set<Binding | Place>();
+      const queue: Array<Binding | Place> = [];
+      const reach = (at: Binding | Place): void => {
+        if (reached.has(at)) return;
+        reached.add(at);
+        queue.push(at);
+      };
+      for (const binding of wanted) reach(binding);
+      for (let at = queue.pop(); at; at = queue.pop()) {
+        for (const place of into.get(at) ?? []) {
+          flow(place, at, "kept");
+          reach(place);
+        }
+        if ("given" in at) for (const { call, value } of at.given) for (const leaf of leavesOf(value)) give(at, call, leaf);
+      }
+      for (let fact = facts.pop(); fact; fact = facts.pop()) {
+        const { at, way } = fact;
+        if (way === "later") {
+          if (later.has(at)) continue;
+          later.add(at);
+          for (const next of flows.get(at) ?? []) facts.push({ at: next.to, way }, ...(next.old ? [{ at: next.to, way: "unloaded" as const }] : []));
+          continue;
+        }
+        if (way === "unloaded" ? unloaded.has(at) : gets.has(at)) continue;
+        gets.add(at);
+        if (way === "unloaded") unloaded.add(at);
+        for (const next of flows.get(at) ?? []) facts.push({ at: next.to, way: next.way === "kept" ? way : next.way });
+      }
+      return { gets, unloaded, later };
+    };
+    const siteOf = (at: AnyNode, end: number, binding: Binding, own: ReadonlySet<AnyNode>, fn: AnyNode, path: readonly AnyNode[]): Site => ({
+      at,
+      end,
+      binding,
+      own,
+      fn,
+      path,
+      loops: path.filter((n) => isLoop(n) && repeats(n, at)),
+    });
+    const siteOfWrite = ({ call, binding, own, fn, ancestors }: UnloadedWrite): Site => {
+      // The write's own function: its enclosing nodes from the innermost function on.
+      let first = 0;
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        if (isFunction(ancestors[i]!)) {
+          first = i + 1;
+          break;
+        }
+      }
+      return siteOf(call, call.end, binding!, own, fn, ancestors.slice(first));
+    };
+
     const out: Reported[] = [];
+    // A write on a parameter runs on the record the script's calls give it: where nothing in its
+    // function loads the record, the calls are judged as the write.
+    const open: Array<{ write: UnloadedWrite; parameter: Binding; kept: boolean; old: boolean; test: boolean }> = [];
+    for (const write of givenWrites) {
+      const group = groupOf(write.binding!);
+      if (!isParameter(group.root)) continue;
+      const site = siteOfWrite(write);
+      if (!loaded(site, group))
+        open.push({ write, parameter: group.root, kept: keptFromEntry(site, group), old: isOld(site, group), test: needsTest(site, group, true) });
+    }
+    if (open.length > 0) {
+      const { gets, unloaded, later } = recordsGiven(open.map(({ parameter }) => parameter));
+      for (const { write, parameter, kept, old, test } of open) {
+        const isUnloaded = kept ? unloaded.has(parameter) || (old && later.has(parameter)) : gets.has(parameter);
+        if (isUnloaded) out.push(unloadedFinding(write, false, true, test));
+      }
+    }
+
     for (const write of writes) {
       let certain: boolean;
+      let test = false;
       if (write.binding) {
         const group = groupOf(write.binding);
-        // The write's own function: its enclosing nodes from the innermost function on.
-        let first = 0;
-        for (let i = write.ancestors.length - 1; i >= 0; i--) {
-          if (isFunction(write.ancestors[i]!)) {
-            first = i + 1;
-            break;
-          }
-        }
-        const path = write.ancestors.slice(first);
-        const loops = path.filter((n) => isLoop(n) && repeats(n, write.call));
-        if (loaded(write, group, path, loops)) continue;
+        const site = siteOfWrite(write);
+        const { loops } = site;
+        if (loaded(site, group)) continue;
         // Certain when nothing may load the record before the write (earlier in its function, in a
         // loop around it, in another function, or in code it is handed to), and every value the
         // variable may hold there is a record made in place or no record at all.
@@ -2958,10 +3725,11 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
           (d) => !precedes(d.node, functionOf(d.node)) || (d.value !== undefined && made(d.value, scopes, values).unloaded),
         );
         certain = !group.overflow && !mayLoad && madeHere;
+        test = !certain && needsTest(site, group, false);
       } else {
         certain = made(write.record, scopes, values).unloaded;
       }
-      out.push(unloadedFinding(write, certain));
+      out.push(unloadedFinding(write, certain, false, test));
     }
     return out;
   };
@@ -2974,35 +3742,40 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
  * certain block, as nothing in the text loads the record and `--force` is what sends such a script.
  */
 export function unloadedScanFinding(
-  write: { variable: string; method: string; untested?: string },
+  write: { variable?: string; method: string; untested?: { variable: string; method: string } },
   at: { line: number; column: number },
   snippet: string,
 ): PolicyFinding {
   const { variable, method, untested } = write;
   const effect = method === "deleteRecord" ? "deleteRecord() has no record to delete" : `${method}() inserts a new record instead of changing one`;
-  const why =
-    untested !== undefined
-      ? `may run on a record nothing loaded: nothing uses the result of ${untested}'s get(). If it found no record, ${effect}.`
-      : `runs on a record nothing loaded: no get(), next(), insert() or isValidRecord() in the script is called on ${variable}. ` +
-        `If other code did not load it, ${effect}.`;
+  const scanned = "The script does not parse, so a text scan found this, and no flag lowers it";
+  const message =
+    variable === undefined
+      ? `${method}() runs on a record made in place, which nothing loaded, so ${effect}. ${scanned}: keep the record in a variable and test its get() first.`
+      : `${variable}.${method}() ` +
+        (untested !== undefined
+          ? `may run on a record nothing loaded: nothing uses the result of ${untested.variable}'s ${untested.method}(). If it found no record, ${effect}.`
+          : `runs on a record nothing loaded: no get(), next(), insert() or isValidRecord() in the script is called on ${variable}. ` +
+            `If other code did not load it, ${effect}.`) +
+        ` ${scanned}; a tested ${variable}.isValidRecord() counts as a load.`;
   return {
     rule: "CORR-UPDATE-UNLOADED",
     action: "block",
     resolve: "fix",
     ...at,
     snippet,
-    message:
-      `${variable}.${method}() ${why} The script does not parse, so a text scan found this, and no flag lowers it; ` +
-      `a tested ${variable}.isValidRecord() counts as a load.`,
-    fix: `if (!${variable}.get(id)) { return 'not found'; }`,
+    message,
+    fix: `if (!${variable ?? "gr"}.get(id)) { return 'not found'; }`,
     confidence: "medium",
     certain: true,
   };
 }
 
-/** The CORR-UPDATE-UNLOADED finding of one write. */
-function unloadedFinding(write: UnloadedWrite, certain: boolean): Reported {
+/** The CORR-UPDATE-UNLOADED finding of one write, never certain for a method by an unreadable name; `test`: a test of the record right before the write lifts it. */
+function unloadedFinding(write: UnloadedWrite, certain: boolean, given: boolean, test: boolean): Reported {
   const name = write.binding?.name;
+  const lift = test ? ` If the script loads it elsewhere, test ${name ?? "gr"}.isValidRecord() right before the call: that counts as a load.` : "";
+  if (write.method === undefined) return unreadFinding(write, given, lift);
   const effect =
     write.method === "deleteRecord"
       ? "deleteRecord() has no record to delete"
@@ -3023,7 +3796,7 @@ function unloadedFinding(write: UnloadedWrite, certain: boolean): Reported {
     message = certain
       ? `${call} runs on a record nothing loaded: no get(), next(), insert() or isValidRecord() call can come before it, so ${effect}.${create}`
       : `${call} may run on a record nothing loaded: on the path to it no get() whose result is tested, no next() in a loop or an if, ` +
-        `no insert() and no isValidRecord() test guards it. If ${name} is not loaded, ${effect}.`;
+        `no insert() and no isValidRecord() test guards it${given ? ", and a call of its function may give it such a record" : ""}. If ${name} is not loaded, ${effect}.${lift}`;
   }
   return {
     rule: "CORR-UPDATE-UNLOADED",
@@ -3032,5 +3805,20 @@ function unloadedFinding(write: UnloadedWrite, certain: boolean): Reported {
     position: positionOf(write.at),
     fix: `if (!${name ?? "gr"}.get(id)) { return 'not found'; }`,
     ...(certain ? { certain: true } : {}),
+  };
+}
+
+/** The finding of a call by a name the analyzer cannot read, which may be a write (FIX-252). */
+function unreadFinding(write: UnloadedWrite, given: boolean, lift: string): Reported {
+  const name = write.binding?.name;
+  return {
+    rule: "CORR-UPDATE-UNLOADED",
+    action: "warn",
+    message:
+      `The method called here${name === undefined ? "" : ` on ${name}`} has a name the analyzer cannot read, so it may be update() or deleteRecord(), and it may run on a record ` +
+      `nothing loaded: no tested get(), no next() in a loop or an if, no insert() and no isValidRecord() test guards it${given ? ", and a call of its function may give it such a record" : ""}. ` +
+      `An update() then inserts a new record, and a deleteRecord() has no record to delete.${lift}`,
+    position: positionOf(write.at),
+    fix: `Call the method by its name, or load the record first: if (!${name ?? "gr"}.get(id)) { return 'not found'; }`,
   };
 }

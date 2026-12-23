@@ -1100,8 +1100,13 @@ do not stop the run; they come back in `analysis`.
   does `CORR-UPDATE-UNLOADED`: an `update()`, `updateWithReferences()`, `deleteRecord()` or
   `A4S.mustUpdate()` on a GlideRecord or GlideRecordSecure (a variable that may hold one) that
   nothing loaded on the path to it (no `get()` whose result is tested, no `next()` in a loop or an
-  `if`, no `insert()`, no `isValidRecord()` test, in the write's own function), since an update
-  there inserts a new record. Its fix is `if (!gr.get(id)) { return 'not found'; }`. An unload
+  `if`, no `insert()`, no `isValidRecord()` test, in the write's own function or, for a record a
+  function gets as a parameter, before each call that gives it), since an update
+  there inserts a new record. Its fix is `if (!gr.get(id)) { return 'not found'; }`. A call between
+  the load and the write unloads the record when it runs a function of the script that may (or that
+  hands the record to code the analyzer does not see), and a method called by a name the analyzer
+  cannot read is a possible write and a possible unload (FIX-252). Where the script loads the record in
+  a way the rule does not follow, a tested `gr.isValidRecord()` right before the write counts as its load. An unload
   in the other branch of an `if` than the write, or in a branch that always returns or throws
   before it with no `try` between them, does not count unless a loop runs both (create or update
   with the not-found branch first passes). `--force` and a
@@ -1113,9 +1118,9 @@ do not stop the run; they come back in `analysis`.
   (`new GlideRecord(…)`, `A4S.table(…)`, a `?:` of them) or a value that is no record; otherwise
   neither lowers it (past the rule's bounds, 64 variables for one record and 32 levels of an
   expression, it is uncertain). In a script that does not parse the text scan reports it, and
-  nothing lowers it, for a variable that holds only records made in place and that no `next()`,
-  `insert()`, `isValidRecord()` or `get()` whose result is used loads anywhere in the text
-  (FIX-088). With
+  nothing lowers it, for a variable that holds only records made in place and that no
+  `insert()`, `isValidRecord()`, or `get()` or `next()` whose result is used loads anywhere in the
+  text (FIX-088), and for a write on a record made in place (`new GlideRecord(t).update()`). With
   knowledge they also use its script includes (an unknown capitalised name is
   then reported too), its table hierarchy (a child of `task` is a large table) and its field
   types (`CORR-DOTWALK-UNKNOWN`: a dot-walk through a field that is not a reference blocks);

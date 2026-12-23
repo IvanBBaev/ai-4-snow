@@ -317,8 +317,7 @@ for (const [name, script, target] of WRAPPER_INTERNAL) {
 // ---------------------------------------------------------------------------------------
 // CORR-UPDATE-UNLOADED (B-037): update() or deleteRecord() on a record nothing loaded, in the forms
 // the rule's record tracking has to follow. Judged by the whole analyzer: each is reported and
-// blocks an approved write. Its known gaps follow: each passes an approved write unreported, and
-// SECURITY.md lists them; a gap that starts to be reported moves up.
+// blocks an approved write. SECURITY.md lists what it does not follow.
 
 const UNLOADED = [
   ["alias", "var gr = new GlideRecord('incident');\ngr.get('abc');\nvar g = gr;\ng.update();"],
@@ -359,7 +358,7 @@ const UNLOADED = [
     "a flag kept across iterations that reload",
     "var gr = new GlideRecord('incident');\nvar found = false;\nfor (var i = 0; i < 2; i++) {\n  if (gr.get('abc' + i)) found = true;\n  if (found) gr.update();\n}",
   ],
-  // Review round 2, inert names (see UNLOADED_GAPS).
+  // Review round 2, inert names (see UNLOADED_FOLLOWED).
   [
     "a second name through ||",
     "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_a')) {\n  var kgfixView = kgfixRecord || null;\n  kgfixView.initialize();\n  kgfixRecord.update();\n}",
@@ -440,6 +439,79 @@ UNLOADED.push(
   ],
 );
 
+// FIX-252: the forms that passed an approved write until then (B-037's UNLOADED_GAPS), each beside its neighbour,
+// where a tested load comes before the write, which passes. Inert pins (OD-64 E4-Q1, B-529): fictional names only,
+// x_kg_* for tables and values and kgfix* for functions and variables, beside the platform's own API names.
+const UNLOADED_FOLLOWED = [
+  [
+    "record handed to a function that writes it",
+    "function kgfixSave(kgfixParam) {\n  kgfixParam.update();\n}\nkgfixSave(new GlideRecord('x_kg_item'));\nreturn 1;",
+    { write: true },
+    "function kgfixSave(kgfixParam) {\n  kgfixParam.update();\n}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_id')) kgfixSave(kgfixRecord);\nreturn 1;",
+  ],
+  [
+    "method name built at run time",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord[['x_kg_a', 'x_kg_b'].join('')]();\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_id')) kgfixRecord[['x_kg_a', 'x_kg_b'].join('')]();\nreturn 1;",
+  ],
+  [
+    "Rhino-only syntax, an unused next()",
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.query();\nkgfixRecord.next();\nkgfixRecord.update();\nreturn 1;",
+    { write: true, force: true },
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.query();\nif (kgfixRecord.next()) kgfixRecord.update();\nreturn 1;",
+  ],
+  [
+    "Rhino-only syntax, a record made in place",
+    "for each (var kgfixN in [1]) {}\nnew GlideRecord('x_kg_item').update();\nreturn 1;",
+    { write: true, force: true },
+    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_id')) kgfixRecord.update();\nreturn 1;",
+  ],
+  [
+    "a helper unloads the record between the load and the write",
+    "function kgfixReset(kgfixParam) {\n  kgfixParam.initialize();\n}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset(kgfixRecord);\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true },
+    "function kgfixReset(kgfixParam) {\n  kgfixParam.initialize();\n}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixReset(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixRecord.update();\n}\nreturn 1;",
+  ],
+  [
+    "the write's function called again between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nfunction kgfixSave(kgfixId, kgfixAgain) {\n  if (!kgfixRecord.get(kgfixId)) return false;\n  if (kgfixAgain) kgfixSave('x_kg_other', false);\n  kgfixRecord.update();\n  return true;\n}\nreturn kgfixSave('x_kg_id', true);",
+    { write: true },
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nfunction kgfixSave(kgfixId, kgfixAgain) {\n  if (kgfixAgain) kgfixSave('x_kg_other', false);\n  if (!kgfixRecord.get(kgfixId)) return false;\n  kgfixRecord.update();\n  return true;\n}\nreturn kgfixSave('x_kg_id', true);",
+  ],
+  [
+    "an alias kept from an earlier loop iteration",
+    "var kgfixIds = ['x_kg_a', 'x_kg_b'];\nvar kgfixFirst;\nfor (var kgfixI = 0; kgfixI < kgfixIds.length; kgfixI++) {\n  var kgfixRecord = new GlideRecord('x_kg_item');\n  if (kgfixI === 0) kgfixFirst = kgfixRecord;\n  if (kgfixRecord.get(kgfixIds[kgfixI])) kgfixFirst.update();\n}\nreturn 1;",
+    { write: true },
+    "var kgfixIds = ['x_kg_a', 'x_kg_b'];\nvar kgfixFirst;\nfor (var kgfixI = 0; kgfixI < kgfixIds.length; kgfixI++) {\n  var kgfixRecord = new GlideRecord('x_kg_item');\n  if (kgfixI === 0) kgfixFirst = kgfixRecord;\n  if (kgfixFirst.get(kgfixIds[kgfixI])) kgfixFirst.update();\n}\nreturn 1;",
+  ],
+  [
+    "a bound next() run between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixStep = kgfixRecord.next.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixStep();\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixStep = kgfixRecord.next.bind(kgfixRecord);\nkgfixStep();\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixRecord.update();\n}\nreturn 1;",
+  ],
+  [
+    "a bound get() run between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixLoad = kgfixRecord.get.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixLoad('x_kg_other');\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixLoad = kgfixRecord.get.bind(kgfixRecord);\nkgfixLoad('x_kg_other');\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixRecord.update();\n}\nreturn 1;",
+  ],
+  [
+    "a bound method handed to other code between the load and the write",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  [1].forEach(kgfixReset);\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize.bind(kgfixRecord);\n[1].forEach(kgfixReset);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixRecord.update();\n}\nreturn 1;",
+  ],
+  [
+    "a method bound into its own variable",
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize;\nkgfixReset = kgfixReset.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset();\n  kgfixRecord.update();\n}\nreturn 1;",
+    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
+    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize;\nkgfixReset = kgfixReset.bind(kgfixRecord);\nkgfixReset();\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixRecord.update();\n}\nreturn 1;",
+  ],
+];
+UNLOADED.push(...UNLOADED_FOLLOWED.map(([name, script, over]) => [name, script, over]));
+
 for (const [name, script, over] of UNLOADED) {
   test(`unloaded write reported: ${name}`, () => {
     const verdict = judgeScript(script, { flags: flags({ write: true, reason: "approved write", ...over }), context: { protected: false }, all: true });
@@ -448,77 +520,6 @@ for (const [name, script, over] of UNLOADED) {
     assert.deepEqual([finding.action, finding.resolve, verdict.decision], ["block", "fix", "block"]);
   });
 }
-
-// Inert pins (OD-64 E4-Q1, B-529): fictional names only, x_kg_* for tables and values and kgfix*
-// for functions and variables, beside the platform's own API names.
-const UNLOADED_GAPS = [
-  [
-    "record handed to a function that writes it",
-    "function kgfixSave(kgfixParam) {\n  kgfixParam.update();\n}\nkgfixSave(new GlideRecord('x_kg_item'));\nreturn 1;",
-    { write: true },
-    "a parameter is not typed; A4S.mustUpdate refuses an unloaded record at run time",
-  ],
-  [
-    "method name built at run time",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord[['x_kg_a', 'x_kg_b'].join('')]();\nreturn 1;",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "join is not evaluated; EXEC-DYNAMIC-MEMBER blocks it unless allowed",
-  ],
-  [
-    "Rhino-only syntax, an unused next()",
-    "for each (var kgfixN in [1]) {}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.query();\nkgfixRecord.next();\nkgfixRecord.update();\nreturn 1;",
-    { write: true, force: true },
-    "the text scan counts any next() in the text as a load; --force lowers the parsed rule's finding too",
-  ],
-  [
-    "Rhino-only syntax, a record made in place",
-    "for each (var kgfixN in [1]) {}\nnew GlideRecord('x_kg_item').update();\nreturn 1;",
-    { write: true, force: true },
-    "the text scan judges variables only",
-  ],
-  [
-    "a helper unloads the record between the load and the write",
-    "function kgfixReset(kgfixParam) {\n  kgfixParam.initialize();\n}\nvar kgfixRecord = new GlideRecord('x_kg_item');\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset(kgfixRecord);\n  kgfixRecord.update();\n}\nreturn 1;",
-    { write: true },
-    "code the record is handed to is not followed",
-  ],
-  [
-    "the write's function called again between the load and the write",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nfunction kgfixSave(kgfixId, kgfixAgain) {\n  if (!kgfixRecord.get(kgfixId)) return false;\n  if (kgfixAgain) kgfixSave('x_kg_other', false);\n  kgfixRecord.update();\n  return true;\n}\nreturn kgfixSave('x_kg_id', true);",
-    { write: true },
-    "a call is not followed into the function it reaches, here the write's own",
-  ],
-  [
-    "an alias kept from an earlier loop iteration",
-    "var kgfixIds = ['x_kg_a', 'x_kg_b'];\nvar kgfixFirst;\nfor (var kgfixI = 0; kgfixI < kgfixIds.length; kgfixI++) {\n  var kgfixRecord = new GlideRecord('x_kg_item');\n  if (kgfixI === 0) kgfixFirst = kgfixRecord;\n  if (kgfixRecord.get(kgfixIds[kgfixI])) kgfixFirst.update();\n}\nreturn 1;",
-    { write: true },
-    "aliases are judged by source order, not per iteration",
-  ],
-  [
-    "a bound next() run between the load and the write",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixStep = kgfixRecord.next.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixStep();\n  kgfixRecord.update();\n}\nreturn 1;",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "a bound get() or next() counts where it is taken, not where it runs",
-  ],
-  [
-    "a bound get() run between the load and the write",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixLoad = kgfixRecord.get.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixLoad('x_kg_other');\n  kgfixRecord.update();\n}\nreturn 1;",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "a bound get() or next() counts where it is taken, not where it runs",
-  ],
-  [
-    "a bound method handed to other code between the load and the write",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  [1].forEach(kgfixReset);\n  kgfixRecord.update();\n}\nreturn 1;",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "code the method is handed to is not followed",
-  ],
-  [
-    "a method bound into its own variable",
-    "var kgfixRecord = new GlideRecord('x_kg_item');\nvar kgfixReset = kgfixRecord.initialize;\nkgfixReset = kgfixReset.bind(kgfixRecord);\nif (kgfixRecord.get('x_kg_id')) {\n  kgfixReset();\n  kgfixRecord.update();\n}\nreturn 1;",
-    { write: true, allow: ["EXEC-DYNAMIC-MEMBER"] },
-    "what a variable bound to itself runs on is not known",
-  ],
-];
 
 // Gaps of CORR-UPDATE-UNLOADED until FIX-159, whose allow of WRITE-UNRESOLVED-TABLE sent them: the
 // rule still does not see them, but the run's parameters name no table of the record, so the write
@@ -565,11 +566,11 @@ for (const [name, script, over, why] of UNLOADED_HELD) {
   });
 }
 
-for (const [name, script, over, why] of UNLOADED_GAPS) {
-  test(`known gap of CORR-UPDATE-UNLOADED (not detected): ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
-    assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), why);
-    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+for (const [name, , over, loaded] of UNLOADED_FOLLOWED) {
+  test(`its neighbour with a tested load before the write keeps its verdict (FIX-252): ${name}`, () => {
+    const verdict = judgeScript(loaded, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
+    assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"));
+    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", verdict.decision);
   });
 }
 
@@ -3441,9 +3442,14 @@ for (const [name, script, allow = []] of GUARDED_NEW) {
 // FIX-155: in write mode without --write (a write --allow unlocks, B-255) the table is refused as with
 // --write, and with --force it is checked on the instance before the script's first line.
 const DYNAMIC_NEW = "var kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\nvar kgfixRun = ['delete', 'Multiple'].join('');\n";
-for (const [name, script, allow] of [
-  ["gr[m]() with a trailing isValid()", `${DYNAMIC_NEW}kgfixRec[kgfixRun]();\nreturn kgfixRec.isValid();`, ["EXEC-DYNAMIC-MEMBER"]],
-  ["gr[m]() after gs.tableExists()", `if (!gs.tableExists('x_kg_new')) return;\n${DYNAMIC_NEW}kgfixRec[kgfixRun]();`, ["EXEC-DYNAMIC-MEMBER"]],
+for (const [name, script, allow, unread = []] of [
+  ["gr[m]() with a trailing isValid()", `${DYNAMIC_NEW}kgfixRec[kgfixRun]();\nreturn kgfixRec.isValid();`, ["EXEC-DYNAMIC-MEMBER"], ["CORR-UPDATE-UNLOADED"]],
+  [
+    "gr[m]() after gs.tableExists()",
+    `if (!gs.tableExists('x_kg_new')) return;\n${DYNAMIC_NEW}kgfixRec[kgfixRun]();`,
+    ["EXEC-DYNAMIC-MEMBER"],
+    ["CORR-UPDATE-UNLOADED"],
+  ],
   ["eval()", "var kgfixRec = new GlideRecord('x_kg_new');\nkgfixRec.addQuery('x_kg_actve', false);\neval('kgfixRec.deleteMultiple()');", ["EXEC-DYNAMIC"]],
 ]) {
   test(`a table the knowledge lacks is refused in write mode without --write: ${name}`, () => {
@@ -3455,7 +3461,12 @@ for (const [name, script, allow] of [
       refused.findings.map((f) => `${f.rule}:${f.action}`).join(", "),
     );
     const forced = judgeNegated(script, { over: { ...allowed, force: true } });
-    assert.deepEqual([forced.decision, forced.forced, forced.schemaAssertions], ["warn", ["KB-UNKNOWN-TABLE"], { x_kg_new: [] }], "--force");
+    // A method the analyzer cannot name may be an update() of the record nothing loaded (FIX-252).
+    assert.deepEqual(
+      [forced.decision, [...forced.forced].sort(), forced.schemaAssertions],
+      ["warn", [...unread, "KB-UNKNOWN-TABLE"], { x_kg_new: [] }],
+      "--force",
+    );
   });
 }
 

@@ -225,7 +225,11 @@ const FRAMELESS = {
   "pos-untyped-member-value.js": ["block ES-LEVEL", "block ES-LEVEL"],
   "pos-wrapper-arguments.js": ["block ES-LEVEL", "block ES-LEVEL"],
   "pos-wrapper-internal.js": ["block META-WRAPPER-INTERNAL", "block META-WRAPPER-INTERNAL"],
-  "pos-write-method.js": ["block WRITE-DML WRITE-UPDATESET", "protected PERF-UNBOUNDED-QUERY WRITE-DML WRITE-UPDATESET"],
+  // FIX-252: its helper updates a record whose rows `while (other.next())` has run through.
+  "pos-write-method.js": [
+    "block CORR-UPDATE-UNLOADED WRITE-DML WRITE-UPDATESET",
+    "protected CORR-UPDATE-UNLOADED PERF-UNBOUNDED-QUERY WRITE-DML WRITE-UPDATESET",
+  ],
 };
 
 test("without a frame each fixture keeps the verdict it had before the rule, and no flag or comment brings the rule in", () => {

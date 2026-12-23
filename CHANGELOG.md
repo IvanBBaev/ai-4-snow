@@ -12,6 +12,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- `CORR-UPDATE-UNLOADED` follows a record into the script's own functions, past a helper or a second call of the write's
+  function that unloads it, through an alias kept from an earlier loop turn and, with `--allow EXEC-DYNAMIC-MEMBER`,
+  through a method by an unreadable name and a bound method; in a script that does not parse an unused `next()` is no
+  load and a write on a record made in place is judged. Such a write of a record nothing loaded is now refused; load it with a tested
+  `get()` first (FIX-252).
 - A choice label or a display value written as a field's stored value (`setValue`, an assignment, the
   element's `setValue`, also on `getElement(f)` or an element kept in a variable, a `GlideMultipleUpdate`'s value, the objects GlideQuery writes) is refused in
   write mode while the knowledge is current (B-029): `KB-CHOICE-VALUE` names the stored value,

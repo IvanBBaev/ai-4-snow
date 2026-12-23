@@ -23,6 +23,10 @@
 // finished run removes the files its lock left, so the folders hold only runs in flight, killed
 // runs and unresolved writes.
 //
+// FIX-172 adds the check of a story write (B-023's step 4), storyUnresolved: any marker of the
+// instance and account refuses it, whatever script it guards. Nothing calls it yet, as no story
+// write exists: B-917 and B-922 must.
+//
 // B-024 (WRITE-AHEAD-STRICT) puts the run's `started` line between the flight and the sign-in: the
 // run handler's write-ahead, which sendRun calls once the lock is taken, the markers are read and a
 // write's marker is on disk. So `busy`, `unresolved` and B-023's `io` come first and write no
@@ -208,6 +212,15 @@ function stateDir(home: string, profile: InstanceProfile): string {
   return path.join(home, "state", instanceKey(new URL(profile.baseUrl).host));
 }
 
+/**
+ * The account of a marker: the SHA-256 of the profile's user name, never the name, though the
+ * unkeyed hash confirms a guessed one (SECURITY.md). Trimmed and without case: an instance may sign
+ * both spellings in as one user, whose marker must then refuse.
+ */
+function accountHash(profile: InstanceProfile): string {
+  return createHash("sha256").update(profile.user.trim().normalize("NFKC").toLowerCase(), "utf8").digest("hex");
+}
+
 /** A small regular file read without following a link: undefined when absent, "bad" when it is no record. */
 function readSmall(file: string): string | "bad" | undefined {
   let fd: number;
@@ -332,8 +345,8 @@ function namesIn(dir: string, cap: number): string[] | undefined {
  */
 type Guard = { runId: string; at?: string } | { unchecked: string; fix: string; runId?: string };
 
-/** The unresolved marker of this script on this instance, if any (B-023). Throws on a folder it cannot read. */
-function unresolvedFor(dir: string, hash: string, home: string): Guard | undefined {
+/** The first unresolved marker of this instance that `guards` picks, or that cannot be checked, if any (B-023). Throws on a folder it cannot read. */
+function unresolvedFor(dir: string, guards: (marker: Record<string, unknown>) => boolean, home: string): Guard | undefined {
   const names = namesIn(dir, MAX_MARKERS);
   if (!names) return undefined;
   if (names.length > MAX_MARKERS) {
@@ -348,7 +361,9 @@ function unresolvedFor(dir: string, hash: string, home: string): Guard | undefin
     const text = readSmall(path.join(dir, name));
     if (text === undefined) continue; // settled meanwhile
     const marker = parseObject(text);
-    if (!marker || marker.v !== 1 || marker.runId !== name || typeof marker.scriptHash !== "string" || !SHA256.test(marker.scriptHash)) {
+    const hashed = (value: unknown): boolean => typeof value === "string" && SHA256.test(value);
+    // A marker written before FIX-172 names no account.
+    if (!marker || marker.v !== 1 || marker.runId !== name || !hashed(marker.scriptHash) || !(marker.account === undefined || hashed(marker.account))) {
       return {
         unchecked: `the marker ${relative(home, path.join(dir, name))}`,
         fix:
@@ -358,7 +373,7 @@ function unresolvedFor(dir: string, hash: string, home: string): Guard | undefin
       };
     }
     const at = timeOf(marker.at);
-    if (marker.scriptHash === hash) return { runId: name, ...(at !== undefined ? { at: iso(at) } : {}) };
+    if (guards(marker)) return { runId: name, ...(at !== undefined ? { at: iso(at) } : {}) };
   }
   return undefined;
 }
@@ -457,6 +472,7 @@ export async function inFlight(
   const lockDir = path.join(state, "inflight", hash);
   const lockFile = path.join(lockDir, "lock");
   const markers = path.join(state, "unresolved");
+  const ofScript = (marker: Record<string, unknown>): boolean => marker.scriptHash === hash;
   const refuseUnresolved = (guard: Guard): FlightRefusal =>
     unresolved(profile, guard, guard.runId ? relative(home, path.join(markers, guard.runId)) : undefined);
   // Markers that cannot be read: io, whose next never names another data folder, since this one's markers guard writes
@@ -483,7 +499,7 @@ export async function inFlight(
         // folder, never stands in for a write whose outcome is unknown.
         let guard: Guard | undefined;
         try {
-          guard = unresolvedFor(markers, hash, home);
+          guard = unresolvedFor(markers, ofScript, home);
         } catch (unread) {
           return { refused: markersIo(unread) };
         }
@@ -498,7 +514,7 @@ export async function inFlight(
   writeRecord(lockDir, held, run, profile.name);
   let guard: Guard | undefined;
   try {
-    guard = unresolvedFor(markers, hash, home);
+    guard = unresolvedFor(markers, ofScript, home);
   } catch (error) {
     release(held, lockDir, home);
     return { refused: markersIo(error) };
@@ -510,7 +526,8 @@ export async function inFlight(
   const marker = path.join(markers, run.id);
   if (run.writeMode) {
     try {
-      writeMarker(markers, run.id, `${JSON.stringify({ v: 1, runId: run.id, scriptHash: hash, instance: profile.name, at: iso(ctx.deps.now()) })}\n`);
+      const body = { v: 1, runId: run.id, scriptHash: hash, instance: profile.name, account: accountHash(profile), at: iso(ctx.deps.now()) };
+      writeMarker(markers, run.id, `${JSON.stringify(body)}\n`);
     } catch (error) {
       release(held, lockDir, home);
       return {
@@ -568,6 +585,73 @@ export async function inFlight(
       return warnings;
     },
   };
+}
+
+/**
+ * Whether the markers folder is there: "absent" only when it, or a folder above it up to the data
+ * folder, does not exist; else "there", or the folder at fault with its code. At fault is a link in
+ * the markers folder's place, a link above it that leads nowhere, or what is no folder: opening it
+ * would read another folder's markers, or read as none. A link above it that leads to a folder is
+ * the user's choice, as for src/fs/'s mkdirPrivate.
+ */
+function markersFolder(home: string, state: string, markers: string): "absent" | "there" | { at: string; code: string } {
+  let above = home;
+  for (const dir of [home, path.dirname(state), state, markers]) {
+    let info: nodeFs.Stats;
+    try {
+      info = nodeFs.lstatSync(dir);
+    } catch (error) {
+      // What refuses a look at a name is the folder that holds it.
+      return codeOf(error) === "ENOENT" ? "absent" : { at: above, code: codeOf(error) };
+    }
+    if (info.isSymbolicLink()) {
+      if (dir === markers) return { at: dir, code: "ELOOP" };
+      try {
+        info = nodeFs.statSync(dir);
+      } catch (error) {
+        return { at: dir, code: codeOf(error) === "ENOENT" ? "ELOOP" : codeOf(error) };
+      }
+    }
+    if (!info.isDirectory()) return { at: dir, code: "ENOTDIR" };
+    above = dir;
+  }
+  return "there";
+}
+
+/**
+ * FIX-172 (B-023's step 4): what refuses a story write on the profile's instance and account, before
+ * any request of it: any unresolved-write marker there, whatever script it guards (exit 3
+ * `unresolved`). A marker of another account passes only when it names that account, so one written
+ * before FIX-172 refuses; a marker or a markers folder that cannot be read refuses as `unresolved`
+ * too, never as `io`. It reads the markers of the profile's host only: another host name of the
+ * same instance has its own folder, a known gap until B-922 (its item 6). It takes no lock, sends
+ * nothing and removes no marker. Only writes call it: before `history resolve` (B-921), it would
+ * refuse the read that settles a marker.
+ */
+export function storyUnresolved(home: string, profile: InstanceProfile): Extract<FlightRefusal, { failure: "unresolved" }> | undefined {
+  const state = stateDir(home, profile);
+  const markers = path.join(state, "unresolved");
+  const account = accountHash(profile);
+  const unread = (at: string, code: string): Guard => ({
+    unchecked:
+      at === markers
+        ? `the markers folder ${relative(home, markers)} (${code})`
+        : `the ${relative(home, at) ? `folder ${relative(home, at)}` : "top folder"} (${code}), above the markers folder,`,
+    fix: "The user makes that path a folder ai-4-snow can read, with the markers it held still in it: an empty folder in its place would hide them.",
+  });
+  const folder = markersFolder(home, state, markers);
+  if (folder === "absent") return undefined;
+  let guard: Guard | undefined;
+  if (folder === "there") {
+    try {
+      guard = unresolvedFor(markers, (marker) => marker.account === undefined || marker.account === account, home);
+    } catch (error) {
+      guard = unread(markers, codeOf(error));
+    }
+  } else {
+    guard = unread(folder.at, folder.code);
+  }
+  return guard && unresolved(profile, guard, guard.runId ? relative(home, path.join(markers, guard.runId)) : undefined, true);
 }
 
 /** Gives the lock up, with its record before it and the files it left after it. Never throws. */
@@ -638,30 +722,32 @@ function busy(profile: InstanceProfile, holder: LockInfo, record: { runId: strin
  * `message`, which the user reads on stderr too, names the user in each step, in that order, with
  * the marker's path below the data folder; `next` tells the agent to stop and tell the user, in the
  * same order, and names `history resolve <runId>` only as not available yet, as B-233's write-mode
- * `next` does.
+ * `next` does. For a story write (`story`, FIX-172) the marker may guard any script, that of a run
+ * still in flight included, whose own end removes it.
  */
-function unresolved(profile: InstanceProfile, guard: Guard, file: string | undefined): FlightRefusal {
+function unresolved(profile: InstanceProfile, guard: Guard, file: string | undefined, story = false): Extract<FlightRefusal, { failure: "unresolved" }> {
   const where = "in ai-4-snow's data folder (the folder that ai-4-snow --help names)";
   if ("unchecked" in guard) {
     return {
       failure: "unresolved",
       message:
-        `Not sent: ${guard.unchecked} ${where} cannot be checked for an unresolved write on the instance of "${profile.name}", so one may guard this ` +
-        `script; the script did not run. ${guard.fix}`,
+        `Not sent: ${guard.unchecked} ${where} cannot be checked for an unresolved write on the instance of "${profile.name}", so one may ` +
+        `${story ? "still be running there; the story write did not run" : "guard this script; the script did not run"}. ${guard.fix}`,
       next:
-        `Stop and tell the user: do not run this script. Its message names what cannot be checked and how the user settles it` +
+        `Stop and tell the user: do not ${story ? "start a story write on this instance" : "run this script"}. Its message names what cannot be checked and how the user settles it` +
         `${guard.runId ? ` until history resolve ${guard.runId} exists (B-921)` : ""}; never remove anything there yourself.`,
     };
   }
   return {
     failure: "unresolved",
     message:
-      `Not sent: run ${guard.runId}${guard.at ? ` (started ${guard.at})` : ""}, a write of this script on the instance of "${profile.name}", ` +
-      "has an unknown outcome, and its transaction may still be running; the script did not run. " +
-      `Until history resolve exists (B-921), the user settles it: the user checks on the instance, with a read-only script, whether that write ` +
+      `Not sent: run ${guard.runId}${guard.at ? ` (started ${guard.at})` : ""}, a write ${story ? "" : "of this script "}on the instance of "${profile.name}", ` +
+      `has an unknown outcome, and its transaction may still be running; the ${story ? "story write" : "script"} did not run. ` +
+      (story ? "If that run is still in flight, wait for it: its own final outcome removes the marker. Otherwise, until" : "Until") +
+      ` history resolve exists (B-921), the user settles it: the user checks on the instance, with a read-only script, whether that write ` +
       `applied, then the user removes the marker ${file ?? guard.runId} ${where}.`,
     next:
-      `Stop and tell the user: do not run this script again. Its message says how the user settles run ${guard.runId} until ` +
+      `Stop and tell the user: do not ${story ? "start a story write on this instance" : "run this script again"}. Its message says how the user settles run ${guard.runId} until ` +
       `history resolve ${guard.runId} exists (B-921): first the user checks the write on the instance with a read-only script, ` +
       "then the user, never you, removes the marker it names.",
   };

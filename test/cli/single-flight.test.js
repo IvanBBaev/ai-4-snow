@@ -4,14 +4,17 @@
 // holder blocks the script until its TTL; a write's unresolved marker, on disk before its sign-in
 // (Am1, the planner's triage, approved), outlives the lock's TTL (exit 3 `unresolved`, nothing sent)
 // until its own final outcome, or `history resolve` (B-921), settles it. Every refusal sends no
-// request at all.
+// request at all. FIX-172's check of a story write is tested here directly: no story write calls it yet.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadInstance } from "../../build/config.js";
+import { OUTCOME_TABLE } from "../../build/errors.js";
+import { storyUnresolved } from "../../build/flags/timeout.js";
 import { readHistory } from "../../build/history.js";
 import { approvedArgv, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
@@ -815,6 +818,185 @@ test("with --out, a refusal that sent nothing is printed whole, its io, kind and
   // runCli checked each document against run.v1; none of them had a result to spill.
   assert.equal(existsSync(path.join(cwd, "result.json")), false);
 });
+
+/** FIX-172's check for a profile. It is given no transport and answers at once, so it can send nothing; fetch is watched all the same. */
+function storyCheck(env, name = "dev") {
+  const { fetch } = globalThis;
+  let requests = 0;
+  globalThis.fetch = () => {
+    requests++;
+    throw new Error("a request");
+  };
+  try {
+    const refused = storyUnresolved(dataDir(env), loadInstance(name, env));
+    assert.equal(requests, 0, "zero requests");
+    return refused;
+  } finally {
+    globalThis.fetch = fetch;
+  }
+}
+const RUN = "0b8c3e2a-1f4d-4c5e-9a6b-7c8d9e0f1a2b";
+/** Plants a marker of `RUN` on dev1, with `fields` over a good one's, and returns its folder. */
+function plantMarker(env, fields = {}) {
+  const folder = path.join(state(env), "unresolved");
+  mkdirSync(folder, { recursive: true });
+  const marker = { v: 1, runId: RUN, scriptHash: sha256(OTHER), instance: "dev", account: sha256("admin"), at: iso(FIXED_NOW), ...fields };
+  writeFileSync(path.join(folder, RUN), `${JSON.stringify(marker)}\n`);
+  return folder;
+}
+
+test(
+  "a story write is refused unresolved by the marker of any script on its instance and account, until it is settled; no marker passes (FIX-172)",
+  HELD,
+  async () => {
+    const { env, files } = setup();
+    assert.equal(storyCheck(env), undefined, "no state folder: no marker");
+    // A real write with an unknown outcome leaves the marker; a story write has another script than that one.
+    const write = ["run", files.write, "-i", "dev", ...(await approvedFlags(env, files.write))];
+    assert.equal((await runCli(write, { env, fetchImpl: fakeFetch(scriptsBackground(NO_MARKER)).fetchImpl })).exit, 4);
+    const [kept] = markersOf(env);
+    const file = path.join(state(env), "unresolved", kept);
+    const text = readFileSync(file, "utf8");
+    assert.equal(JSON.parse(text).account, sha256("admin"), "the marker names its account by hash");
+    assert.ok(!text.includes("admin"), "and never by name");
+    const refused = storyCheck(env);
+    assert.equal(refused?.failure, "unresolved");
+    const row = OUTCOME_TABLE.find((entry) => entry.failure === refused.failure);
+    assert.deepEqual([row.exit, row.ran], [3, "no"]);
+    assert.match(refused.message, new RegExp(`^Not sent: run ${kept} \\(started \\S+\\), a write on the instance of "dev", has an unknown outcome`));
+    assert.ok(
+      refused.message.endsWith(
+        "the story write did not run. If that run is still in flight, wait for it: its own final outcome removes the marker. Otherwise, " +
+          "until history resolve exists (B-921), the user settles it: the user checks on the instance, with a read-only script, whether that write " +
+          `applied, then the user removes the marker state/dev1/unresolved/${kept} in ai-4-snow's data folder (the folder that ai-4-snow --help names).`,
+      ),
+      refused.message,
+    );
+    assert.match(
+      refused.next,
+      /^Stop and tell the user: do not start a story write on this instance\. .*then the user, never you, removes the marker it names\.$/,
+    );
+    assert.deepEqual(markersOf(env), [kept], "the check removes nothing");
+    assert.equal(storyCheck(env, "alias")?.failure, "unresolved", "another profile of the instance and account");
+    assert.equal(storyCheck(env, "other"), undefined, "another instance");
+    rmSync(file);
+    assert.equal(storyCheck(env), undefined, "settled: the folder is there and empty");
+  },
+);
+
+test("a story write passes only the markers that name another account, and reads every marker (FIX-172)", () => {
+  const { env } = setup();
+  writeInstance(env, "second", { host: "dev1.service-now.com", user: "second.user" });
+  writeInstance(env, "shouted", { host: "dev1.service-now.com", user: "ADMIN" });
+  const folder = plantMarker(env);
+  assert.equal(storyCheck(env)?.failure, "unresolved");
+  assert.equal(storyCheck(env, "shouted")?.failure, "unresolved", "one account in another case");
+  assert.equal(storyCheck(env, "second"), undefined, "another account");
+  // The other account's marker does not hide one of this account beside it, whichever is read first.
+  for (const id of ["00000000-0000-4000-8000-000000000000", "ffffffff-ffff-4fff-8fff-ffffffffffff"]) {
+    const own = { v: 1, runId: id, scriptHash: sha256(READ), instance: "second", account: sha256("second.user"), at: iso(FIXED_NOW) };
+    writeFileSync(path.join(folder, id), JSON.stringify(own));
+    assert.ok(storyCheck(env, "second")?.message.includes(id), id);
+    rmSync(path.join(folder, id));
+  }
+  // One written before markers named their account may be this account's.
+  plantMarker(env, { account: undefined });
+  assert.equal(storyCheck(env, "second")?.failure, "unresolved", "no account named");
+  for (const account of ["second.user", null, 7]) {
+    plantMarker(env, { account });
+    assert.match(storyCheck(env, "second")?.message ?? "", /cannot be checked/, String(account));
+  }
+});
+
+test("a story write is refused unresolved while a marker or the markers folder cannot be read (FIX-172)", () => {
+  const refusedAs = (env, what, label) => {
+    const refused = storyCheck(env);
+    assert.equal(refused?.failure, "unresolved", label);
+    assert.ok(refused.message.startsWith(`Not sent: ${what}`), `${label}: ${refused.message}`);
+    assert.match(refused.message, /cannot be checked for an unresolved write .*; the story write did not run\. The user /, label);
+    assert.match(refused.next, /^Stop and tell the user: do not start a story write on this instance\. .*never remove anything there yourself\.$/, label);
+  };
+  const markerFile = (env) => path.join(state(env), "unresolved", RUN);
+  const linked = process.platform === "win32" ? "junction" : "dir";
+  const folderText = "the markers folder state/dev1/unresolved";
+  const cases = [
+    ["a torn marker", `the marker state/dev1/unresolved/${RUN}`, (env) => (plantMarker(env), writeFileSync(markerFile(env), '{"v":1,'))],
+    ["a marker over the size read", `the marker state/dev1/unresolved/${RUN}`, (env) => plantMarker(env, { account: sha256("x"), pad: "x".repeat(5000) })],
+    ["a folder in a marker's place", `the marker state/dev1/unresolved/${RUN}`, (env) => mkdirSync(markerFile(env), { recursive: true })],
+    [
+      "more entries than are read",
+      "the folder state/dev1/unresolved, which holds more than 256 entries,",
+      (env) => {
+        const folder = plantMarker(env, { account: sha256("x") });
+        for (let i = 0; i < 256; i++) writeFileSync(path.join(folder, `.left-${i}.tmp`), "");
+      },
+    ],
+    [
+      "a file in the folder's place",
+      `${folderText} (ENOTDIR)`,
+      (env) => (mkdirSync(state(env), { recursive: true }), writeFileSync(path.join(state(env), "unresolved"), "")),
+    ],
+    [
+      "a file in the instance folder's place",
+      "the folder state/dev1 (ENOTDIR), above the markers folder,",
+      (env) => (mkdirSync(path.dirname(state(env)), { recursive: true }), writeFileSync(state(env), "")),
+    ],
+    [
+      "a file in the state folder's place",
+      "the folder state (ENOTDIR), above the markers folder,",
+      (env) => (mkdirSync(dataDir(env), { recursive: true }), writeFileSync(path.dirname(state(env)), "")),
+    ],
+    [
+      "a link to an empty folder in the folder's place",
+      `${folderText} (ELOOP)`,
+      (env) => (mkdirSync(state(env), { recursive: true }), symlinkSync(tempDir("ai4snow-flight-"), path.join(state(env), "unresolved"), linked)),
+    ],
+    [
+      "an instance folder that is a link to nowhere",
+      "the folder state/dev1 (ELOOP), above the markers folder,",
+      (env) => (mkdirSync(path.dirname(state(env)), { recursive: true }), symlinkSync(path.join(dataDir(env), "gone"), state(env), linked)),
+    ],
+  ];
+  for (const [label, what, make] of cases) {
+    const { env } = setup();
+    make(env);
+    refusedAs(env, what, label);
+  }
+  // A link above the folder that leads to one is followed, as src/fs/ follows it: its markers count, and none passes.
+  const { env } = setup();
+  const folder = plantMarker(env);
+  const moved = path.join(tempDir("ai4snow-flight-"), "dev1");
+  renameSync(state(env), moved);
+  symlinkSync(moved, state(env), linked);
+  assert.ok(storyCheck(env)?.message.includes(RUN));
+  rmSync(path.join(folder, RUN));
+  assert.equal(storyCheck(env), undefined);
+});
+
+test(
+  "a story write is refused unresolved while permissions keep the markers folder, or the folder above it, from being read (FIX-172)",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 ? "needs POSIX permissions" : false },
+  () => {
+    const { env } = setup();
+    const folder = plantMarker(env, { account: sha256("x") });
+    assert.equal(storyCheck(env), undefined, "readable, it holds another account's marker only");
+    // The message names the folder at fault, not always the markers folder.
+    for (const [dir, what] of [
+      [folder, "the markers folder state/dev1/unresolved (EACCES)"],
+      [state(env), "the folder state/dev1 (EACCES), above the markers folder,"],
+      [path.dirname(state(env)), "the folder state (EACCES), above the markers folder,"],
+    ]) {
+      chmodSync(dir, 0o000);
+      try {
+        const refused = storyCheck(env);
+        assert.equal(refused?.failure, "unresolved", dir);
+        assert.ok(refused.message.startsWith(`Not sent: ${what} in ai-4-snow's data folder `), refused.message);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    }
+  },
+);
 
 test("run.v1 takes inFlight as since, until and an optional runId, nothing else, and kind inFlight only (B-023)", () => {
   const busy = {

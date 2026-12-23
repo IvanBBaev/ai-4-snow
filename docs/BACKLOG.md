@@ -15843,7 +15843,7 @@ IDs from B-901.
   reserved empty in `src/protocol.ts`, and this item fills them there: `Attribution` carries the
   six story values, and `attributionTrailer` writes them right after B-020's `n=`, which follows
   any reason and ticket, and escapes the reserved keys (`n=` and `story=` … `kfp=`) in the reason,
-  the ticket and every detail
+  the ticket and every detail; `test/story/fakes/lease.js` (criterion 4's fake, until B-922 lands)
 - **Context to read:** OD-41 (D2, D8, D9), OD-43, OD-53 (I4-U3), OD-54 (I4-Q14, I4-U12) and OD-56
   (I4-Q22) in DECISIONS.md; B-279, B-020, B-257 (the trailer); B-919 (the reserved trailer
   fields); B-265 (the same check outside frames); B-034 (the never list's literal in the same
@@ -15881,6 +15881,12 @@ IDs from B-901.
      with B-265's check outside frames; this item does not edit that slot.
   5. It merges alone (OD-38), with the wrapper golden and B-132's rows; ad-hoc `run` in a frame is
      B-948's.
+  6. A story write (a story POST of kind `write`: an apply) reaches its sign-in, and so `before()`,
+     only after FIX-172's `storyUnresolved` has passed. That check is local and has one call site,
+     B-922's `acquireForWrite` (its item 5), under the lease and before B-916's `intent`; this item
+     adds no second call. A refusal is exit 3 `failure: "unresolved"`, `ran: "no"`, with zero
+     requests. The story's reads, `history resolve` among them, take the lease without it: they
+     settle what it refuses.
 - **Acceptance criteria:**
   1. Fake runtime: a preview after the set was switched to Default or to another application's
      set, after the application was deleted, as another user or impersonating exits 3 with its
@@ -15894,7 +15900,13 @@ IDs from B-901.
      operations exits 3 `never` (B-034).
   3. Every story POST's trailer carries `n= story= frame= step= cp= jh= kfp=`, its `n=` equal to
      the journal's `nonceTag`; a script line imitating it is told apart (B-020).
-- **Tests to add:** prelude cases on the fake runtime, the wrapper golden, the trailer cases.
+  4. Through `acquireForWrite`, or until B-922 lands a fake of it in `test/story/fakes/lease.js`
+     that calls the real `storyUnresolved`: an apply while a marker of another script exists on
+     the instance and account, and one while the markers folder cannot be read, each exit 3
+     `unresolved` with zero requests; with no marker, or only another account's, it is sent; a
+     `history resolve` with the marker there is sent (item 6).
+- **Tests to add:** prelude cases on the fake runtime, the wrapper golden, the trailer cases, the
+  unresolved-marker cases of criterion 4.
 - **Open points:** none. The frame's id is its hash (`FrameId = H("frame", the record without its
   signature)`, `src/story/types.ts`), so `frame=` carries OD-41 (D2)'s "id and hash" as one
   value, and OD-56 (I4-Q22) drops nothing. Decided by OD-66 (E6-Q5): `jh=` carries at least the
@@ -16275,6 +16287,7 @@ IDs from B-901.
   checked against OD-51…OD-60
 - **Files:** `src/story/lease.ts` and `src/story/budget.ts` (B-902's stubs),
   `test/story/lease.test.js`, `test/story/budget.test.js`; `src/policy.ts` (the registry line);
+  `src/flags/timeout.ts` (`storyUnresolved`: item 6's keys), `SECURITY.md` (its known gap);
   `test/story/contract/lease.test.js` (B-902's contract test, turned on here)
 - **Context to read:** OD-51 (I4-Q3); B-022; B-906's counters; B-908's budget fields; B-948's
   framed agent reads.
@@ -16299,6 +16312,23 @@ IDs from B-901.
   3. One session per story command, never stored (R-06); sign-ins reported in `story status` and
      the report, enforced from Gate B through a reserved frame field; tokens reported when given.
   4. B-303's `guardKey` keys the lease, matched on `instance_id` across hosts (OD-61 E1-B-303).
+  5. The lease never stands in for an unresolved write (B-023). Every story write (a story POST of
+     kind `write`: an apply) takes it through `acquireForWrite` in `src/story/lease.ts`, the one
+     call site of FIX-172's `storyUnresolved` (`src/flags/timeout.ts`): once the lease is held, by
+     a take-over too, it runs the check, and a refusal releases the lease and is exit 3
+     `failure: "unresolved"`, `ran: "no"`, with zero requests, no `intent` line and no budget
+     spent. It is the lease step of B-916's item 4, so the order is the lease, the check, the
+     durable `intent`, the sign-in, the durable `posting`. Neither the lease's TTL nor its
+     take-over removes a marker. The story's reads, `history resolve` among them, take the lease
+     without the check.
+  6. The check covers what the lease covers. `storyUnresolved` as FIX-172 built it reads
+     `state/<instance-key>/unresolved/` of the profile's own host only, while item 4's `guardKey`
+     matches `instance_id` across hosts. Here it reads that folder for the profile's own key and
+     for every other instance key with the same `guardKey` (B-303): a marker of the account under
+     any of them refuses, and so does one of these folders that cannot be read, or a key that
+     holds markers and whose record of its `instance_id` cannot be read. A key with no
+     `instance_id` recorded yet is its own guard key (B-303), so its markers refuse only its own
+     host's writes.
 - **Acceptance criteria:**
   1. Two processes applying at once: one proceeds, the other gets `busy` with zero requests; a
      killed holder's lease is taken over only after its TTL, with a higher epoch.
@@ -16311,9 +16341,21 @@ IDs from B-901.
      values after a crash; `story status` reports the sign-ins.
   4. B-902's contract test `test/story/contract/lease.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
+  5. An apply under a lease taken over from a killed holder whose write's marker remains, and one
+     while a marker of another script on the instance and account exists, each exit 3 `unresolved`
+     with zero requests, no `intent` and no `posting` line and unchanged counters, and the lease is
+     free again (item 5).
+  6. Two hosts with one recorded `instance_id`: a marker written through one refuses an apply
+     through the other, and so does its markers folder when it cannot be read; a marker through a
+     host of another `instance_id` does not (item 6).
 - **Tests to add:** the two-process race, the budget fold, the boundaries 15/16, 50/51 and 80/81,
-  the room kept for reconciliation, the crash replay.
-- **Open points:** none. Decided by OD-66 (E6-Q8): item 2 stands as written. The room for
+  the room kept for reconciliation, the crash replay, the unresolved-marker cases of criteria 5
+  and 6.
+- **Open points:** whether an `unresolved` refusal of `acquireForWrite`, which comes before
+  `intent`, voids the sitting's other signed cards. OD-51 (I4-Q3), B-906, B-914 and B-916 void
+  them at "the first refusal", which read literally includes it, but none of them names a local
+  refusal before `intent`, whose cause may lie outside the story (a marker of an ad-hoc `run`).
+  Decided by OD-66 (E6-Q8): item 2 stands as written. The room for
   reconciliation is kept inside the three units, because every unit is enforced (OD-51 I4-Q3)
   and reconciliation is never cut (OD-52 I4-F2); a step that `history resolve` can no longer
   reach is settled by the person's signed `--decide` (OD-52 I4-Q7).

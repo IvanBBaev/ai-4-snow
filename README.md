@@ -1138,10 +1138,12 @@ do not stop the run; they come back in `analysis`.
   with an alternative of `^OR`, `addOrCondition` or GlideQuery's `orWhere` that has no lower
   bound. The analyzer takes each `orWhere` as an alternative of every condition of its chain, so a
   lower bound in an earlier `where` does not cover it; a nested GlideQuery inside `where`
-  (`where(new GlideQuery().where(…).orWhere(…))`) is one condition. How far back a lower bound
-  reaches is not judged. Add the window; to go through older rows, read them in slices, each with
-  a lower bound. Only `--allow-heavy` sends the full scan (as a warning), never on a protected
-  instance.
+  (`where(new GlideQuery().where(…).orWhere(…))`) is one condition. A filter that joins more than 64
+  queries by `^NQ` is one the analyzer cannot read (FIX-228), so only a window added beside them
+  counts, by `addQuery`, `where` or an encoded query with no `^NQ`: split the read. How
+  far back a lower bound reaches is not judged. Add the window; to go through older rows, read them
+  in slices, each with a lower bound. Only `--allow-heavy` sends the full scan (as a warning), never
+  on a protected instance.
   `--force` and suppression comments do not. Each query is judged on its own: a window counts
   only when it is added after the last write of the variable before the query, before the
   query and on its path (a later write in a loop, an array callback or a function that may run

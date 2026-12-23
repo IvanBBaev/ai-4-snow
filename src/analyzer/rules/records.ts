@@ -88,17 +88,22 @@ export interface Condition {
  * read (a computed encoded query or field, an alternative it cannot follow); `fragments` holds the
  * text of each encoded query that could not be read ({@link stringFragments}). `limited` is set by
  * `setLimit`/`chooseWindow` (`limit`: the smallest literal `setLimit`), `single` by `get()`, and
- * `ordered` by `orderBy`/`orderByDesc`/`ORDERBY`.
+ * `ordered` by `orderBy`/`orderByDesc`/`ORDERBY`. `cut` is set past {@link MAX_FILTER_GROUPS}: the
+ * groups are not read and no fragment is kept, only the conditions added beside the groups.
  */
 export interface Filter {
   groups: Condition[][][];
   unknown: boolean;
+  cut?: boolean;
   fragments: string[];
   limit: number | undefined;
   limited: boolean;
   single: boolean;
   ordered: boolean;
 }
+
+/** OR-ed groups read of one filter, at most: past it the analyzer cannot read them (FIX-228). */
+export const MAX_FILTER_GROUPS = 64;
 
 /** True when every OR-ed group has a clause whose every alternative satisfies `test`. */
 export function filterHolds(filter: Filter, test: (c: Condition) => boolean): boolean {
@@ -499,7 +504,18 @@ function addEncodedQuery(filter: Filter, and: Condition[][], arg: AnyNode | unde
   // An empty query has no group: it adds no condition (crossing with nothing would drop every group).
   if (groups.length === 0) return;
   if (groups.length === 1) and.push(...groups[0]!);
+  else if (filter.groups.length * groups.length > MAX_FILTER_GROUPS) filter.cut = true;
   else filter.groups = cross(filter.groups, groups);
+}
+
+/** Ends a filter under construction: every group has the conditions in `and`; past the bound they are all it holds. */
+function closeFilter(filter: Filter, and: Condition[][]): Filter {
+  if (filter.cut) {
+    filter.groups = [[]];
+    filter.fragments = [];
+  }
+  for (const group of filter.groups) group.push(...and);
+  return filter;
 }
 
 /**
@@ -511,8 +527,7 @@ export function encodedQueryFilter(query: AnyNode | undefined, ctx: ArgReader): 
   if (!query) return filter;
   const and: Condition[][] = [];
   addEncodedQuery(filter, and, query, ctx);
-  for (const group of filter.groups) group.push(...and);
-  return filter;
+  return closeFilter(filter, and);
 }
 
 /** A condition from `addQuery(field, value)` / `addQuery(field, op, value)` style arguments. */
@@ -604,15 +619,14 @@ export function filterOf(record: RecordUse, tracker: RecordTracker, ctx: FinishC
         break;
     }
   }
-  for (const group of filter.groups) group.push(...and);
-  return filter;
+  return closeFilter(filter, and);
 }
 
-/** Combines two OR-ed group lists into one: (a ∨ b) ∧ (c ∨ d) = ac ∨ ad ∨ bc ∨ bd. */
+/** Combines two OR-ed group lists into one: (a ∨ b) ∧ (c ∨ d) = ac ∨ ad ∨ bc ∨ bd. The caller holds the bound. */
 function cross(left: Condition[][][], right: Condition[][][]): Condition[][][] {
   const out: Condition[][][] = [];
   for (const l of left) for (const r of right) out.push([...l, ...r]);
-  return out.slice(0, 64);
+  return out;
 }
 
 /**

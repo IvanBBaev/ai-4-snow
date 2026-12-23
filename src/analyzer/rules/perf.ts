@@ -43,6 +43,7 @@ import {
   encodedQueryFilter,
   filterHolds,
   filterOf,
+  MAX_FILTER_GROUPS,
   isSelectiveOperator,
   emptyValue,
   recordTracker,
@@ -286,6 +287,10 @@ const mentions = (fragments: readonly string[], key: string, operators: Readonly
 };
 /** A string that holds a window condition, a lower bound, in encoded-query form (`sys_created_on>=…`). */
 export const namesWindow = (value: string): boolean => mentions([value], HOT_TABLES.rangeKeys[0] ?? "sys_created_on");
+
+/** What a finding says of a filter past the groups the analyzer reads (FIX-228), and its way out. */
+const GROUPS_CUT = ` The filter joins more than ${MAX_FILTER_GROUPS} queries by ^NQ, the most the analyzer reads.`;
+const SPLIT_GROUPS = `Split the read into ones of at most ${MAX_FILTER_GROUPS} queries joined by ^NQ, each with its own condition.`;
 
 interface Reported {
   rule: string;
@@ -639,7 +644,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       ? "sys_created_on>=javascript:gs.daysAgoStart(60)^sys_created_on<javascript:gs.daysAgoStart(30)"
       : "addQuery('sys_created_on', '>=', start) and addQuery('sys_created_on', '<', end)";
     const doubt =
-      (filter.unknown ? " The analyzer cannot read the whole filter." : "") +
+      (filter.unknown || filter.cut ? " The analyzer cannot read the whole filter." : "") +
+      (filter.cut ? GROUPS_CUT : "") +
       (site.excluded
         ? " A condition the analyzer cannot place before the query, after the last write of its variable and on its path, does not limit it."
         : "");
@@ -650,9 +656,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
         `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
         `it scans the whole table and can stall a node.${doubt}`,
       position: site.position,
-      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ${olderRows(slice)}${site.orWhere ? ` ${NESTED_OR_WHERE}` : ""} ${FULL_SCAN_CONSENT}`,
+      fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. ${olderRows(slice)}${site.orWhere ? ` ${NESTED_OR_WHERE}` : ""}${filter.cut ? ` ${SPLIT_GROUPS}` : ""} ${FULL_SCAN_CONSENT}`,
       unlock: "--allow-heavy",
-      ...(filter.unknown || site.excluded ? { confidence: "medium" as const } : {}),
+      ...(filter.unknown || filter.cut || site.excluded ? { confidence: "medium" as const } : {}),
     });
     return true;
   };
@@ -669,9 +675,12 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     report(ctx, {
       rule: "PERF-HOT-TABLE-SCAN",
       action: "warn",
-      message: `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and has no sys_created_on range: the database scans the table.`,
+      message: filter.cut
+        ? `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and no sys_created_on range that the analyzer can read: the database may scan the table.${GROUPS_CUT}`
+        : `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and has no sys_created_on range: the database scans the table.`,
       position: site.position,
-      fix: `Filter on ${hot.selectiveKeys[0] ?? "sys_id"} or add a sys_created_on range.`,
+      fix: `Filter on ${hot.selectiveKeys[0] ?? "sys_id"} or add a sys_created_on range.${filter.cut ? ` ${SPLIT_GROUPS}` : ""}`,
+      ...(filter.cut ? { confidence: "medium" as const } : {}),
     });
     return true;
   };

@@ -1374,6 +1374,114 @@ test("a GlideQuery fix names the nested query for an OR-ed pair, which is one co
   }
 });
 
+// FIX-228: the analyzer reads at most 64 queries joined by ^NQ in one filter. Past them it kept the first 64
+// and dropped the rest, so a full scan in the 65th passed beside the windows of the others. Now such a filter is
+// one it cannot read: refused with medium confidence, whichever group has no lower bound.
+const NQ_WINDOW = "sys_created_on>=2026-01-01";
+const nqGroups = (count, group = NQ_WINDOW) => Array.from({ length: count }, (_, i) => `${group}^level=${i}`);
+const nqRecord = (...queries) => `${KGFIX_LOGS}${queries.map((q) => `kgfixLogs.addEncodedQuery('${q}');`).join("\n")}${KGFIX_READ}`;
+const NQ_FORMS = {
+  "an encoded query": (query) => nqRecord(query),
+  "A4S.count": (query) => `return A4S.count('syslog', '${query}');`,
+  "GlideQuery.parse": (query) => `return GlideQuery.parse('syslog', '${query}').select('message').toArray(10);`,
+};
+const hugeFinding = (verdict) => verdict.findings.find((f) => f.rule === "PERF-HUGE-TABLE");
+for (const [form, script] of Object.entries(NQ_FORMS)) {
+  test(`a full scan past the 64th query of ^NQ is refused as one within them (FIX-228): ${form}`, () => {
+    for (const [name, open] of [
+      ["no lower bound", "level=2"],
+      ["an upper bound alone", "sys_created_on<2026-01-01"],
+      ["no condition", "ORDERBYlevel"],
+    ]) {
+      for (const query of [
+        [...nqGroups(63), open],
+        [...nqGroups(64), open],
+        [open, ...nqGroups(64)],
+        [...nqGroups(199), open],
+      ]) {
+        const text = script(query.join("^NQ"));
+        for (const over of [{}, { write: true, reason: "approved write" }, { force: true }]) {
+          const verdict = judgeHuge("walk", text, over);
+          assert.deepEqual([verdict.decision, hugeActions(verdict)], ["block", ["block"]], `${name}, ${query.length} queries, ${JSON.stringify(over)}`);
+        }
+        const heavy = judgeHuge("walk", text, { allowHeavy: true });
+        assert.deepEqual([heavy.decision, hugeActions(heavy)], ["warn", ["warn"]], `${name}, ${query.length} queries, --allow-heavy`);
+        const kept = judgeHuge("walk", text, { allowHeavy: true, allowProtected: true, reason: "approved" }, { protected: true });
+        assert.deepEqual([kept.decision, hugeActions(kept)], ["block", ["block"]], `${name}, ${query.length} queries, a protected profile`);
+      }
+    }
+  });
+  test(`64 queries of ^NQ that each have a window pass, and 65 are a filter the analyzer cannot read (FIX-228): ${form}`, () => {
+    assert.ok(passesHuge("walk", script(nqGroups(64).join("^NQ"))), "64 windows");
+    const finding = hugeFinding(judgeHuge("walk", script(nqGroups(65).join("^NQ"))));
+    assert.deepEqual([finding?.action, finding?.confidence], ["block", "medium"]);
+    assert.match(finding.message, /The analyzer cannot read the whole filter\. The filter joins more than 64 queries by \^NQ, the most the analyzer reads\.$/);
+    assert.match(finding.fix, /Split the read into ones of at most 64 queries joined by \^NQ, each with its own condition\./);
+    const within = hugeFinding(judgeHuge("walk", script([...nqGroups(63), "level=2"].join("^NQ"))));
+    assert.notEqual(within?.confidence, "medium", "a filter within the bound is read");
+    assert.doesNotMatch(`${within.message} ${within.fix}`, /\^NQ/);
+  });
+}
+
+test("the bound of 64 counts the queries that several encoded queries make together, in any order (FIX-228)", () => {
+  const eight = nqGroups(8).join("^NQ");
+  const nine = nqGroups(9).join("^NQ");
+  assert.ok(passesHuge("walk", nqRecord(eight, eight)), "8 × 8");
+  for (const queries of [
+    [nine, eight],
+    [eight, nine],
+    [nine, eight, "level=2"],
+    ["level=2", nine, eight],
+    // The later query alone is within the bound: the filter stays past it.
+    [nine, eight, `${NQ_WINDOW}^NQlevel=2`],
+  ]) {
+    assert.equal(hugeFinding(judgeHuge("walk", nqRecord(...queries)))?.confidence, "medium", JSON.stringify(queries.map((q) => q.split("^NQ").length)));
+  }
+});
+
+test("past 64 queries of ^NQ no text of the filter counts as its window, and a condition of every query does (FIX-228)", () => {
+  const over = nqGroups(65).join("^NQ");
+  const computed = `kgfixLogs.addEncodedQuery('${NQ_WINDOW}^level=' + A4S.params.kgfix_level);`;
+  assert.ok(passesHuge("walk", `${KGFIX_LOGS}${computed}${KGFIX_READ}`), "a computed query whose text names a window");
+  for (const calls of [`${computed}\nkgfixLogs.addEncodedQuery('${over}');`, `kgfixLogs.addEncodedQuery('${over}');\n${computed}`]) {
+    assert.deepEqual(hugeActions(judgeHuge("walk", `${KGFIX_LOGS}${calls}${KGFIX_READ}`)), ["block"], calls.slice(0, 60));
+  }
+  const many = nqGroups(65, "source=kgfix").join("^NQ");
+  for (const calls of [
+    `kgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));\nkgfixLogs.addEncodedQuery('${many}');`,
+    `kgfixLogs.addEncodedQuery('${many}');\nkgfixLogs.addQuery('sys_created_on', '>=', gs.daysAgoStart(1));`,
+  ]) {
+    assert.ok(passesHuge("walk", `${KGFIX_LOGS}${calls}${KGFIX_READ}`), "as within the bound");
+  }
+});
+
+// FIX-228: the other readers of the groups, the warnings of a hot table and of a read with no limit, saw the first 64 only.
+test("PERF-HOT-TABLE-SCAN and PERF-UNBOUNDED-QUERY warn on a filter past 64 queries of ^NQ (FIX-228)", () => {
+  const read = (table, count, last) => {
+    const query = [...Array.from({ length: count - 1 }, (_, i) => `number=KGF${i}`), last].join("^NQ");
+    return `var kgfixRows = new GlideRecord('${table}');\nkgfixRows.addEncodedQuery('${query}');\nkgfixRows.query();\nwhile (kgfixRows.next()) A4S.log(kgfixRows.getValue('number'));`;
+  };
+  const found = (script, rule) => judgeScript(script, { flags: flags({}), context: { protected: false } }).findings.filter((f) => f.rule === rule);
+  // A read of a hot table gets the first warning alone, so the second is asked of another table.
+  for (const [table, rule] of [
+    ["task", "PERF-HOT-TABLE-SCAN"],
+    ["sys_user", "PERF-UNBOUNDED-QUERY"],
+  ]) {
+    assert.deepEqual(found(read(table, 64, "number=KGFLAST"), rule), [], `${rule}: 64 selective queries`);
+    for (const count of [64, 65]) {
+      assert.deepEqual(
+        found(read(table, count, "name=kgfix"), rule).map((f) => f.action),
+        ["warn"],
+        `${rule}: the last of ${count} has no selective condition`,
+      );
+    }
+  }
+  const [hot] = found(read("task", 65, "number=KGFLAST"), "PERF-HOT-TABLE-SCAN");
+  assert.equal(hot?.confidence, "medium");
+  assert.match(hot.message, /that the analyzer can read: the database may scan the table\. The filter joins more than 64 queries by \^NQ/);
+  assert.match(hot.fix, /Split the read into ones of at most 64 queries/);
+});
+
 // FIX-089: a record that `A4S.table(…)` makes through an alias of A4S is one on its table, so the rules
 // that judge its scan, its write and its fields refuse it as they do on A4S itself.
 const A4S_FORMS = [

@@ -15,6 +15,7 @@ import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "no
 import path from "node:path";
 import { instanceKey } from "../identity.js";
 import { acquireLock, LockBusyError, retryFs, type LockOptions } from "../lock.js";
+import { policySeenOf, type PolicyKey, type PolicySeen } from "../prelude/policy.js";
 import type { LiveIdentity } from "../protocol.js";
 import type { InstanceInfo } from "./extract.js";
 import type { KnowledgeMeta } from "./store.js";
@@ -136,6 +137,14 @@ const LIVE_INSTANCES_MAX = 8;
 export const DEFAULT_KB_FULL_EVERY_DAYS = 30;
 const DAY_MS = 86_400_000;
 
+/** The last read of the instance policy in live.json (B-966). */
+export type PolicyRecord = PolicySeen & {
+  /** ISO time of the run that read it. */
+  at: string;
+  /** Whether the policy lists the key of the last story POST that asked, while its text stays the same. */
+  key?: PolicyKey;
+};
+
 /**
  * live.json: the last identity a run's meta marker reported, at the top, and in `others` the last
  * one of each other instance (by instance key, newest first; FIX-020), so a run against another
@@ -164,6 +173,8 @@ export interface LiveRecord {
    * its request left after it. A record without a flag has it from an unknown read (FIX-221).
    */
   productionAnsweredAt?: string;
+  /** What the last wrapped run that reported it read of the instance policy (B-966), and when; never its text. */
+  policy?: PolicyRecord;
   /** The other instances' last records, newest first (FIX-020); only at the top of live.json. */
   others?: LiveRecord[];
 }
@@ -195,8 +206,9 @@ export function liveRecord(
   live: LiveIdentity | undefined,
   production?: "true" | "false",
   productionAt?: number,
+  policy?: PolicySeen & { key?: PolicyKey },
 ): LiveRecord | undefined {
-  if (!build && !live?.instanceName && !live?.instanceId && !production) return undefined;
+  if (!build && !live?.instanceName && !live?.instanceId && !production && !policy) return undefined;
   return {
     format: LIVE_FORMAT,
     at: new Date(at).toISOString(),
@@ -211,7 +223,18 @@ export function liveRecord(
           productionAnsweredAt: new Date(at).toISOString(),
         }
       : {}),
+    ...(policy ? { policy: { ...policy, at: new Date(at).toISOString() } } : {}),
   };
+}
+
+/** live.json's policy record; anything else reads as none. */
+function policyRecordOf(value: unknown): PolicyRecord | undefined {
+  const seen = policySeenOf(value);
+  if (!seen) return undefined;
+  const { at, key } = value as Record<string, unknown>;
+  if (typeof at !== "string" || Number.isNaN(Date.parse(at))) return undefined;
+  const known = isRecordValue(key) && typeof key.keyFp === "string" && typeof key.listed === "boolean" ? { key: { keyFp: key.keyFp, listed: key.listed } } : {};
+  return { ...seen, at, ...known };
 }
 
 type Env = Record<string, string | undefined>;
@@ -333,7 +356,9 @@ function parseLiveRecord(value: unknown): LiveRecord | undefined {
   )
     return undefined;
   for (const key of ["build", "instanceName", "instanceId"]) if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
-  const { others: _others, production, productionAt, productionAnsweredAt, ...record } = value;
+  const { others: _others, production, productionAt, productionAnsweredAt, policy: policyRead, ...rest } = value;
+  const policy = policyRecordOf(policyRead);
+  const record = { ...rest, ...(policy ? { policy } : {}) };
   // Any other value reads as none: the record keeps its identity and `--raw` stays refused. An unknown read keeps the time
   // its answer arrived (FIX-221), which a later `false` is ordered by.
   if (production !== "true" && production !== "false") {
@@ -603,6 +628,19 @@ function withStoredProduction(live: LiveRecord, stored: LiveRecord | undefined):
 }
 
 /**
+ * `live` with what its host's stored record knows of the policy (B-966): the last read, when `live` has none (an answer
+ * that lost its marker, a discover), unless the two report different instances; and what a story POST learned of its key,
+ * while the policy's text is the same.
+ */
+function withStoredPolicy(live: LiveRecord, stored: LiveRecord | undefined): LiveRecord {
+  const prior = stored ? liveFor(stored, live.host) : undefined;
+  if (!prior?.policy || differs(live.instanceId, prior.instanceId) || differs(live.instanceName, prior.instanceName)) return live;
+  if (!live.policy) return { ...live, policy: prior.policy };
+  const { key, sha256 } = prior.policy;
+  return key && !live.policy.key && sha256 !== null && sha256 === live.policy.sha256 ? { ...live, policy: { ...live.policy, key } } : live;
+}
+
+/**
  * Runs `change` while holding live.json's lock, which sits beside it and is its own (the discover lock lasts a whole
  * discover). A writer that cannot take the lock in time writes nothing and says so.
  */
@@ -644,7 +682,7 @@ export function saveLive(root: string, live: LiveRecord | undefined, lock?: Lock
   };
   underLiveLock(root, lock, busy, (marks) => {
     const stored = readStoredLive(root, marks);
-    const merged = withNewestProduction(keepProduction ? withStoredProduction(live, stored) : live, stored);
+    const merged = withStoredPolicy(withNewestProduction(keepProduction ? withStoredProduction(live, stored) : live, stored), stored);
     writeAtomic(path.join(root, LIVE_FILE), `${JSON.stringify(readLive(root, merged, marks), null, 2)}\n`);
   });
 }

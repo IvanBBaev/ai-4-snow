@@ -216,7 +216,7 @@ test("the run asserts the names the knowledge does not know before the script's 
   for (const stale of [true, false]) {
     const { env } = setup({ stale, extracted: FAKE_KB });
     const later = () => TAKEN + 400 * DAY;
-    const dry = await runCli(["run", "-", "-i", "dev", "--dry-run", "--show-wrapped"], { env, stdin: READ, now: later });
+    const dry = await runCli(["run", "-", "-i", "dev", "--dry-run", "--show-wrapped", "--max-stdout", "1048576"], { env, stdin: READ, now: later });
     assert.deepEqual(dry.json.analysis.asserted, ["incident.u_missing"], `stale: ${stale}`);
     assert.match(dry.json.wrapped, /"schema":\{"incident":\["u_missing"\]\}/);
     const { runtime, fetchImpl } = await fakeInstance();

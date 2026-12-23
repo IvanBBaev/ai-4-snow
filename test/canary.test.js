@@ -264,7 +264,8 @@ const PLANTED = `token=${CANARY}\n`;
 const DRY_RUNS = [
   {
     name: "the wrapped script and a --file in its document",
-    argv: run("--dry-run", "--show-wrapped", "--file", "data=DATA", "--reason", `password=${CANARY}`),
+    // The wrapper is above the default budget since it carries the policy's parser (B-966): this one keeps the document on stdout.
+    argv: run("--dry-run", "--show-wrapped", "--max-stdout", "1048576", "--file", "data=DATA", "--reason", `password=${CANARY}`),
     data: { DATA },
     exit: EXIT.ok,
     then: ({ json }) => assert.ok(json.wrapped.includes(JSON.stringify(DATA).slice(1, -1)) && json.wrapped.includes(" reason: "), json.wrapped),

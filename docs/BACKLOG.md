@@ -6112,8 +6112,9 @@ R-xx resolutions.
   copies"; a malformed policy never drops `no-copy`, as `read-only` alone still copies), OD-53
   (I4-Q11: grammar v2, fail closed, a missing `keys` refuses a frame, the opt-in except on one's
   own account on a single-user `synthetic` PDI; I4-Q12) as OD-61 amends it, OD-59 (I4-Q32: the kit
-  on the way to 1.0), OD-24 (Q15: the policy only tightens), OD-31 (C13-3) as OD-61 and OD-64 amend
-  it, OD-41 (D1), OD-42 (D6), OD-32 (C12-3), OD-63 (E3-Q1: B-219 is parked; the policy rows are
+  on the way to 1.0), OD-24 (Q15: the policy only tightens), OD-31 (C13-3) as OD-61, OD-64 and
+  OD-78 amend it, OD-78 (E18-Q1: a malformed policy that holds the word `off` stops every POST),
+  OD-41 (D1), OD-42 (D6), OD-32 (C12-3), OD-63 (E3-Q1: B-219 is parked; the policy rows are
   B-140's, on a PDI); I4-SEC (§3.3.8), I4-OPS-02,
   I4-OPS-03; the E1 review's second round (B-270's switch gates only `mode`'s other values,
   `stories=`, `never=` and the reads outside `before()`); it is 0.9-preview, before rung-3 (B-511),
@@ -6139,7 +6140,8 @@ R-xx resolutions.
      makes them keys), a duplicate key or a stray part reads as `mode=read-only; stories=off`,
      reported with the part, and refuses a frame; v0's `unsupported` reason goes. A malformed
      policy never drops `no-copy` (OD-64 E4-Q2): one whose text names it anywhere, in any case,
-     reads as `mode=read-only,no-copy; stories=off`.
+     reads as `mode=read-only,no-copy; stories=off`. Nor does it drop `off` (OD-78 E18-Q1): one that
+     holds the word anywhere, by B-966's test, reads as `mode=off`.
   2. One fragment reads it on every POST (`before()`, discover's `INSTANCE_SCRIPT` and pages,
      `probe --capabilities`, `count`, `get`, the freshness checks); `live.json` keeps the parsed
      policy and its hash, which the frame and B-958 compare. The stricter of profile and property
@@ -6167,8 +6169,9 @@ R-xx resolutions.
 - **Acceptance criteria:**
   1. A table test over profile × `mode` × `stories` × `writes` × intent (read, write, story POST,
      discover) never gives a looser rule than the profile alone; each malformed form, every OD-31
-     lever included until B-988 (`knowledgeChecks=off`, `maxSessions=1`), reads as
-     `mode=read-only; stories=off` and refuses a frame, and one that names `no-copy`
+     lever included until B-988 (`code=on`, `maxSessions=1`), reads as
+     `mode=read-only; stories=off` and refuses a frame, one that holds the word `off`
+     (`knowledgeChecks=off`, `mode=off;`; OD-78 E18-Q1) reads as `mode=off`, and one that names `no-copy`
      (`mode=no-copy; maxSessions=1`, `MODE=No-Copy,bogus`) reads as
      `mode=read-only,no-copy; stories=off`; `mode=read-only,no-copy` refuses what either value
      refuses; until B-989 lands, `mode=no-copy` gives exactly `mode=off`'s results.
@@ -6268,7 +6271,8 @@ R-xx resolutions.
   (E4-Q3) in DECISIONS.md; B-269, B-270, B-289; B-616, B-619 and B-634; B-321, B-335; B-989.
 - **What to do:**
   1. The levers become valid keys of B-269's parser; each fails closed on a bad value, which reads
-     as `mode=read-only; stories=off`, with `no-copy` kept when the text names it (B-269),
+     as `mode=read-only; stories=off`, with `no-copy` kept when the text names it and `off` when it
+     holds the word (B-269, OD-78 E18-Q1),
      reported with the part:
      - `maxSessions=<n>`, an integer n ≥ 1, only lowers B-289's slot count (the lower applies);
      - `knowledgeChecks=off`, the lever B-321's automatic check and B-335's `refreshAllowed` read:
@@ -17323,7 +17327,8 @@ IDs from B-901.
   and the slim core holds only with `writes=story-only` on the story PDI; I4-F2), OD-51 (the
   owner's setup), OD-54 (I4-U8: B-904 models the policy), OD-57 (I4-U1), OD-41 (D2: the frame
   checked by `before()`; D9: a policy change pauses it), OD-31 (C13: a malformed value means
-  `read-only`) as OD-61 and OD-64 amend it;
+  `read-only`) as OD-61, OD-64 and OD-78 amend it, OD-78 (E18-Q1: a malformed policy that holds the
+  word `off` stops every POST);
   I4-SEC-03, I4-SEC-14; the iteration-4 batch's independent review (a keys-only policy admits a
   frame; a changed policy reaches APPLY); the implementation plan (Variant B lever 3: B-271's
   flag file holds `add --writes`); checked against OD-30…OD-61
@@ -17333,7 +17338,7 @@ IDs from B-901.
   `test/instance-policy.test.js` and `test/cli/policy-keys.test.js`, SECURITY.md, README;
   `add --writes` is B-271's, in its flag file `src/flags/add.ts`, which B-919 holds in `src/cli.ts`
   (Variant B); `test/story/contract/instance-policy.test.js` (B-902's contract test, turned on here)
-- **Context to read:** OD-61 (E1-B-269), OD-64 (E4-Q2), OD-53 (I4-Q11, I4-Q12) and OD-31 (C13) in
+- **Context to read:** OD-61 (E1-B-269), OD-64 (E4-Q2), OD-78 (E18-Q1), OD-53 (I4-Q11, I4-Q12) and OD-31 (C13) in
   DECISIONS.md; B-269 (policy v2, which extends this); B-989; B-913's fingerprint; B-279;
   `parseProtected` in `src/config.ts`.
 - **What to do:**
@@ -17348,7 +17353,8 @@ IDs from B-901.
      included, is malformed: read-only, with every story POST and every write refused
      (`reason: malformed`), never ignored; a malformed policy never drops `no-copy` (OD-64 E4-Q2),
      so one whose text names it anywhere, in any case, stops every POST as `off` does, with
-     `reason: malformed`.
+     `reason: malformed`; and so does one that holds the word `off` anywhere, in any ASCII case and
+     with no character of `[A-Za-z0-9_-]` next to it (OD-78 E18-Q1).
   2. One fragment reads the property once per POST. In a story POST (B-915 and B-917 run it), a
      missing property, a missing `keys` or a list without the frame's `keyFp` is
      `precondition: policy`, `reason: key`, and a policy that differs from the one the person
@@ -17387,7 +17393,8 @@ IDs from B-901.
      alone without `writes=story-only`, `writes=story-only`, a valid policy changed since the
      signature) × (`story frame open` and `resume`, story POST, other write, read) gives the
      expected pass, or the `policy` refusal with its reason and `ran: "no"`; `mode=off`,
-     `mode=no-copy` and a malformed policy that names `no-copy` (`mode=no-copy; maxSessions=1`)
+     `mode=no-copy` and a malformed policy that names `no-copy` (`mode=no-copy; maxSessions=1`) or
+     holds the word `off` (`mode=off;`, `mode: off`, `knowledgeChecks=off`; OD-78 E18-Q1)
      refuse the read too, and `mode=read-only` lets it run.
   2. Fake runtime: a preview signed by a key the policy lacks exits 3 `policy`/`key`, and with the
      key it runs; a keys-only policy, or a profile without `SN_WRITES=story-only`, refuses

@@ -69,6 +69,7 @@
               "profile",
               "auth",
               "knowledge",
+              "policy",
               "probe"
             ]
           },
@@ -219,6 +220,64 @@
             },
             "required": [
               "state"
+            ],
+            "additionalProperties": false
+          },
+          "writes": {
+            "const": "story-only",
+            "description": "B-966: on a profile check, the profile's SN_WRITES. Absent when it has none."
+          },
+          "policy": {
+            "type": "object",
+            "description": "B-966: on a policy check, the instance policy (ai4snow.policy) as a wrapped run last read it, from live.json: never its text or a listed key. Absent when no run has read it yet.",
+            "properties": {
+              "at": {
+                "type": "string",
+                "description": "ISO time of the run that read it."
+              },
+              "present": {
+                "type": "boolean",
+                "description": "False for a missing property and for an empty one; true for one that could not be read."
+              },
+              "sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "SHA-256 of the exact text; null without one, and for one that is too long or could not be read."
+              },
+              "keys": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many keys it lists."
+              },
+              "writes": {
+                "enum": [
+                  "story-only",
+                  null
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "off",
+                  "read-only",
+                  null
+                ],
+                "description": "The mode in force. A malformed policy, or one that uses what this version does not support, counts as read-only; no-copy, a malformed policy that names off or no-copy (OD-78 E18-Q1) and an unreadable one count as off."
+              },
+              "keyListed": {
+                "type": "boolean",
+                "description": "Whether it lists the local approval key: known when a well-formed policy lists none, or after a story step asked with that key. Absent when it is not known, or without a local key."
+              }
+            },
+            "required": [
+              "at",
+              "present",
+              "sha256",
+              "keys",
+              "writes",
+              "mode"
             ],
             "additionalProperties": false
           }

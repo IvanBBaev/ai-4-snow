@@ -9,9 +9,11 @@ import {
   describeInstances,
   listInstanceNames,
   loadInstance,
+  loadProfileFlags,
   normalizeBaseUrl,
   parseEnvFile,
   parseProtected,
+  parseWrites,
   resolveInstanceName,
   setDefaultInstance,
 } from "../build/config.js";
@@ -177,6 +179,31 @@ test("SN_PROTECTED is fail-closed: true/false only, inline comments stripped, mi
   assert.equal(parseProtected("FALSE", "f"), false);
   assert.equal(parseProtected(undefined, "f"), true);
   for (const bad of ["on", "yes", "1", "", "# just a comment", "truthy"]) assert.throws(() => parseProtected(bad, "f"), ConfigError, bad);
+});
+
+test("SN_WRITES is fail-closed: story-only only, inline comments stripped, missing means no value (B-966)", () => {
+  for (const good of ["story-only", " Story-Only ", "story-only # the story PDI"]) assert.equal(parseWrites(good, "f"), "story-only", good);
+  assert.equal(parseWrites(undefined, "f"), undefined);
+  for (const bad of ["maybe", "", "any", "none", "story_only", "story-only,", "# story-only", "true"])
+    assert.throws(
+      () => parseWrites(bad, "/p/dev.env"),
+      (error) => error instanceof ConfigError && error.message.startsWith("/p/dev.env: SN_WRITES must be story-only"),
+      bad,
+    );
+  const file = addInstance("pdi", "dev1", "admin", false);
+  const body = `${readFileSync(file, "utf8").replace(/^SN_PASSWORD=.*$/m, "")}\nSN_PASSWORD=secret\n`;
+  writeFileSync(file, body);
+  assert.equal(loadInstance("pdi").writes, undefined);
+  assert.equal(loadProfileFlags("pdi").writes, undefined);
+  writeFileSync(file, `${body}SN_WRITES=story-only\n`);
+  assert.equal(loadInstance("pdi").writes, "story-only");
+  assert.equal(loadProfileFlags("pdi").writes, "story-only");
+  for (const lines of ["SN_WRITES=\n", "SN_WRITES=maybe\n", "SN_WRITES=story-only\nSN_WRITES=story-only\n"]) {
+    writeFileSync(file, `${body}${lines}`);
+    assert.throws(() => loadInstance("pdi"), ConfigError, lines);
+    assert.throws(() => loadProfileFlags("pdi"), ConfigError, lines);
+    assert.match(describeInstances()[0].problem, /SN_WRITES/, lines);
+  }
 });
 
 test("loadInstance rejects SN_PROTECTED=on/yes and duplicate keys; instances reports the problem", () => {

@@ -38,6 +38,7 @@ import { PRECONDITION_KINDS, type PreconditionKind } from "./errors.js";
 import { isPlatformErrorLine, PRINT_PREFIX } from "./page.js";
 import { instanceTimeOf, type InstanceTime } from "./prelude/clock.js";
 import { preludeParts, type PreludeParams, type PreludeSlot, type SlotName } from "./prelude/index.js";
+import { policySeenOf, type PolicySeen } from "./prelude/policy.js";
 import type { WriteTargets } from "./prelude/types.js";
 import { hasReasonText, sanitiseReason } from "./reason.js";
 export { hasReasonText, sanitiseReason };
@@ -154,6 +155,8 @@ export interface ParsedOutput {
   /** glide.installation.production and glide.email.smtp.active as the run read them (B-268); absent when the run could not tell: neither is then true or false. */
   production?: PropertyFlag;
   smtp?: PropertyFlag;
+  /** What the run read of the instance policy, `ai4snow.policy` (B-966): never its text. */
+  policy?: PolicySeen;
   /** The instance's glide.buildtag, from the meta marker. */
   build?: string;
   /** instance_name, instance_id and the session domain, from the meta marker. */
@@ -927,6 +930,8 @@ function applyMeta(parsed: ParsedOutput, value: unknown): void {
     const flag = value[key];
     if (flag === "true" || flag === "false") parsed[key] = flag;
   }
+  const policy = policySeenOf(value.policy);
+  if (policy) parsed.policy = policy;
   if (typeof value.converted === "number" && value.converted > 0) {
     parsed.warnings = [
       ...(parsed.warnings ?? []),

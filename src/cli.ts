@@ -57,7 +57,7 @@ import { notBuiltFlag } from "./flags/not-built.js";
 import { currentMeta, kbCurrent, liveKnowledge, NOT_CHECKED, rebuildAdvice, resolveOnce, type ResolvedBuild } from "./flags/build.js";
 import { reportedFloors, unheldFloors } from "./class-record.js";
 import { maxStdout, outProfile, outTarget, ranProfile, writeRunFile, type OutProfile } from "./flags/out.js";
-import { discoverHooks, sendProbe, sendRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
+import { discoverHooks, sendProbe, sendRun, type SentRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
 import { historyOptions, historyWrite, journalAhead, refuseWriteModeFlags, writeAhead, type WriteAheadFailure } from "./flags/write-ahead.js";
 import {
   BlockedError,
@@ -1206,14 +1206,14 @@ function markLive(
   profile: InstanceProfile,
   kb: KbChecked | undefined,
   known: ResolvedBuild["known"],
-  result: { build?: string; live?: LiveIdentity; production?: "true" | "false" },
+  result: { build?: string; live?: LiveIdentity; production?: "true" | "false"; policy?: SentRun["policy"] },
   output: RunOutput,
   sentAt: number | undefined,
 ): void {
   const name = profile.name;
   const host = new URL(profile.baseUrl).host;
   const root = knowledgeDir(name, ctx.home);
-  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live, result.production, sentAt);
+  const observed = liveRecord(host, ctx.deps.now(), result.build, result.live, result.production, sentAt, result.policy);
   const live = readLive(root, observed);
   const stale = known?.meta && staleness(ctx, name, known.build, known.meta, live);
   if (kb) output.kb = { ...kbField(kb), ...(stale === undefined ? {} : { stale }) };
@@ -3591,7 +3591,7 @@ const COMMANDS: readonly Command[] = [
       afterRun(ctx, local, "session domain not named", () => {
         domain = runDomain(ctx, profile.name, known, result);
       });
-      const { capped, rollbackLink, followUp, unconfirmed, production: observedProduction, smtp, ...answer } = result;
+      const { capped, rollbackLink, followUp, unconfirmed, production: observedProduction, smtp, policy: _policy, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
           ? resolveHandles({

@@ -141,7 +141,7 @@ for (const [name, [script, line, every]] of Object.entries(SCRIPTS)) {
           ["-i", "prod"],
         ]
       : [["-i", "dev"]]) {
-      const out = await runCli(["run", file, ...args, "--dry-run", "--show-wrapped"], { env, fetchImpl: instance.fetchImpl });
+      const out = await runCli(["run", file, ...args, "--dry-run", "--show-wrapped", "--max-stdout", "1048576"], { env, fetchImpl: instance.fetchImpl });
       assert.deepEqual([out.exit, out.json.dryRun, out.json.failure, out.json.analysis.decision], [3, true, "blocked", "block"]);
       assert.equal(out.json.analysis.findings.find((f) => f.rule === RULE)?.action, "block");
       assert.deepEqual(instance.calls, []);

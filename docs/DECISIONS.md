@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-77` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-78` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -39,7 +39,8 @@ wins.
     `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), `E13-Q1`…`E13-Q11` those of
     decision epoch E13 (OD-73), `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74),
     `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75), `E16-Q1` and `E16-Q2` those of
-    decision epoch E16 (OD-76), and `E17-Q1`…`E17-Q9` those of decision epoch E17 (OD-77).
+    decision epoch E16 (OD-76), `E17-Q1`…`E17-Q9` those of decision epoch E17 (OD-77), and
+    `E18-Q1` that of decision epoch E18 (OD-78).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -2175,7 +2176,8 @@ or an earlier entry disagrees, the entry here wins.
   horizon property takes the family's recorded default); amended by OD-64 (E4-Q2: what `no-copy`
   refuses and keeps, and a malformed policy never drops it; E4-Q3: `discoverWindow` in the
   instance owner's local time, with a mandatory IANA zone); amended by OD-73 (E13-Q2: "Enabled
-  after B-219" reads "after B-140's PDI rows for the family")
+  after B-219" reads "after B-140's PDI rows for the family"); amended by OD-78 (E18-Q1: a
+  malformed policy that holds the word `off` stops every POST)
 - **Decision:**
   - The class at `add` (C6; a silent `confidential` default is rejected): `add` asks for the
     class at a terminal and proposes one from the signals (the PDI pattern, domain separation,
@@ -2226,7 +2228,7 @@ or an earlier entry disagrees, the entry here wins.
     [amended by OD-61 (E1-B-269), OD-64 (E4-Q2, E4-Q3)] It is read on every POST (run, `discover`
     pages, `INSTANCE_SCRIPT`, `probe`, the checks) and cached in `live.json`; `--raw` is refused
     while the policy restricts; a malformed value means `read-only`; a script that writes the
-    property is refused, with no unlock flag. [amended by OD-64 (E4-Q2)] Enabled after B-219
+    property is refused, with no unlock flag. [amended by OD-64 (E4-Q2), OD-78 (E18-Q1)] Enabled after B-219
     [amended by OD-73 (E13-Q2)]; the
     values beyond the name are volatile.
   - Run slots (C13): 2 per instance (1 on protected); `discover` takes them all; a waiting
@@ -5324,7 +5326,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E1, convened by
   the lead under the owner's standing direction), 2026-12-13: binding, and the owner may overrule
   any line; amended by OD-64 (E4-Q2: the reserved but unbuilt `no-copy` means `off` only until
-  B-989 lands)
+  B-989 lands) and by OD-78 (E18-Q1: a malformed policy that holds the word `off` stops every
+  POST)
 - **Decision:**
   - The release eval gates (E1-B-414, B-414's proposal; an owner question the epoch decided):
     privacy tasks run at N = 20 and knowledge tasks at N = 5. "+15 %" compares the point
@@ -5363,7 +5366,7 @@ or an earlier entry disagrees, the entry here wins.
   - The policy's grammar v2 (E1-B-269, option b): `story-v1` and 0.9 use v2's five keys;
     `no-copy` and OD-31's levers come later, before rung-3 and Gate B. An unknown key parses as
     malformed, so `read-only` (OD-31); a reserved but unbuilt `no-copy` means `off`, which fails
-    closed, as `read-only` still copies (SEC, GRC). [amended by OD-64 (E4-Q2)]
+    closed, as `read-only` still copies (SEC, GRC). [amended by OD-64 (E4-Q2), OD-78 (E18-Q1)]
   - Stage C of the field check (E1-B-281, option b): it ships once B-219d observes the
     `isValid`/`isValidField` fact on a PDI of the family, and that observation meets OD-39's
     criterion. The probe is generated, with an oracle and a control (OD-28); the switch cites the
@@ -5819,7 +5822,8 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-64 — Decision epoch E4: known-gap pins in a public repository, `no-copy`, `discoverWindow`
 - **Status:** decided (owner-delegated decision panel of 12 roles, decision epoch E4, convened by
   the lead under the owner's standing direction), 2026-12-13: binding, and the owner may overrule
-  any line
+  any line; amended by OD-78 (E18-Q1: a malformed policy that holds the word `off` stops every
+  POST too)
 - **Decision:**
   - Known-gap pins (E4-Q1, option b): the tests that pin a known gap are public, class-level
     tests with inert fixtures: fictional, reserved names only, and no script, call or evasion
@@ -5841,7 +5845,7 @@ or an earlier entry disagrees, the entry here wins.
     meanwhile; value-free receipts, rollback handles and `live.json` stay. A card whose reversal
     needs kept values is refused. `no-copy` never unlocks outbound or e-mail side effects; the
     docs say that output still reaches the agent's AI provider; a malformed policy never drops
-    `no-copy`.
+    `no-copy`. [amended by OD-78 (E18-Q1)]
   - The format of `discoverWindow` (E4-Q3, option b): `HH:MM-HH:MM <IANA zone>`, in the
     instance owner's local time, with DST handled. The zone is mandatory (`UTC` is allowed); a
     bare time or an unknown zone is malformed, which means `read-only` (OD-31). The window is
@@ -7077,6 +7081,37 @@ or an earlier entry disagrees, the entry here wins.
   convergence and throughput (CI records of 2026-12-14…16), of the specs' open points and of the
   engine's public code; the Outcomes of FIX-157, FIX-195 and FIX-141; the reviews of FIX-159 and
   FIX-152; the Outcomes of B-418 and B-976.
+
+### OD-78 — Decision epoch E18: a malformed instance policy that holds the word `off` stops every POST
+- **Status:** decided (the lead on the owner's instruction of 2026-12-24, decision epoch E18:
+  E18-Q1, with no panel convened), 2026-12-24: binding, and the owner may overrule any line
+- **Amends:** OD-31 (E18-Q1, C13: a malformed value means `read-only`), OD-61 (E18-Q1, E1-B-269: an
+  unknown key parses as malformed, so `read-only`) and OD-64 (E18-Q1, E4-Q2: a malformed policy
+  never drops `no-copy`; nor does it drop `off`).
+- **Decision:**
+  - A malformed instance policy that says off (E18-Q1; B-966): a malformed text of
+    `ai4snow.policy` that holds the word `off` anywhere stops every POST, reads too, as one that
+    names `no-copy` does.
+    - The word is `off` in any ASCII case with no character of `[A-Za-z0-9_-]` next to it, so a
+      fingerprint's `-off-` and a table `off_x` do not count.
+    - It counts wherever it stands: a malformed text's `stories=off` or `writes=off` is no
+      exception, and neither is a text that is too long to be read.
+    - A well-formed policy is unaffected: `stories=off` stays unsupported, so read-only, until
+      B-269 builds it.
+    - A misspelled word (`mode=of`) is not found: such a policy stays read-only, a known limit.
+- **Rationale:**
+  - E18-Q1: `mode=off` is the instance owner's emergency stop (SECURITY.md, the kill switches). The
+    likeliest slips under stress are malformed and would leave reads running: `mode=off;` with a
+    trailing semicolon, `mode=off` added beside an older `mode=read-only`, `mode: off`, a bare
+    `off`. A wrong refusal costs until the owner repairs a text that has to be repaired anyway; the
+    other error lets scripts run after the owner stopped them.
+  - E18-Q1: a narrower test, only a well-formed `mode` part, would be a second grammar and would
+    miss the slips. The word test is one regular expression that both engines read alike.
+  - E18-Q1 is reopened if the grammar gets another key whose value may be `off` on a normal policy
+    and owners are seen to mistype such a policy.
+- **Affects:** B-966 (the parser, the fragment, their texts and tests), B-269 and B-988 (they extend
+  that parser and keep the rule).
+- **Source:** the owner's instruction in the chat of 2026-12-24; B-966's review.
 
 ---
 

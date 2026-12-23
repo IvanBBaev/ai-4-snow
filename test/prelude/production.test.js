@@ -166,6 +166,10 @@ test("run: an instance that says it is production exits 3 production, ran no, an
 // B-969 (PROD-IN-FRAME): the frame mode of the same slot. Only an explicit `false` passes.
 const UNREADABLE = Symbol("unreadable");
 const PROFILE = { name: "dev", baseUrl: "https://dev1.service-now.com", user: "admin", password: "pw", protected: false, file: "" };
+// A story POST also passes the instance policy (B-966): these instances list the key the POST asks with.
+const KEY_FP = `SHA256:${"a".repeat(43)}`;
+const POLICY = `keys=${KEY_FP}; writes=story-only`;
+const STORY = { params: { instancePolicy: { ask: "story", keyFp: KEY_FP, signed: POLICY } }, hooks: { write: true, inFrame: true } };
 const FRAME_TABLE = [
   [undefined, "production-unknown"],
   ["", "production-unknown"],
@@ -185,8 +189,9 @@ for (const [value, kind] of FRAME_TABLE) {
     const runtime = createRuntime();
     if (value === UNREADABLE) runtime.unreadable(PROP);
     else runtime.setProperty(PROP, value);
+    runtime.setProperty("ai4snow.policy", POLICY);
     const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
-    const options = { trailer: "// ai-4-snow test", hooks: { write: true, inFrame: true }, fetchImpl: instance.fetchImpl };
+    const options = { trailer: "// ai-4-snow test", ...STORY, fetchImpl: instance.fetchImpl };
     const out = await runScript(PROFILE, INSERT, options);
     if (kind === null) {
       assert.equal(out.ok, true, JSON.stringify(out));
@@ -215,6 +220,7 @@ test("a POST's result carries the value productionChange judges: `true` revokes,
   const post = async (value, cut = (body) => body) => {
     const runtime = createRuntime();
     runtime.setProperty(PROP, value);
+    runtime.setProperty("ai4snow.policy", POLICY);
     const answer = scriptsPageAnswer(runtime);
     const instance = fakeFetch(
       scriptsBackground(async (request) => {
@@ -222,7 +228,7 @@ test("a POST's result carries the value productionChange judges: `true` revokes,
         return { ...page, body: cut(page.body) };
       }),
     );
-    const out = await runScript(PROFILE, INSERT, { trailer: "// ai-4-snow test", hooks: { write: true, inFrame: true }, fetchImpl: instance.fetchImpl });
+    const out = await runScript(PROFILE, INSERT, { trailer: "// ai-4-snow test", ...STORY, fetchImpl: instance.fetchImpl });
     return { out, writes: runtime.writes.length, change: productionChange("false", out.production) };
   };
   const seen = async (...args) => {

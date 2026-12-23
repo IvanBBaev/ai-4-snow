@@ -67,6 +67,7 @@ export function postedScripts() {
     posted[`wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER);
     posted[`read-only wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { readOnly: true });
     posted[`write-mode wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { write: true, targets: WRITE_TARGETS });
+    posted[`frame wrapper (${name})`] = wrapScript(body, GOLDEN_NONCE, {}, RUN_TRAILER, { inFrame: true, write: true, targets: WRITE_TARGETS });
   }
   posted["wrapper (table access)"] = wrapScript(
     SAMPLE_BODY,

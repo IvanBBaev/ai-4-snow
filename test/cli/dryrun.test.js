@@ -95,7 +95,7 @@ function inputSetup() {
 
 async function dryHash(env, argv) {
   // B-931: the dry run prints the wrapper only on request.
-  const out = await runCli([...argv, "--dry-run", "--show-wrapped"], { env, fetchImpl: fakeFetch({}).fetchImpl });
+  const out = await runCli([...argv, "--dry-run", "--show-wrapped", ...WHOLE], { env, fetchImpl: fakeFetch({}).fetchImpl });
   // B-275: a script the run would block (--raw's top-level return) exits 3, as that run would, and still has its hash.
   assert.equal(out.exit, out.json?.analysis?.decision === "block" ? 3 : 0, `${argv.join(" ")}: ${out.stdout}`);
   assert.match(out.json.inputHash, /^[0-9a-f]{64}$/);

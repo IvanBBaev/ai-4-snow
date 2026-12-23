@@ -38,6 +38,7 @@ import {
 } from "./protocol.js";
 import { POSTED_NONCE } from "./input-hash.js";
 import { withSkew, type InstanceTime } from "./prelude/clock.js";
+import { POLICY_PARAM, policyKeyOf, type PolicyKey, type PolicySeen } from "./prelude/policy.js";
 import { maskLogLine } from "./mask/index.js";
 import { redactValue, REDACTED } from "./redact.js";
 import { activeAuthFailure, AUTH_BACKOFF_MS, clearAuthFailure, recordAuthFailure, UiSession, type FetchLike, type PageResponse } from "./session.js";
@@ -165,6 +166,17 @@ function unconfirmedLine(parsed: ParsedOutput): string {
     shown = REDACTED;
   }
   return `unconfirmed result marker: ${shown}`;
+}
+
+/**
+ * What an answered POST says of the instance policy (B-966). Only a story POST asks with a key; a refusal by another
+ * check says nothing of it.
+ */
+function policyRead({ policy, refusal }: ParsedOutput, { hooks, params }: ExecOptions): Pick<ExecResult, "policy"> {
+  if (!policy) return {};
+  const key =
+    hooks?.inFrame && (!refusal || refusal.kind === "policy") ? policyKeyOf(params?.[POLICY_PARAM], refusal ? refusal.detail?.reason : null) : undefined;
+  return { policy: { ...policy, ...(key ? { key } : {}) } };
 }
 
 /** The warning that goes with `platformLog` (B-255). */
@@ -333,6 +345,8 @@ export interface ExecResult extends FailureDetail {
   production?: "true" | "false";
   /** glide.email.smtp.active as a run that ran read it (B-268's step 6); absent when unknown. Not printed. */
   smtp?: "true" | "false";
+  /** What the run read of the instance policy, and, of a story POST, whether it lists the key (B-966); absent when the marker was lost. Not printed. */
+  policy?: PolicySeen & { key?: PolicyKey };
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
   /** B-350: the instance's time at the run's start and end (wrapper `before()` and meta marker), with the local clock's skew; never with --raw. */
@@ -738,6 +752,7 @@ async function postScript(
       ...(parsed.build ? { build: parsed.build } : {}),
       ...(parsed.live ? { live: parsed.live } : {}),
       ...(production ? { production } : {}),
+      ...policyRead(parsed, options),
       ...instanceTime,
       ...(page.historyId ? { historyId: page.historyId } : {}),
     };
@@ -834,6 +849,7 @@ async function postScript(
     ...(parsed.live ? { live: parsed.live } : {}),
     ...(parsed.production ? { production: parsed.production } : {}),
     ...(parsed.smtp ? { smtp: parsed.smtp } : {}),
+    ...policyRead(parsed, options),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...instanceTime,
     ...(page.historyId ? { historyId: page.historyId } : {}),

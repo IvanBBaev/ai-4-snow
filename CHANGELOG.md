@@ -389,6 +389,19 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `class` line with the counts in the journal. `dataClass` and `role` show in `instances`,
   `doctor`, `kb status`, every `target` and the journal's `started` lines, and `kb`'s tag line
   gains `class=` and `role=`. `add --writes story-only` exists and refuses `not-built` (B-948).
+- The instance policy v0 (B-966): the owner of an instance limits ai-4-snow there with the system
+  property `ai4snow.policy`, which the CLI never sets. Every wrapped script reads it before it
+  compiles. `mode=off` (and `no-copy`, until it is built) refuses every wrapped script, reads too;
+  `writes=story-only` refuses every write outside a story; `keys=` lists the approval keys whose
+  story steps the wrapper accepts, which no command sends yet. A malformed policy, or one that uses
+  what is not supported yet, refuses writes; a malformed one that names `no-copy` or holds the word
+  `off` (`mode=off;`, `mode: off`; OD-78), or one that cannot be read, refuses reads too. The refusal is `precondition` `policy` with its `reason`, exit 3; a
+  `discover` ends with `extract`, exit 2, when its first script or one of a dataset it needs is
+  refused, and skips an optional dataset whose script is. `run --raw` is not covered. A profile takes
+  `SN_WRITES=story-only`; any other value is a configuration error. `doctor` shows it, and has a new
+  check `policy` with what the last run read: never the policy's text or a key it lists. The wrapper
+  grew by about 7 KB, so a dry run of a read with `--show-wrapped` is above the default stdout budget
+  too, and goes to a file unless `--max-stdout` is larger.
 - `discover` reads UI policies and their actions, data policies and their rules, and the names and
   operations of ACLs: five new datasets (`ui_policies`, `ui_policy_actions`, `data_policies`,
   `data_policy_rules`, `acls`) with names, targets and flags only, never a condition, a script, a

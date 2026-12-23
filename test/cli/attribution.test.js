@@ -455,7 +455,9 @@ test("FIX-157: the trailer of every script a command posts, a dry run's wrapped 
     assert.deepEqual(showing(`${trailers.join("\n")}\n${readFileSync(historyFile("dev", dataDir(env)), "utf8")}`), [], argv[0]);
   }
   const { env, script } = setup();
-  const dry = await runCli(["run", script, "-i", "dev", "--dry-run", "--show-wrapped", "--reason", reason, "--ticket", ticket], { env });
+  const dry = await runCli(["run", script, "-i", "dev", "--dry-run", "--show-wrapped", "--max-stdout", "1048576", "--reason", reason, "--ticket", ticket], {
+    env,
+  });
   assert.equal(dry.exit, 0);
   assert.match(trailerOf(dry.json.wrapped), / reason: map the model for \[REDACTED:secret\] ticket: CHG0001,\[REDACTED:secret\] n=/);
   assert.deepEqual(showing(dry.stdout), []);

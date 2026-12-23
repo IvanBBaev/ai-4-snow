@@ -158,7 +158,7 @@ human ──TB1──▶ agent ──TB2──▶ ai-4-snow ──TB4──▶ i
     passphrase and reads the file signs as the person, and can guess it offline, slowed only by
     scrypt; a process that captures the screen while a generated passphrase is shown, or a
     terminal that logs it, sees it; an agent can make a key of its own (never one the person's
-    passphrase opens), which only the fingerprint the instance policy is to pin (`keys`, B-966)
+    passphrase opens), which only the fingerprint the instance policy pins (`keys`, B-966)
     tells apart once NEW KEY has gone; the passphrase may stay in the process's memory until it
     ends (a string cannot be wiped); story-v1 has no rotation and no second factor (OD-52 I4-Q6).
 

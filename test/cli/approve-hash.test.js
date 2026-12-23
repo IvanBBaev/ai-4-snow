@@ -508,7 +508,7 @@ test("the gate checks the input from its one read: files rewritten right before 
   const seams = {
     observeApproval: () => {
       writeFileSync(script, WRITE.replace("INC0000001", "INC0000009"));
-      writeFileSync(note, "changed\n");
+      writeFileSync(note, "rewritten note\n");
       rewritten += 1;
     },
   };
@@ -517,7 +517,7 @@ test("the gate checks the input from its one read: files rewritten right before 
   assert.deepEqual([out.exit, rewritten], [0, 1], out.stdout);
   assert.match(posted(instance), /INC0000001/);
   assert.match(posted(instance), /Printer jam in room 4/);
-  assert.doesNotMatch(posted(instance), /INC0000009|changed/);
+  assert.doesNotMatch(posted(instance), /INC0000009|rewritten note/);
   // A new run reads the rewritten files: the hash no longer matches.
   await refusedMismatch(env, [...writeArgv(setup), "--approve", hash], "the files as rewritten, read by a new run");
 });

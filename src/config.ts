@@ -7,7 +7,8 @@
 // SN_DATA_CLASS=synthetic|internal|confidential is the data class (OD-19, OD-31; src/policy.ts):
 // parsed fail-closed, `confidential` with a warning when missing.
 // SN_ENVIRONMENT=dev|test|uat|staging|clone is the environment's role (OD-31 C13, B-271), and
-// SN_WRITES=story-only keeps `run --write` off a profile (OD-53, B-948); `add` writes both.
+// SN_WRITES=story-only says that only a story's steps write through the profile (OD-53, B-966): parsed fail-closed, needed
+// by a story frame; `run --write` is not refused by it until B-948, which also switches on `add --writes`.
 // SN_AUTH_* is the authorisation record (B-230; src/mandate.ts): only a person writes it into the
 // file, as the waiver; a record that is not complete and well formed is a ConfigError everywhere.
 // Two profiles on different hosts never share an instance key (FIX-245): `add` refuses such a host,
@@ -31,6 +32,9 @@ import { ENVIRONMENT_ROLES, isDataClass, type DataClass, type EnvironmentRole } 
 
 export { ConfigError };
 
+/** The one value of SN_WRITES. */
+export type ProfileWrites = "story-only";
+
 export interface InstanceProfile {
   name: string;
   /** Base URL without trailing slash, e.g. https://dev123.service-now.com */
@@ -47,6 +51,8 @@ export interface InstanceProfile {
   dataClassWarning?: string;
   /** SN_ENVIRONMENT; `undeclared` when the profile has none (B-271). */
   role: EnvironmentRole;
+  /** SN_WRITES; absent when the profile has none (B-966). */
+  writes?: ProfileWrites;
   file: string;
 }
 
@@ -146,6 +152,18 @@ export function parseRole(raw: string | undefined, file: string): EnvironmentRol
   const role = ENVIRONMENT_ROLES.find((known) => known === value);
   if (role) return role;
   throw new ConfigError(`${file}: SN_ENVIRONMENT must be ${ENVIRONMENT_ROLES.slice(0, -1).join(", ")} or ${ENVIRONMENT_ROLES.at(-1)}, not "${raw}"`);
+}
+
+/** SN_WRITES, fail-closed like SN_PROTECTED: `story-only` (any case, an inline "# comment" stripped), or nothing without the key. */
+export function parseWrites(raw: string | undefined, file: string): ProfileWrites | undefined {
+  if (raw === undefined) return undefined;
+  const value = raw
+    .replace(/\s+#.*$/, "")
+    .replace(/^#.*$/, "")
+    .trim()
+    .toLowerCase();
+  if (value === "story-only") return value;
+  throw new ConfigError(`${file}: SN_WRITES must be story-only, not "${raw}"`, "the user fixes the line in their own editor, or removes it");
 }
 
 /** The key of an instance file's line. */
@@ -327,6 +345,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   const missing = ["SN_INSTANCE", "SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
   const ticketWaiver = ticketWaiverOf(values);
+  const writes = parseWrites(values.SN_WRITES, file);
   return {
     name,
     baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) }),
@@ -337,6 +356,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
     dataClass,
     ...(warning ? { dataClassWarning: warning } : {}),
     role: parseRole(values.SN_ENVIRONMENT, file),
+    ...(writes ? { writes } : {}),
     file,
   };
 }
@@ -357,6 +377,7 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       isProtected = parseProtected(values.SN_PROTECTED, file);
       dataClass = parseDataClass(values.SN_DATA_CLASS, file).dataClass;
       role = parseRole(values.SN_ENVIRONMENT, file);
+      parseWrites(values.SN_WRITES, file);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       values = parseEnvFile(readFileSync(file, "utf8"));
@@ -643,7 +664,15 @@ export function assertKeysApart(env: Env = process.env, options: { doctor?: true
 export function loadProfileFlags(
   name: string,
   env: Env = process.env,
-): { protected: boolean; ticketWaiver?: string; dataClass: DataClass; dataClassWarning?: string; role: EnvironmentRole; authorisation?: AuthRecord } {
+): {
+  protected: boolean;
+  ticketWaiver?: string;
+  dataClass: DataClass;
+  dataClassWarning?: string;
+  role: EnvironmentRole;
+  writes?: ProfileWrites;
+  authorisation?: AuthRecord;
+} {
   assertName(name);
   const file = path.join(instancesDir(env), `${name}.env`);
   if (!listed(name, env)) {
@@ -655,12 +684,14 @@ export function loadProfileFlags(
   const ticketWaiver = isProtected ? ticketWaiverOf(values) : undefined;
   const declared = parseDataClass(values.SN_DATA_CLASS, file);
   const authorisation = parseAuthRecord(values, file);
+  const writes = parseWrites(values.SN_WRITES, file);
   return {
     protected: isProtected,
     ...(ticketWaiver ? { ticketWaiver } : {}),
     dataClass: declared.dataClass,
     ...(declared.warning ? { dataClassWarning: declared.warning } : {}),
     role: parseRole(values.SN_ENVIRONMENT, file),
+    ...(writes ? { writes } : {}),
     ...(authorisation ? { authorisation } : {}),
   };
 }

@@ -93,7 +93,7 @@ terminal, and `approval-key init`, and the unlock that `story approve` and `stor
 use, refuse with stdin piped, without a controlling terminal or under `CI`. A command that slips
 past a recipe still needs the person's passphrase, the only factor, to sign with the person's
 key; it can make a key of its own where none is (or once the person's is removed), which NEW KEY
-flags for 24 hours and only the fingerprint the instance policy is to pin (B-966) tells apart
+flags for 24 hours and only the fingerprint the instance policy pins (B-966) tells apart
 after that. A guard in front of the CLI (B-142), not built yet, is to close the rest.
 
 **`run` is never auto-approved.** The analyzer is an accident guard, not a security boundary
@@ -119,7 +119,8 @@ run and pass the flag itself. The harness's prompt for a command with `--write`,
 `--allow…`, which every recipe keeps, stays where you approve a write: compare its `--approve` value
 with the dry run you were shown. A person's signature exists only in stories (`story approve`,
 planned (B-914)), and `run --write` is to be refused on a profile whose instance policy says
-`writes=story-only` and while a frame is open on the instance (planned (B-948)).
+`writes=story-only` and while a frame is open on the instance (planned (B-948)); until then the
+instance refuses it under that policy, before the script's first line (B-966).
 
 **A write's consent today is the command line your harness shows.** A mode that approves
 everything removes it, and then only the CLI's gates hold, which are an accident guard, not a

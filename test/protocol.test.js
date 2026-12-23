@@ -21,21 +21,25 @@ import { parseEs5 } from "./support/server-scripts.mjs";
 const NONCE = "0123456789abcdef0123456789abcdef";
 const { result: RESULT_MARKER, error: ERROR_MARKER, meta: META_MARKER, capped: CAPPED_MARKER } = markersFor(NONCE);
 
+/** An instance without `ai4snow.policy`, and what a run then reports of it (B-966): a gs that cannot read properties at all stops every script. */
+const getProperty = () => null;
+const NO_POLICY = { present: false, sha256: null, keys: 0, writes: null, mode: null };
+
 /** Evaluates a wrapped script with a fake gs, the way the instance would. */
 function evaluate(script) {
   const printed = [];
-  const gs = { print: (text) => printed.push(`*** Script: ${text}`) };
+  const gs = { print: (text) => printed.push(`*** Script: ${text}`), getProperty };
   new Function("gs", wrapScript(script, NONCE))(gs);
   return printed.join("\n");
 }
 
 test("a returned value comes back as result", () => {
   const parsed = parseOutput(evaluate("gs.print('working'); return { n: 1, s: '<x>' };"), NONCE);
-  assert.deepEqual(parsed, { marked: true, logs: ["working"], result: { n: 1, s: "<x>" } });
+  assert.deepEqual(parsed, { marked: true, logs: ["working"], result: { n: 1, s: "<x>" }, policy: NO_POLICY });
 });
 
 test("no return means no result", () => {
-  assert.deepEqual(parseOutput(evaluate("gs.print('only logs');"), NONCE), { marked: true, logs: ["only logs"] });
+  assert.deepEqual(parseOutput(evaluate("gs.print('only logs');"), NONCE), { marked: true, logs: ["only logs"], policy: NO_POLICY });
 });
 
 test("a thrown error comes back as error", () => {
@@ -188,7 +192,7 @@ test("an error marker without JSON keeps the raw text", () => {
 /** Runs a wrapped script in a fresh context holding `globals` (gs, GlideRecord, ...); returns the printed lines. */
 function runWrapped(script, globals = {}, params) {
   const printed = [];
-  const gs = { print: (text) => printed.push(`*** Script: ${text}`), ...globals.gs };
+  const gs = { print: (text) => printed.push(`*** Script: ${text}`), getProperty, ...globals.gs };
   vm.runInNewContext(wrapScript(script, NONCE, params), { ...globals, gs }, { filename: "script" });
   return printed;
 }
@@ -244,6 +248,7 @@ test("the meta marker carries the build tag, capture context and platform messag
     build: "glide-zurich-07-01-2025__patch1",
     capture: { updateSet: { sysId: "1".repeat(32), name: "AI work" }, application: { sysId: "global", name: "Global" } },
     platformMessages: { error: ["Invalid update"] },
+    policy: NO_POLICY,
   });
 });
 
@@ -270,12 +275,17 @@ test("a failing platform call in the meta epilogue never costs the result", () =
   const boom = () => {
     throw new Error("not allowed");
   };
-  const gs = { getProperty: boom, getCurrentApplicationId: boom, getErrorMessages: boom, getPreference: boom };
+  // The policy's own read is the exception: one that fails stops the script (B-966), below.
+  const gs = { getProperty: (name) => (name === "ai4snow.policy" ? null : boom()), getCurrentApplicationId: boom, getErrorMessages: boom, getPreference: boom };
   function GlideUpdateSet() {
     throw new Error("no class");
   }
   const parsed = parseOutput(runWrapped("return 'kept';", { gs, GlideUpdateSet }).join("\n"), NONCE);
-  assert.deepEqual(parsed, { marked: true, logs: [], result: "kept" });
+  assert.deepEqual(parsed, { marked: true, logs: [], result: "kept", policy: NO_POLICY });
+  for (const unreadable of [boom, undefined]) {
+    const refused = parseOutput(runWrapped("return 'kept';", { gs: { ...gs, getProperty: unreadable }, GlideUpdateSet }).join("\n"), NONCE);
+    assert.deepEqual([refused.refusal?.kind, refused.refusal?.detail?.reason, refused.result], ["policy", "malformed", undefined]);
+  }
 });
 
 test("a 2 MB result is printed in chunks and reassembled, surrogate pairs kept whole", () => {
@@ -325,7 +335,7 @@ test("parameters reach the script as one JSON literal, hostile values intact", (
   assert.doesNotThrow(() => parseEs5(wrapped));
   assert.ok(!wrapped.includes("\u2028") && !wrapped.includes("\u2029"));
   const printed = runWrapped("return A4S.params;", {}, params);
-  assert.deepEqual(parseOutput(printed.join("\n"), NONCE), { marked: true, logs: [], result: params });
+  assert.deepEqual(parseOutput(printed.join("\n"), NONCE), { marked: true, logs: [], result: params, policy: NO_POLICY });
   assert.equal(scriptLiteral("\u2028"), '"\\u2028"');
 });
 
@@ -375,7 +385,7 @@ test("a result above the cap stays on the instance: a capped marker with its len
   const wrapped = wrapScript("return { rows: rows, n: 300 };", NONCE, {}, undefined, { maxResult: 1024 });
   assert.doesNotThrow(() => parseEs5(wrapped));
   const printed = [];
-  vm.runInNewContext(wrapped, { rows, gs: { print: (text) => printed.push(`*** Script: ${text}`) } }, { filename: "script" });
+  vm.runInNewContext(wrapped, { rows, gs: { print: (text) => printed.push(`*** Script: ${text}`), getProperty } }, { filename: "script" });
   assert.ok(!printed.some((line) => line.includes("INC1")), "no row crossed the wire");
   const parsed = parseOutput(printed.join("\n"), NONCE);
   assert.equal(parsed.result, undefined);
@@ -394,7 +404,7 @@ function runWrappedHooks(script, hooks, globals = {}) {
   const printed = [];
   vm.runInNewContext(
     wrapScript(script, NONCE, {}, undefined, hooks),
-    { ...globals, gs: { print: (text) => printed.push(`*** Script: ${text}`) } },
+    { ...globals, gs: { print: (text) => printed.push(`*** Script: ${text}`), getProperty } },
     { filename: "script" },
   );
   return printed;
@@ -580,5 +590,15 @@ test("B-020 and B-967: wrappedParts and findTrailer read a wrapped text alike: t
       assert.ok(parts.after.endsWith(`\n${lines[1]}\n${lines[2]}`));
       assert.match(lines[1], new RegExp(`^// ai-4-snow 1\\.2\\.3 story r1 evidence n=${TAG} story= frame=`));
     }
+  }
+});
+
+test("the meta marker's policy is taken only as its exact five facts: an odd one is dropped, and so is anything more in it (B-966)", () => {
+  const seen = { present: true, sha256: "a".repeat(64), keys: 1, writes: "story-only", mode: null };
+  const policyOf = (policy) => parseOutput(`*** Script: ${META_MARKER}${JSON.stringify({ build: "glide-x", policy })}`, NONCE);
+  assert.deepEqual(policyOf({ ...seen, text: "keys=SHA256:x" }).policy, seen);
+  for (const odd of ["mode=off", [seen], { ...seen, keys: "1" }, { ...seen, mode: "none" }, { ...seen, sha256: "keys=SHA256:x" }, {}]) {
+    const parsed = policyOf(odd);
+    assert.deepEqual([parsed.build, "policy" in parsed], ["glide-x", false], JSON.stringify(odd));
   }
 });

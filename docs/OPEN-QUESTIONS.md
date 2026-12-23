@@ -13,7 +13,7 @@ rule, 2026-12-14).
 ## Waiting for a decision
 
 No question waits for the owner's decision: OD-75, OD-76 and OD-77 (decision epochs E15 to E17,
-2026-12-16) answered them. Q-017, Q-025 and Q-026 wait for an observation on the PDI, not for a
+2026-12-16) and OD-78 (decision epoch E18, 2026-12-24) answered them. Q-017, Q-025 and Q-026 wait for an observation on the PDI, not for a
 decision.
 
 | ID | Question | Source | Options | Who decides | Needed by | Status |

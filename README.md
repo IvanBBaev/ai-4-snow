@@ -113,6 +113,11 @@ SN_PROTECTED=false
   with real data are protected and `confidential` (`add` refuses `--unprotected` for them); a
   development or test instance refreshed from production is `--unprotected --data-class
   confidential`: writable, and nothing of it is meant to be kept.
+- `SN_WRITES=story-only` says that only a story's steps are to write through the profile (any case,
+  an inline `# comment` is fine); any other value is a configuration error naming the file. A
+  person writes the line: `add --writes story-only` is not built yet (B-948). Today it shows in
+  `doctor`, which compares it with the [instance policy](#the-instance-policy-ai4snowpolicy), and
+  it alone refuses no `run --write` (B-948); the policy's own `writes=story-only` does.
 - **The class in force** is the higher of the one the profile declares and the one confirmed
   before: `add` records it, or the first run, probe or discover of a profile that has no record
   (`<data>/state/<name>/class.json`). Raise it by editing `SN_DATA_CLASS`: the next command of the
@@ -132,8 +137,8 @@ SN_PROTECTED=false
 - **Raising the class** removes from this machine what the instance kept under the lower one: at
   the next `run`, `probe`, `discover`, `add`, `use` or `history purge`, the knowledge builds with
   their pages, raw rows and index and the list of builds, the spill files and `capabilities.json`.
-  The journal's lines, the keys, the profile and `live.json`, the identity and production answer
-  the last runs reported, stay ([SECURITY.md](SECURITY.md#data-handling)). The
+  The journal's lines, the keys, the profile and `live.json`, the identity, the production
+  answer and the instance policy's facts the last runs reported, stay ([SECURITY.md](SECURITY.md#data-handling)). The
   journal gets a `class` line with the count per store (`history show <id>`), and stderr says what
   was removed, as do the `warnings` of a run, a dry run, a probe and a discover. It happens before
   the command reads its own arguments, so also when it is then refused, whose document does not say
@@ -377,7 +382,14 @@ install, a recomputed hash (for every version), a version other than the install
 person's approval key (`approval-key`: none yet is no problem; its fingerprint, and NEW KEY while it
 or its file is under 24 hours old; a key file that is refused warns), the default
 instance, and per profile the host, protection (with the ticket waiver, if any) and credentials
-(present or empty, never the value), a recent failed sign-in and the knowledge's staleness. A profile,
+(present or empty, never the value), its `SN_WRITES`, a recent failed sign-in, the knowledge's
+staleness and the instance policy (`policy`) as the last `run` that reported it read it (a `probe` or
+`discover` stores none):
+whether there is one, its SHA-256, its number of keys, `writes` and `mode`, never its text or a key
+it lists. Whether it lists the local approval key shows only where that is known: a policy that
+lists none does not, and which keys another lists only the answer to a story's step tells, which no
+command sends yet. A policy that stops scripts, that counts as read-only, or that lacks what the
+profile's `SN_WRITES=story-only` needs warns. A profile,
 folder or skill file that cannot be read fails its check with the error code; knowledge that cannot be
 read warns. It
 writes nothing and sends nothing unless `--online` is given with `-i`: then it signs in like
@@ -624,7 +636,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have). A script with Rhino-only syntax (`ES-RHINO-EXT`), which the analyzer cannot parse, is forced only together with `--write`, and never on a protected instance |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` the same `kb` as a run; it exits as the run would for that verdict alone (3 where the run would refuse the script for it; a read on a protected instance without the confirmation, a write without `--approve` and a write on a `--kb` build that is not the current one still exit 0) and goes through the stdout budget and `--out` as a run's document does |
-| `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, the trailer's run id as `<run id>` and its tag as the zeros' tag); `--verbose` prints it too. Above the stdout budget, as a write's wrapper with the never list's copy (B-034) is, it is in the file `out` names, which can be read, or a larger `--max-stdout` prints it |
+| `--show-wrapped` | With `--dry-run`: also print `wrapped`, the script as it would be posted (nonce as zeros, the trailer's run id as `<run id>` and its tag as the zeros' tag); `--verbose` prints it too. Above the stdout budget, as every wrapper is since B-966, it is in the file `out` names, which can be read, or a larger `--max-stdout` prints it |
 | `--approve <hash>` | Send a write only if `<hash>` is the `approveHash` of what the run is about to send ([Writes outside a story](#writes-outside-a-story---approve)); not with `--dry-run`, not for a read, and `check` takes none (exit 64) |
 | `--file <name>=<path>` | Pass a local text file to the script as `A4S.params.<name>` (repeatable; 1 MB in total; decoded like a script; not with `--raw`; refused like a script from ai-4-snow's folders, a hidden entry of the home, a credential store or file, or a secret file; a name that starts and ends with `__`, such as `__proto__`, exits 64; the parameters reach the script in name order). A file with hidden characters (bidi controls, zero-width characters, tags) is passed as it is, with one warning per parameter in `warnings` (B-021). Its content is sent in clear text inside the posted script and stays in the instance's script execution history; its length and SHA-256 are kept in the local history's `started` line and bound into the dry run's `inputHash`, so a short secret could be guessed offline from them. Never pass a secret this way |
 | `--raw` | Post the script as written (no wrapper; only the attribution trailer is added); refused on a protected instance, and for a write-mode run (exit 64, B-024): with `--write` before the script is read and before any request, and for a write or tier-X operation the analyzer found before any request |
@@ -862,7 +874,8 @@ do not stop the run; they come back in `analysis`.
   scripts are among its limits. No command opens a frame yet (B-915, B-948); without one nothing
   changes.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
-  instance; ai-4-snow never creates or edits it. The analyzer refuses a write of it on every
+  instance ([The instance policy](#the-instance-policy-ai4snowpolicy)); ai-4-snow never creates or
+  edits it. The analyzer refuses a write of it on every
   profile, with `WRITE-POLICY-PROPERTY`, the never list's first row: no `--allow`, `--force`,
   `--write` or comment lifts it. A property write whose script does not show that its property is
   another one is refused the same way: `gs.setProperty` or `GlideProperties.set` with a name
@@ -1254,9 +1267,10 @@ do not stop the run; they come back in `analysis`.
   Its document goes through the same stdout budget and `--out` as a run's
   ([Large results](#large-results-and-compile-errors)), `wrapped` included when it is shown, so
   a large `--file` shown with `--show-wrapped` spills to the file and stdout gets the summary.
-  A write's wrapper carries the never list's copy (B-034), so a write's dry run with
-  `--show-wrapped` is above the default budget too: its wrapper is in the file `out` names, which
-  can be read, or on stdout with a larger `--max-stdout`, which no hash binds.
+  Every wrapper carries the parser of the [instance policy](#the-instance-policy-ai4snowpolicy)
+  (B-966), and a write's the never list's copy too (B-034), so a dry run with `--show-wrapped` is
+  above the default budget: its wrapper is in the file `out` names, which can be read, or on
+  stdout with a larger `--max-stdout`, which no hash binds.
   A dry run writes its document to `--out` too, so give the run after it another file name.
   `inputHash` is the SHA-256 of one canonical record of what the run would send and where
   (`input.v0`, `src/input-hash.ts`). It binds `wrapped` itself, so the wrapper and its prelude
@@ -1330,8 +1344,46 @@ as a sign-in, CSRF or transport failure, exit 2, included): it is no one-time ap
 proof that a person approved: an agent that can run the CLI can compute the hash and pass the flag
 itself. A person's signature exists only in stories (`story approve`, planned (B-914)). On a profile
 whose instance policy says `writes=story-only`, and while a frame is open on the instance,
-`run --write` is to be refused altogether (planned (B-948)). `--expect-update-set` (B-265) is not
+`run --write` is to be refused altogether, before any request (planned (B-948)). Until then the
+instance refuses it under that policy, before the script's first line
+([The instance policy](#the-instance-policy-ai4snowpolicy)). `--expect-update-set` (B-265) is not
 built: its value joins `inputHash` once it is.
+
+### The instance policy: `ai4snow.policy`
+
+The owner of an instance can limit what ai-4-snow does there, whatever the profile or the flags say,
+with the system property `ai4snow.policy` (type string), set in the instance UI (B-966). ai-4-snow
+never sets it. Every wrapped script (`run`, `discover`, `probe --capabilities`) reads it once,
+before the script compiles; `run --raw` has no wrapper, so the policy does not stop it.
+
+The value is `key=value` pairs separated by `;`, at most 4,000 characters. Keys and words are read
+in any letter case, and white space around them does not count:
+
+| Pair | |
+|---|---|
+| `mode=off` | Every wrapped script is refused, reads too |
+| `mode=no-copy` | Reserved: `off` until it is built (B-989) |
+| `writes=story-only` | Every write outside a story is refused; reads run |
+| `keys=<fingerprint>,…` | The approval keys whose stories may run (`approval-key show` prints one: `SHA256:…`). No command runs a story yet; a policy with only `keys` limits nothing else |
+| `mode=read-only`, `mode=ticket-required`, `mode=none`, `writes=any`, `writes=none`, `stories=…`, `never=…` | Not supported yet (B-269): the policy counts as read-only, so every write is refused and reads run |
+
+Anything else in the value, a key given twice, an empty part or a trailing `;` makes the whole
+policy malformed. It counts as read-only, unless it names `no-copy` anywhere or holds the word `off`
+(OD-78): then it stops every wrapped script, reads too, so `mode=off;`, `mode: off` and a bare `off`
+stop them as `mode=off` does. The word counts in any letter case and wherever it stands
+(`knowledgeChecks=off` too, whose key is not supported yet), but not as a part of another word
+(`off_x`, `x-off`). A misspelled one (`mode=of`) is not found and leaves reads running. A policy the
+script's account cannot read (an error, not an empty answer) stops every wrapped script too. A
+missing or empty property limits nothing outside a story.
+
+A refusal exits 3 with `failure: "precondition"`, `precondition.kind: "policy"`, `ran: "no"` and the
+reason in `precondition.detail.reason`: `mode`, `writes`, `malformed` or `unsupported`. No flag
+unlocks it. A `discover` ends with exit 2, `failure: "extract"` and the same message when the policy
+refuses its first script or one of a dataset it needs. A refusal of an optional dataset's script, as
+when the policy changes midway, only skips that dataset with a warning: the discover goes on, exits
+0 and publishes a build without it. The policy's text and its keys never leave the instance: a run
+reads back only whether there is a policy, its SHA-256, its number of keys, `writes` and `mode`,
+which `doctor` shows.
 
 ## Secret redaction
 

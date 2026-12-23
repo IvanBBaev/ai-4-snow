@@ -39,6 +39,7 @@ import {
   parseDataClass,
   parseProtected,
   parseRole,
+  parseWrites,
   pathsFor,
   permissionWarnings,
   readInstanceFile,
@@ -46,6 +47,7 @@ import {
   ticketWaiverOf,
   type Env,
   type InstanceProfile,
+  type ProfileWrites,
 } from "./config.js";
 import { classState, type ClassState } from "./class-record.js";
 import { CliError } from "./errors.js";
@@ -53,7 +55,7 @@ import { commandFlagNames, insecureTlsProblem, nodeEnvProxy, nodeOptionNames, pr
 import { authorisationText, authorisationView, parseAuthRecord, type AuthorisationView } from "./mandate.js";
 import { inventoryKeys, STATE_DIR, STORIES_DIR } from "./keys.js";
 import { historyResultsWarning } from "./history.js";
-import { assessStaleness, readLive, staleAdvice } from "./knowledge/identity.js";
+import { assessStaleness, liveFor, readLive, staleAdvice, type PolicyRecord } from "./knowledge/identity.js";
 import { BUILD_ID, BUILDS_DIR, CURRENT_FILE, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
@@ -84,6 +86,10 @@ export interface DoctorCheck {
   production?: ProductionView;
   /** That profile's authorisation record (B-230); absent when it has none and its class needs none. */
   authorisation?: AuthorisationView;
+  /** The profile's SN_WRITES, on its profile check (B-966); absent when it has none. */
+  writes?: ProfileWrites;
+  /** On a policy check: the instance policy as a run last read it, and whether it lists the local approval key, where that is known (B-966). */
+  policy?: Omit<PolicyRecord, "key"> & { keyListed?: boolean };
 }
 
 export interface DoctorOutput {
@@ -917,7 +923,12 @@ export function defaultCheck(env: Env): DoctorCheck {
 }
 
 /** One profile: parses, host, protection, credential source. The password is only tested for presence. */
-export function profileCheck(name: string, env: Env, home: string, now: () => number = Date.now): { check: DoctorCheck; host?: string } {
+export function profileCheck(
+  name: string,
+  env: Env,
+  home: string,
+  now: () => number = Date.now,
+): { check: DoctorCheck; host?: string; writes?: ProfileWrites } {
   const file = path.join(instancesDir(env), `${name}.env`);
   const at = { instance: name };
   const closed = unreadableInstances(env);
@@ -936,11 +947,13 @@ export function profileCheck(name: string, env: Env, home: string, now: () => nu
   let values: Record<string, string>;
   let isProtected: boolean;
   let state: ClassState;
+  let writes: ProfileWrites | undefined;
   try {
     values = readInstanceFile(file);
     isProtected = parseProtected(values.SN_PROTECTED, file);
     const { dataClass } = parseDataClass(values.SN_DATA_CLASS, file);
     const authorisation = parseAuthRecord(values, file);
+    writes = parseWrites(values.SN_WRITES, file);
     const declared = { name, dataClass, role: parseRole(values.SN_ENVIRONMENT, file), protected: isProtected };
     state = classState({ ...declared, ...(authorisation ? { authorisation } : {}) }, home, now);
   } catch (error) {
@@ -965,9 +978,17 @@ export function profileCheck(name: string, env: Env, home: string, now: () => nu
   const byDefault = values.SN_DATA_CLASS === undefined && dataClass === "confidential" ? " (SN_DATA_CLASS missing: confidential by default)" : "";
   const classed = `class ${dataClass}${byDefault}, role ${role}`;
   const authorisation = authorisationView(state.policy);
-  const inForce = { ...at, dataClass, role, production: productionView(home, name, host), ...(authorisation ? { authorisation } : {}) };
+  const inForce = {
+    ...at,
+    dataClass,
+    role,
+    production: productionView(home, name, host),
+    ...(authorisation ? { authorisation } : {}),
+    ...(writes ? { writes } : {}),
+  };
+  const known = { host, ...(writes ? { writes } : {}) };
   const record = authorisation ? `, ${authorisationText(authorisation)}` : "";
-  const detail = `${host}, ${protection}, ${classed}${record}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
+  const detail = `${host}, ${protection}, ${classed}${writes ? `, writes ${writes}` : ""}${record}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
   if (missing.length) {
     return {
       check: fail(
@@ -976,17 +997,62 @@ export function profileCheck(name: string, env: Env, home: string, now: () => nu
         "the user fills it in, in their own editor or terminal; never paste a password into a chat",
         inForce,
       ),
-      host,
+      ...known,
     };
   }
   if (state.warnings.length) {
     const hint = `a person confirms the class and role: ai-4-snow class -i ${name} --lower`;
-    return { check: warn("profile", `${detail}; ${state.warnings.join("; ")}`, hint, inForce), host };
+    return { check: warn("profile", `${detail}; ${state.warnings.join("; ")}`, hint, inForce), ...known };
   }
   // Only a record that is there and does not count is a warning; that `confidential` without one refuses discover is in the detail.
   if (authorisation?.id !== undefined && authorisation.state !== "valid" && state.policy.record !== "not-needed")
-    return { check: warn("profile", detail, 'a person renews the authorisation record in the profile (README: "The authorisation record")', inForce), host };
-  return { check: ok("profile", detail, inForce), host };
+    return {
+      check: warn("profile", detail, 'a person renews the authorisation record in the profile (README: "The authorisation record")', inForce),
+      ...known,
+    };
+  return { check: ok("profile", detail, inForce), ...known };
+}
+
+/** The fingerprint of the local approval key; undefined without one, or when it cannot be read, which the approval-key check reports. */
+function localKeyFp(keys: typeof ApprovalKeyFile, inputs: Pick<DoctorInputs, "approvalKeyDir" | "platform" | "readAcl">): string | undefined {
+  try {
+    return keys.readKeyState(inputs.approvalKeyDir ?? keys.defaultKeyDir(inputs.platform), inputs.readAcl ? { readAcl: inputs.readAcl } : {})?.record.keyFp;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The instance policy as a wrapped run last read it (B-966), from live.json: doctor reads nothing of the instance. A run
+ * reports how many keys the policy lists, never which: whether it lists the local key is known when a well-formed one
+ * lists none, or when a story POST has asked with that key since the policy's text last changed.
+ */
+export function policyCheck(name: string, host: string | undefined, writes: ProfileWrites | undefined, keyFp: string | undefined, home: string): DoctorCheck {
+  const at = { instance: name };
+  const record = host === undefined ? undefined : liveFor(readLive(knowledgeDir(name, home)), host)?.policy;
+  if (!record) return ok("policy", "no run has recorded the instance policy (ai4snow.policy) yet: the next one does", at);
+  const { key, ...seen } = record;
+  const listed = keyFp === undefined ? undefined : seen.keys === 0 && seen.mode === null ? false : key?.keyFp === keyFp ? key.listed : undefined;
+  const found = { ...at, policy: { ...seen, ...(listed === undefined ? {} : { keyListed: listed }) } };
+  const local =
+    keyFp === undefined
+      ? "there is no local approval key"
+      : listed === undefined
+        ? "whether it lists the local approval key is not known: only the answer to a story step tells"
+        : `the local approval key ${keyFp} is ${listed ? "" : "not "}listed`;
+  const says = seen.present
+    ? `mode ${seen.mode ?? "none"}, writes ${seen.writes ?? "not limited"}, ${seen.keys} key(s)`
+    : "there is no ai4snow.policy, or it is empty";
+  const problems = [
+    ...(seen.mode === "off" ? ["it stops every wrapped script (off, no-copy, or a text that could not be read)"] : []),
+    ...(seen.mode === "read-only" ? ["it counts as read-only: it is malformed or uses what this version does not support"] : []),
+    ...(writes === "story-only" && seen.writes !== "story-only" ? ["the profile says SN_WRITES=story-only and the policy does not"] : []),
+    ...(writes === "story-only" && listed === false ? ["a story needs the local key in keys="] : []),
+  ];
+  const detail = [`the instance policy read at ${seen.at}: ${says}`, local, ...problems].join("; ");
+  return problems.length
+    ? warn("policy", detail, "the owner of the instance sets ai4snow.policy in the instance UI; the CLI never does", found)
+    : ok("policy", detail, found);
 }
 
 function authCheck(name: string, home: string, now: () => number): DoctorCheck {
@@ -1130,6 +1196,7 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     ["skill", () => skillChecks(env, platform, cwd)],
     ["default", () => defaultCheck(env)],
   ];
+  const keyFp = localKeyFp(approvalKeys, inputs);
   const checks: DoctorCheck[] = local.flatMap(([check, run]) => guarded(check, run));
   const closed = unreadableInstances(env);
   const known = closed ? [] : listInstanceNames(env);
@@ -1145,7 +1212,8 @@ export async function runDoctor(inputs: DoctorInputs): Promise<DoctorOutput> {
     const profile = profileCheck(name, env, home, now);
     checks.push(profile.check);
     // A name without a profile: its sign-in record and knowledge are not read (FIX-023).
-    if (known.includes(name)) checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, home, now));
+    if (known.includes(name))
+      checks.push(authCheck(name, home, now), knowledgeCheck(name, profile.host, home, now), policyCheck(name, profile.host, profile.writes, keyFp, home));
     profileOk = profile.check.status !== "fail";
   }
   if (inputs.probe && inputs.instance !== undefined) checks.push(await probeCheck(inputs, inputs.instance, profileOk, tls.status !== "fail"));

@@ -2934,7 +2934,7 @@ What raising the data class removes, and what it keeps (the registry is `src/sto
 
 | Removed                                                                                                                                                                                                                                                                                                           | Kept                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| knowledge builds, the current and the one before, with raw rows, pages and the index; the list of published builds (`builds.jsonl`) and `confirmed.json`; discover's staging; `capabilities.json`, `STALE.md`; spill files in the data folder and in the `.ai4snow/out` of the working folder the command runs in | `live.json`, the identity and the production answer the last runs reported, which hold no instance data and the signal a raise rests on (FIX-263; a `false` copied from another instance goes at the next discover's info read, FIX-221); the journal (no line holds a result's value, but the scripts, reasons and messages stay: `history purge` removes them); the list of deleted builds; the two guards' files (blocked attempts, failed sign-in); keys, salts and the identity binding; the confirmed class; the profile; locks |
+| knowledge builds, the current and the one before, with raw rows, pages and the index; the list of published builds (`builds.jsonl`) and `confirmed.json`; discover's staging; `capabilities.json`, `STALE.md`; spill files in the data folder and in the `.ai4snow/out` of the working folder the command runs in | `live.json`, the identity, the production answer and the instance policy's facts (B-966) the last runs reported, which hold no instance data and the signal a raise rests on (FIX-263; a `false` copied from another instance goes at the next discover's info read, FIX-221); the journal (no line holds a result's value, but the scripts, reasons and messages stay: `history purge` removes them); the list of deleted builds; the two guards' files (blocked attempts, failed sign-in); keys, salts and the identity binding; the confirmed class; the profile; locks |
 
 A link is removed but never followed. A path in the instance's own folders that no store
 owns, or one that cannot be removed, keeps the raise open and is named in a warning at every next
@@ -3084,7 +3084,7 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   person's own key for a day after a `chmod`. An agent of the same account can make a key of its
   own, as it can call the library that `init` calls, though never one that the person's
   passphrase opens; a key made by someone else more than 24 hours ago is seen only by its
-  fingerprint, which the instance policy is to pin (`keys`, B-966). There is no rotation and no
+  fingerprint, which the instance policy pins (`keys`, B-966; [below](#the-instance-policy)). There is no rotation and no
   recovery in story-v1: a lost key is removed by hand and made again.
 - **The terminal rule and the marker warning are accident guards, not a boundary.** The
   passphrase comes only from the controlling terminal (`/dev/tty`, echo off), never from an
@@ -3108,6 +3108,37 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   key's bytes are zeroed once used, a failed unlock's included. The passphrase as a JavaScript
   string, a generated one included, cannot be, and the opened key lives inside OpenSSL until the
   process ends; both may stay in the process's memory until then.
+
+### The instance policy
+
+The system property `ai4snow.policy` is the owner's to set, in the instance UI (OD-31, B-966); the
+CLI never writes it, and the analyzer refuses a script that would. The wrapper reads it once in each
+POST, before the script compiles, and refuses there, with exit 3 `precondition` `policy`, `ran: "no"`
+([README](README.md#the-instance-policy-ai4snowpolicy) has the grammar):
+
+- **`mode=off` stops every POST that carries the wrapper**: writes, reads, a `discover`'s scripts
+  and `probe --capabilities`. `no-copy` is not built, and stops them too until it is (B-989).
+- **`writes=story-only` refuses every write run that is no story step**, from every profile of the
+  instance. Whether a run writes is the analyzer's verdict or `--write`, so a write the analyzer
+  does not see runs as a read ([Analyzer limits](#analyzer-limits)).
+- **`keys=` pins the approval keys.** The check refuses a story step signed by a key the policy
+  does not list, so a key an agent made for itself is refused, and so is a step when the policy's
+  text is not the one the person signed last. The check is in the wrapper; no command opens or runs
+  a story yet (B-915, B-917), and pausing the frame on such a refusal is B-958's.
+- **It fails closed.** A malformed value, an unknown or a repeated key, or a value this version does
+  not support counts as read-only, never as no policy. A malformed one that names `no-copy`
+  or holds the word `off`, and one that cannot be read, stop every wrapped script, so a slip in an
+  emergency stop (`mode=off;`, `mode: off`, `mode=off` beside an older `mode=read-only`) still stops
+  them (OD-78). A misspelled word (`mode=of`) does not: reads go on.
+- **Its text stays on the instance.** The answer carries whether there is a policy, its SHA-256, its
+  number of keys, `writes` and `mode`; `live.json` keeps the last `run`'s answer. A SHA-256 of a short text
+  can be guessed: it is no secret.
+
+What it does not do: an admin-class account can change the property, outside ai-4-snow or through
+code the analyzer does not see, and the next POST then reads the new value. A `run --raw` posts no
+wrapper, so no policy stops it. Another client, or an older ai-4-snow, does not read it. That the
+platform reports a missing property as null, and one the account may not read as an error, is not
+checked on a live instance yet (B-140): if a hidden one reads as null, it counts as missing.
 
 ## For instance owners
 
@@ -3135,8 +3166,9 @@ approval, a decision. `ai-4-snow approval-key init` makes it, in the person's ow
   context when it recorded one; metadata writes in the account's current update set. Nothing on
   the developer's machine deletes them; your retention rules apply.
 - **The kill switches, in the order you reach them:** lock the account; remove its scripting
-  role; end its running transaction. Turning the instance policy `ai4snow.policy` off is coming
-  (B-269, B-270).
+  role; end its running transaction; set `ai4snow.policy` to `mode=off`, which stops every later
+  script ai-4-snow wraps ([The instance policy](#the-instance-policy)) and nothing else the account
+  does. Check the spelling: a misspelled `off` stops writes only.
 - **A guide for instance owners** (the account, the kill switches, what the instance keeps,
   roles and offboarding) is coming (B-527).
 - Treat a development instance with a copy of production data as production: mark its profile

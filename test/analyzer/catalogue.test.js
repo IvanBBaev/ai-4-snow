@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import { parse } from "acorn";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { DANGEROUS_RULES } from "../../build/analyzer/rules/dangerous.js";
@@ -43,6 +45,8 @@ import {
 } from "../../build/analyzer/api.js";
 import { HUGE_TABLES, hugeTable } from "../../build/analyzer/rules/perf.js";
 import { UPDATE_CAPTURE, updateCapture } from "../../build/analyzer/rules/write.js";
+import { uninstrumentedEnv } from "../support/timing.mjs";
+import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DATA_FILES = ["glide-api", "server-globals", "hot-tables", "es-features", "secret-patterns", "code-tables"];
@@ -739,15 +743,92 @@ test("the build carries the same data as src/", () => {
   }
 });
 
-test("npm pack ships the analyzer data files", { skip: !process.env.npm_execpath && "needs npm_execpath (run via npm test)" }, () => {
-  const packed = spawnSync(process.execPath, [process.env.npm_execpath, "pack", "--dry-run", "--json", "--ignore-scripts"], {
-    cwd: root,
-    encoding: "utf8",
+/** The JSON-shaped literals of a bundle by the file each was made from: the bundler heads every one with its path. */
+function bundledData(text) {
+  const heads = new Map();
+  const program = parse(text, {
+    ecmaVersion: "latest",
+    sourceType: "module",
+    onComment: (block, comment, start, end) => {
+      const [, file] = /^ build\/analyzer\/data\/(\S+\.json)$/.exec(comment) ?? [];
+      if (file) heads.set(file, end);
+    },
   });
-  assert.equal(packed.status, 0, packed.stderr);
-  const listed = JSON.parse(packed.stdout)[0].files.map((file) => file.path);
-  for (const file of DATA_FILES) assert.ok(listed.includes(`build/analyzer/data/${file}.json`), file);
-});
+  const data = new Map();
+  for (const [file, end] of heads) {
+    const { type, declarations } = program.body.find((node) => node.start > end);
+    assert.equal(type, "VariableDeclaration", file);
+    const { start, end: stop } = declarations[0].init;
+    // Through JSON, as another context's objects have another prototype.
+    data.set(file, JSON.parse(vm.runInNewContext(`JSON.stringify(${text.slice(start, stop)})`)));
+  }
+  return data;
+}
+
+// What the packed CLI must find by each file's entries. The files are in no other place of the package, so an answer comes from the bundle.
+const ANSWERS = {
+  "glide-api": ["SIDE-EVENT", 'gs.eventQueue("x.y", null, "", "");'],
+  "server-globals": ["CORR-BR-CONTEXT", "gs.info(current.number);"],
+  "hot-tables": ["PERF-HUGE-TABLE", 'var log = new GlideRecord("sys_audit");\nlog.query();'],
+  "es-features": ["ES-LEVEL", "var big = 3n;"],
+  "secret-patterns": ["DATA-CREDENTIAL-TABLE", 'var cert = new GlideRecord("sys_certificate");\ncert.query();'],
+  "code-tables": ["WRITE-CODE", 'var rule = new GlideRecord("sys_script");\nrule.initialize();\nrule.insert();'],
+};
+
+test(
+  "npm pack ships the analyzer's data in its bundle, the packed CLI answers from each file, and nothing packed names a file left out",
+  { skip: !process.env.npm_execpath && "needs npm_execpath (run via npm test)" },
+  () => {
+    const packed = spawnSync(process.execPath, [process.env.npm_execpath, "pack", "--dry-run", "--json", "--ignore-scripts"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.equal(packed.status, 0, packed.stderr);
+    const listed = JSON.parse(packed.stdout)[0].files.map((file) => file.path.replaceAll("\\", "/"));
+    // Every file of the folder, not only those this test file reads entries of.
+    const files = readdirSync(path.join(root, "src", "analyzer", "data"));
+    for (const file of DATA_FILES) assert.ok(files.includes(`${file}.json`), file);
+
+    // Only what is packed, in another folder: a file left out is not there to be read.
+    const copy = tempDir("ai4snow-packed-");
+    for (const file of listed) cpSync(path.join(root, file), path.join(copy, file));
+    const data = bundledData(readFileSync(path.join(copy, "build", "analyzer.js"), "utf8"));
+    assert.deepEqual([...data.keys()].sort(), files.sort(), "the bundle holds every data file");
+    for (const file of files) {
+      assert.deepEqual(data.get(file), JSON.parse(readFileSync(path.join(root, "src", "analyzer", "data", file), "utf8")), file);
+    }
+
+    // The bundle itself imports no file system (bundle.test.js), and its data names its own files in comments.
+    const naming = [];
+    for (const file of listed.filter((name) => /\.m?js$/.test(name) && name !== "build/analyzer.js")) {
+      parse(readFileSync(path.join(copy, file), "utf8"), {
+        ecmaVersion: "latest",
+        sourceType: "module",
+        allowHashBang: true,
+        onToken: ({ value }) => {
+          if (typeof value === "string" && (/analyzer\/data/.test(value) || files.some((name) => value.includes(name)))) naming.push(`${file}: ${value}`);
+        },
+      });
+    }
+    assert.deepEqual(naming, [], "no packed module names a data file that is left out");
+
+    assert.deepEqual(Object.keys(ANSWERS), DATA_FILES, "a script for each file");
+    for (const [file, [rule, text]] of Object.entries(ANSWERS)) {
+      const script = path.join(copy, `${file}.js`);
+      writeFileSync(script, `${text}\n`);
+      const checked = spawnSync(process.execPath, [path.join(copy, "build", "bin.js"), "check", script], {
+        encoding: "utf8",
+        env: { ...uninstrumentedEnv(), AI4SNOW_HOME: path.join(copy, "home") },
+      });
+      assert.match(checked.stdout, /^\s*\{/, `${file}: the packed CLI ended with ${checked.status ?? checked.signal} and no JSON: ${checked.stderr}`);
+      const { analysis } = JSON.parse(checked.stdout);
+      assert.ok(
+        analysis.findings.some((finding) => finding.rule === rule),
+        `${file}: the packed CLI gives no ${rule}: ${checked.stdout}`,
+      );
+    }
+  },
+);
 
 // ---------------------------------------------------------------------------------------
 // Server globals, hot tables, ES features, secret patterns

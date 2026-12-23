@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { historyFile } from "../build/history.js";
 import { createSource } from "../build/analyzer/source.js";
-import { maskLine, REDACTED, redactLogs, redactRun, redactValue, secretsAllowed } from "../build/redact.js";
+import { SECRET_REDACTION_RULE } from "../build/analyzer/policy/prerun.js";
+import { maskLine, REDACTED, REDACTION_RULE, redactLogs, redactRun, redactValue, secretsAllowed } from "../build/redact.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -14,6 +15,12 @@ const PASSWORD = "pw-canary-4711";
 
 // ---------------------------------------------------------------------------------------
 // Unit
+
+test("the rule whose --allow shows secrets is the policy's: redact.ts holds its name and imports nothing of the analyzer (FIX-160)", () => {
+  assert.equal(REDACTION_RULE, SECRET_REDACTION_RULE);
+  assert.equal(secretsAllowed([SECRET_REDACTION_RULE], false), true);
+  assert.equal(secretsAllowed([SECRET_REDACTION_RULE], true), false);
+});
 
 test("values under secret keys are redacted at any depth; the input is not changed", () => {
   const input = { password: PASSWORD, token: JWT, rows: [{ number: "INC1", clientSecret: "s3", user: { api_key: "k" } }], count: 2 };

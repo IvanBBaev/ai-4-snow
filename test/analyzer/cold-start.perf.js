@@ -1,6 +1,7 @@
 // Analyzer performance (reviews/07 §9, §10.8; SAN-25): a synthetic 1 000-line script is
 // judged in < 250 ms and a 10 000-line one in < 1 s, cold: each run is a fresh child process
-// that loads the analyzer (acorn included) and judges the script once. The time excludes
+// that loads the analyzer as the CLI does, in its bundle (FIX-160; acorn included), and judges
+// the script once. The time excludes
 // Node's own start-up. A busy machine (other test files run in parallel) only slows some
 // runs, so the best run is compared: at least MIN_RUNS, and more, up to MAX_RUNS, until one
 // is within the budget. Every timing is printed in the test output.
@@ -24,7 +25,7 @@ import { WORKLOAD_SCRIPT, assertSameWorkload } from "../support/cold-workload.mj
 import { COLD_REFERENCE, calibrationFactor, coldBudgetMs, uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
-const VERDICT = new URL("../../build/analyzer/verdict.js", import.meta.url).href;
+const ANALYZER = new URL("../../build/analyzer.js", import.meta.url).href;
 const ACORN = new URL("../../vendor/acorn/acorn.mjs", import.meta.url).href;
 const MIN_RUNS = 10;
 const MAX_RUNS = 20;
@@ -33,7 +34,7 @@ const CHILD = `
 import { readFileSync } from "node:fs";
 const script = readFileSync(process.argv[1], "utf8");
 const t0 = performance.now();
-const { judgeScript } = await import(${JSON.stringify(VERDICT)});
+const { judgeScript } = await import(${JSON.stringify(ANALYZER)});
 const t1 = performance.now();
 const verdict = judgeScript(script, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false } });
 const t2 = performance.now();

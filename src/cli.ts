@@ -169,11 +169,25 @@ import { DIAGRAM_COMMANDS, DIAGRAM_FLAGS, DIAGRAM_USAGE, diagramFlags, diagramPa
 import { failureDetail, HOOK_FAILURES, postedScript, type FailureDetail, type ProbeResult, type Ran } from "./runner.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import { insecureTlsProblem, protectedTransportProblem, proxyProblem } from "./http.js";
-import { analyzerFailed, inWriteMode, judgeScript, queryBodyUnread, readOnlyNext, type Verdict } from "./analyzer/verdict.js";
-import { ANALYZER_INTERNAL } from "./analyzer/fallback.js";
+import {
+  analyzerFailed,
+  ANALYZER_INTERNAL,
+  createSource,
+  ES_PROBE_SCRIPT,
+  inWriteMode,
+  isGlobalScope,
+  judgeScript,
+  queryBodyUnread,
+  readOnlyNext,
+  resolveTarget,
+  SCHEMA_NAME,
+  suggest,
+  type AnalyzerKnowledge,
+  type ScopeLookup,
+  type Target,
+  type Verdict,
+} from "./analyzer.js";
 import { NEVER_LIST } from "./never/index.js";
-import { SCHEMA_NAME, type AnalyzerKnowledge } from "./analyzer/rules/kb.js";
-import { createSource } from "./analyzer/source.js";
 import type { Edit, Finding } from "./analyzer/types.js";
 import { openSchema, type Schema } from "./knowledge/schema.js";
 import { maskLine, maskRuleText, redactRun, secretSpans, secretWordsAt, secretsAllowed, type SecretSpans } from "./redact.js";
@@ -186,8 +200,6 @@ import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./roll
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, hasReasonText, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
 import { productionView, smtpWriteWarning, type ProductionView } from "./production-view.js";
 import { rawProductionRefusal } from "./raw-gate.js";
-import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
-import { suggest } from "./analyzer/suggest.js";
 import { globalCapability, judgeProbe, recordCapabilities, voidCapability } from "./knowledge/capabilities.js";
 import { escapeHiddenInJson, looksLikeInstructions, markAnalysis, markdownBlock, markUntrusted, tripped } from "./untrusted.js";
 import type { LiveIdentity, Precondition, SchemaMiss } from "./protocol.js";

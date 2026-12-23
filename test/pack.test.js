@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadedFiles } from "./support/loaded-files.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const skip = !process.env.npm_execpath && "needs npm_execpath (run via npm test)";
@@ -39,10 +40,22 @@ test("the tarball holds no sources, tests, docs, CI, harness, env, map or declar
     /(^|\/)\.env(\.|$)/,
     /\.(map|tgz)$/,
     /^build\/.*\.d\.ts$/,
+    // The analyzer's modules are in its bundle (FIX-160); attempts.js is the CLI's own.
+    /^build\/analyzer\/(?!attempts\.js$)/,
   ];
   for (const file of packedFiles()) {
     for (const pattern of forbidden) assert.doesNotMatch(file, pattern);
   }
+});
+
+test("every module and data file the installed CLI can load is in the tarball, and the analyzer only as its bundle (FIX-160)", { skip }, () => {
+  const files = new Set(packedFiles());
+  const loaded = loadedFiles(path.join(root, "build", "bin.js")).map((file) => path.relative(root, file).split(path.sep).join("/"));
+  assert.ok(loaded.length > 100 && loaded.includes("build/analyzer.js"), `${loaded.length} files`);
+  assert.deepEqual(
+    loaded.filter((file) => !files.has(file)),
+    [],
+  );
 });
 
 test("the tarball ships the bin, the guide, every schema and the whole vendored acorn", { skip }, () => {

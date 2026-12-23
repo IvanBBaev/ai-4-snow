@@ -1,8 +1,8 @@
 // Effect catalogue and the analyzer's built-in data (reviews/07 §4.2–§4.5). Pure: no I/O.
 //
 // The data lives in ./data/*.json, so a correction is a data change, not a code change. The
-// files are imported as JSON modules; tsc copies them to build/analyzer/data/, which ships
-// with the package.
+// files are imported as JSON modules; tsc copies them to build/analyzer/data/, and the build
+// bundles them into build/analyzer.js, which ships with the package.
 //
 // Receivers (§5.2): a method call on a catalogued class is looked up by class and method,
 // and a method the catalogue does not list on that class has no effect. Any other receiver

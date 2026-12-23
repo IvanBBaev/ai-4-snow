@@ -76,6 +76,14 @@ npm run check
 runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and refreshed with
 `node scripts/vendor-acorn.mjs` after bumping the pinned dev dependency.
 
+`npm run build` compiles `src/` with tsc, then `scripts/bundle-analyzer.mjs` bundles the modules of
+`build/analyzer/` into `build/analyzer.js`, the one file of the analyzer the CLI loads and the package
+holds (FIX-160). What the CLI needs of the analyzer is exported in `src/analyzer/entry.ts` and imported
+from `src/analyzer.ts`; the tests import the modules. The bundler, `esbuild-wasm`, is a dev dependency
+pinned exactly: one package, with no install script and no native binary (OD-77, E17-Q8;
+`test/analyzer/bundle.test.js` checks each on a bump). If the bundle cannot be made, the build fails and
+the CLI does not start: run `npm run build`, not tsc alone.
+
 ## Scripts
 
 | Command | What it does |
@@ -83,7 +91,7 @@ runtime dependencies; the parser (acorn) is vendored under `vendor/acorn/` and r
 | `npm run check` | Typecheck, lint, format check, then build and every offline test with line coverage (`npm run test:coverage`). **The gate**: it must be green before every commit. |
 | `npm run lint` | ESLint: no unused variables (prefix `_` for an intended one), no floating promises in `src/`, no `console` in `src/` outside `output.ts`. |
 | `npm run format` | Prettier over the TypeScript/JavaScript sources only (`npm run format:check` checks). Golden files, fixtures, the analyzer corpus and `vendor/` are never formatted (`.prettierignore`). |
-| `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the lcov report is in `coverage/`. Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
+| `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the analyzer's modules count, not their bundle; the lcov report is in `coverage/`. Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
 | `npm test` | `npm run test:unit`, then `npm run test:perf`. |
 | `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs run it ([CI](#ci)). |
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. The cold start's budgets scale by the runner's speed (OD-75): a fixed workload, a fresh child in which the vendored parser parses the test's 1,000-line script, alternates with the analyzer's runs, and the workload's best divided by its best on the reference machine (`COLD_REFERENCE` in `test/support/timing.mjs`), clamped to [1, 2], multiplies them; the factor is printed, and on Windows CI the budgets at least double. Part of `npm test` and `npm run check`; CI runs them in the nightly run and the `full` tier only. |
@@ -200,7 +208,7 @@ npm; run it through `npm test`.
 | Tier | Where | What |
 |---|---|---|
 | Unit | `test/*.test.js`, `test/analyzer/` | One module at a time, offline. |
-| Analyzer quality gates | `test/analyzer/fixtures.test.js`, `cold-start.perf.js` (its calibration checked on every gate by `cold-calibration.test.js`), `mutation.test.js` | Rule fixtures (`test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js` with inline `// expect: RULE@+1` / `// expect-none`); the negative corpus (own server scripts, `skills/ai-4-snow/SKILL.md` examples, `test/analyzer/corpus/*.js`) with no block and at most 1 warning per 200 lines; 1 000 lines judged cold in < 250 ms and 10 000 in < 1 s on the reference machine, times the runner's calibration factor elsewhere (1 to 2, printed; at least 2 on Windows CI); mutation recall ≥ 98 % per block rule. A new read-only example belongs in the corpus; a new rule needs a fixture folder. |
+| Analyzer quality gates | `test/analyzer/fixtures.test.js`, `cold-start.perf.js` (its calibration checked on every gate by `cold-calibration.test.js`), `mutation.test.js`, `bundle.test.js` | Rule fixtures (`test/analyzer/fixtures/<RULE>/{pos-*,neg-*}.js` with inline `// expect: RULE@+1` / `// expect-none`); the negative corpus (own server scripts, `skills/ai-4-snow/SKILL.md` examples, `test/analyzer/corpus/*.js`) with no block and at most 1 warning per 200 lines; 1 000 lines judged cold in < 250 ms and 10 000 in < 1 s on the reference machine, times the runner's calibration factor elsewhere (1 to 2, printed; at least 2 on Windows CI); mutation recall ≥ 98 % per block rule; the bundle the CLI loads gives the modules' verdicts, finding by finding (FIX-160). A new read-only example belongs in the corpus; a new rule needs a fixture folder. |
 | CLI contract | `test/cli/` | The whole CLI in-process through `main()` (`test/support/cli.mjs`): fake fetch, fake stdin and clock, a fresh `AI4SNOW_HOME`, and every JSON document checked against `schemas/`. Add a test here whenever the stdout or exit-code contract changes. |
 | Parity | `test/parity.test.js`, `test/support/parity.mjs` | Every `kb` view and every page type rendered twice in one process, with `index.db` and with SQLite switched off (`setSqliteStatus`), on the acme-dev fixture, a small B-309 snapshot and a build whose every list continues in parts: exit code, stdout, stderr and every file of the page cache compared byte for byte (B-630; OD-40). A seeded property test: no SQLite prefilter drops a row the TSV path's predicate accepts. A new `kb` subcommand, page type or exported `*_TEMPLATE` without a row in `parityRows` fails the test, and so does a rendered template no page module exports. Skipped where `node:sqlite` has no FTS5 (Node 22.13.0): no build has an `index.db` there. |
 | Replay | `test/replay.test.js`, `test/fixtures/` | Recorded or synthetic instance answers replayed offline by `test/support/replay.mjs`. |

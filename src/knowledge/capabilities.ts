@@ -10,7 +10,7 @@
 
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { ES_LEVELS, ES_PROBE_RESULT, type GlobalCapability } from "../analyzer/target.js";
+import { ES_LEVELS, ES_PROBE_RESULT, type GlobalCapability } from "../analyzer.js";
 import type { EsLevel } from "../analyzer/types.js";
 import type { LiveIdentity } from "../protocol.js";
 import { differs, instanceKey, liveFor, readLive, writeAtomic, type LiveRecord } from "./identity.js";

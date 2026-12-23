@@ -16,6 +16,9 @@
 
 # security: OD-26's safety paths as mapped today
 src/analyzer/**                                                        security
+# The analyzer as the CLI loads it, and the build step that bundles it into one module (FIX-160)
+src/analyzer.ts                                                        security
+scripts/bundle-analyzer.mjs                                            security
 vendor/acorn/**                                                        security
 src/{redact,config,history,paths,lock,http,session,net-errors}.ts      security
 src/knowledge/{identity,paths}.ts                                      security

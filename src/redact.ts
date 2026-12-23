@@ -13,12 +13,19 @@
 // secret past it. PII redaction (`--redact pii`) is B-231. The instance knowledge is masked by
 // src/mask/ too, with its stricter URL rule (OD-21 P9).
 
-import { SECRET_REDACTION_RULE } from "./analyzer/policy/prerun.js";
+import type { SECRET_REDACTION_RULE } from "./analyzer/policy/prerun.js";
 import { isCredentialKey, MARKER, maskLogLine, maskResultString, maskSourceLines, type MaskContext } from "./mask/index.js";
 import { isSecretFieldName, secretTextPatterns, secretValueKind } from "./mask/names.js";
 import type { CappedResult, CaptureContext, PlatformMessages, RecordRef, ScriptError } from "./protocol.js";
 
 export const REDACTED = MARKER;
+
+/**
+ * The rule whose `--allow` shows secrets, by its literal type: the build fails when the policy's name differs. The
+ * analyzer's bundle imports this module, so this module imports nothing of the analyzer (FIX-160);
+ * test/redact.test.js compares the two values.
+ */
+export const REDACTION_RULE: typeof SECRET_REDACTION_RULE = "DATA-SECRET-FIELD";
 
 /** Deeper values are replaced whole (fail closed) rather than walked. */
 const MAX_DEPTH = 256;
@@ -34,7 +41,7 @@ export interface Redacted<T> {
 
 /** True when the run's output may show secrets: `--allow DATA-SECRET-FIELD`, never on a protected instance. */
 export function secretsAllowed(allow: readonly string[], isProtected: boolean): boolean {
-  return !isProtected && allow.includes(SECRET_REDACTION_RULE);
+  return !isProtected && allow.includes(REDACTION_RULE);
 }
 
 function redactString(text: string, logs: boolean, context: MaskContext): Redacted<string> {

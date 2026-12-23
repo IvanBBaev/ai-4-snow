@@ -300,6 +300,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   comes back only as a line of `logs` (untrusted, redacted); in read mode `next` says the script may
   be run again, in write mode not to re-run it (FIX-035, OD-32; amends B-232).
 
+- The analyzer ships as one module, `build/analyzer.js`, which loads faster than separate files; no verdict changes. The
+  package no longer holds the files of `build/analyzer/` except `attempts.js` (FIX-160).
 - A write-mode run's wrapper checks the never list a second time, on the instance, before the
   script's first line: the posted wrapper carries a copy of `src/never/never-v1.json` and the
   run's literal write targets (tables with their ops and fields, properties), and a match exits 3

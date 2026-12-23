@@ -3,11 +3,13 @@
 // (`node --test --experimental-test-coverage`), then the line-coverage gate on the compiled
 // sources (build/**/*.js, one file per src/**/*.ts). Exits 1 when a test fails, when coverage is
 // below a threshold, or when a source file is loaded by no test (Node only sees loaded modules).
+// The analyzer's bundle is not counted, as its modules are (FIX-160, scripts/coverage-lines.mjs).
 // It also prints the slowest test files (FIX-209), which do not fail it.
 // Spawned without a shell, so the glob and the reporter paths need no quoting on any OS.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { lineCounts } from "./coverage-lines.mjs";
 
 const OVERALL_LINES = 80;
 const FILE_LINES = { "src/protocol.ts": 90, "src/page.ts": 90, "src/runner.ts": 90, "src/config.ts": 90 };
@@ -57,32 +59,12 @@ for (const [file, ms] of times.filter(([, ms], i) => i < 8 || ms >= FILE_SECONDS
 }
 if (times.length === 0) console.log("  no file times were recorded");
 
-const toSource = (file) => file.replace(/^build\//, "src/").replace(/\.js$/, ".ts");
-const covered = new Map();
-let current = null;
-for (const line of readFileSync(LCOV, "utf8").split(/\r?\n/)) {
-  if (line.startsWith("SF:")) {
-    const rel = path.relative(process.cwd(), line.slice(3)).split(path.sep).join("/");
-    current = rel.startsWith("build/") && rel.endsWith(".js") ? { found: 0, hit: 0 } : null;
-    if (current) covered.set(toSource(rel), current);
-  } else if (current && line.startsWith("DA:")) {
-    current.found++;
-    if (Number(line.split(",")[1]) > 0) current.hit++;
-  }
-}
-
-const failures = readdirSync("build", { recursive: true })
+const built = readdirSync("build", { recursive: true })
   .map((name) => `build/${String(name).split(path.sep).join("/")}`)
-  .filter((name) => name.endsWith(".js"))
-  .map(toSource)
-  .filter((file) => !covered.has(file))
-  .map((file) => `${file}: loaded by no test`);
+  .filter((name) => name.endsWith(".js"));
+const { covered, total, unloaded } = lineCounts(readFileSync(LCOV, "utf8"), built);
+const failures = unloaded.map((file) => `${file}: loaded by no test`);
 const pct = ({ found, hit }) => (found === 0 ? 100 : (hit / found) * 100);
-const total = { found: 0, hit: 0 };
-for (const counts of covered.values()) {
-  total.found += counts.found;
-  total.hit += counts.hit;
-}
 const rows = [
   [`src/ overall (${covered.size} files)`, total, OVERALL_LINES],
   ...Object.entries(FILE_LINES).map(([file, min]) => [file, covered.get(file), min]),

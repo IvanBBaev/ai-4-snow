@@ -478,6 +478,18 @@ test("a changed guide text is another build: guide through the guard runs nothin
   for (const line of logLines(logDir)) assert.deepEqual([line.rule, line.build], ["build-hash", buildHash(copy)]);
 });
 
+test("the build's hash covers the analyzer's bundle, the file the CLI judges with (FIX-160)", () => {
+  const copy = tempDir("ai4snow-guard-bundle-");
+  for (const entry of RULES.build) cpSync(path.join(ROOT, entry), path.join(copy, entry), { recursive: true });
+  assert.equal(buildHash(copy), HASHES.build, "a copy hashes like the original");
+  const bundle = path.join(copy, "build", "analyzer.js");
+  const text = readFileSync(bundle, "utf8");
+  writeFileSync(bundle, `${text}\n`);
+  assert.notEqual(buildHash(copy), HASHES.build, "a changed byte changes the hash");
+  writeFileSync(bundle, text);
+  assert.equal(buildHash(copy), HASHES.build, "the same bytes give the same hash");
+});
+
 test("a changed released-hashes.json is another build: nothing runs, and the CLI is never called", async () => {
   // The runtime as the guard hashes it, and beside build/ the released hashes that agent install and doctor read.
   const copy = tempDir("ai4snow-guard-released-");

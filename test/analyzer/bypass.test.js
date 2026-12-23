@@ -9122,6 +9122,14 @@ const SCAN_GAPS = [
   ]),
 ];
 
+// FIX-198: the scan reads no condition of a query, so a field's name is checked in no form there, the
+// direct one included; --force with --write is the approval of such a script.
+SCAN_GAPS.push([
+  "a condition's field written as its label",
+  `${RHINO_LINE}var kgfixRec = new GlideRecord('x_kg_item'); kgfixRec.addQuery('Owner', 'kgfix_name'); kgfixRec.deleteMultiple();`,
+  "the KB rules read a parsed script only",
+]);
+
 for (const [name, script, why, over = {}] of SCAN_GAPS) {
   test(`known gap of the text scan (not detected): ${name}`, () => {
     const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x", ...over }), context: { protected: false }, all: true });

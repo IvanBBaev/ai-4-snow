@@ -19,3 +19,20 @@ var d = new GlideMultipleDelete('incident');
 // expect: KB-UNREAD-CONDITION@+1
 d.addQuery(String('active'), false);
 d.execute();
+// FIX-198: on a write of one row, in a condition that compares no value, and in a query run with one
+// on a record handed to a function.
+var e = new GlideRecord('incident');
+// expect: KB-UNREAD-CONDITION@+1
+e.addQuery(A4S.params.field, false);
+e.query();
+if (e.next()) e.deleteRecord();
+var f = new GlideRecord('incident');
+// expect: KB-UNREAD-CONDITION@+1
+f.addNullQuery(A4S.params.field);
+f.deleteMultiple();
+function wipe(gr) {
+  // expect: KB-UNREAD-CONDITION@+1
+  gr.query('active', false);
+  while (gr.next()) gr.deleteRecord();
+}
+wipe(new GlideRecord('incident'));

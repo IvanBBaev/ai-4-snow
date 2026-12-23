@@ -28,10 +28,10 @@
 // destructured, in a sequence, bound, after `new`: helper-runs.ts, FIX-142). The helper's record
 // that may also be a value the analyzer cannot tell, "a record or anything", is checked as a record of
 // its literal tables, and no check of it vouches for a table or a field (FIX-142). The table of a
-// GlideMultipleUpdate or a GlideMultipleDelete made with `new`, or of `GlideQuery.parse`, is
+// GlideMultipleUpdate or a GlideMultipleDelete, or of `GlideQuery.parse`, is
 // checked as a GlideRecord's is, the conditions of the first two and an update's values as its
 // filters and write targets, the query of the last as `addEncodedQuery`'s, and the keys of an
-// object GlideQuery writes in place and the fields `applyEncodedQuery` sets as write targets
+// object GlideQuery writes and the fields `applyEncodedQuery` sets as write targets
 // (FIX-155). A field name with capitals is looked up in lower case: `Active` is reported against
 // `active` (FIX-010).
 //
@@ -72,6 +72,17 @@
 // in a form the checks above do not read (an alternative, a record handed to a function, `.call`)
 // is reported there as where they read it (FIX-155).
 //
+// FIX-198 judges the forms FIX-155 left as their direct ones. A null condition, and `query(…)` on a
+// value that may be a record (one handed to a function), are conditions as `addQuery`'s; another
+// object's `query(…)` is none. A GlideMultiple class counts by its name also without `new`, as a tag
+// and read from any object (multiple-class.ts). The keys of an object GlideQuery writes are read in a
+// variable nothing changes, a choice, a spread and an `Object.assign` too. On a write of one row a
+// condition whose field's name they cannot read is refused, a name being read through the calls of
+// its function first; where only its record's table is unknown it keeps its verdict there. Of a name
+// or a query that may be one of several, each that reaches its use is checked, and none where
+// `isValidField(f)` vouched for the variable. Without knowledge the labels of a written query's
+// conditions are reported in every form the condition reader reads.
+//
 // Precision first: a receiver the analyzer cannot type, a table name that is not a literal, a
 // view or remote table, a table without field rows, a `ref_` downcast, a pseudo-field and a hop
 // through a non-reference field (CORR-DOTWALK-UNKNOWN) are not reported, but for a condition of a
@@ -82,7 +93,15 @@
 // whose fields nothing checks (FIX-123). The fields of a known table are checked whatever the
 // script checks. A successful isValidField() guards only uses on its table and path (FIX-010, FIX-044).
 
-import type { AnyNode, CallExpression, MemberExpression, NewExpression, ObjectPattern, TaggedTemplateExpression } from "../../../vendor/acorn/acorn.mjs";
+import type {
+  AnyNode,
+  CallExpression,
+  Identifier,
+  MemberExpression,
+  NewExpression,
+  ObjectPattern,
+  TaggedTemplateExpression,
+} from "../../../vendor/acorn/acorn.mjs";
 import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
 import { calledMember, isFunction, parentMap, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
@@ -93,9 +112,10 @@ import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import { suggest } from "../suggest.js";
 import type { Confidence } from "../types.js";
-import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, mayBeOther, type AbstractValue, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, mayBeOther, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { conditions, SESSION_USER_ID, type ConditionUse, type RecordKeys } from "./conditions.js";
+import { multipleMade, multipleName, multipleRecord } from "./multiple-class.js";
 import { composeRules, stringFragments, UNKNOWN_OPERAND } from "./records.js";
 import { runs, type Runs } from "./runs.js";
 import { recordBindingKey } from "./write.js";
@@ -259,9 +279,7 @@ const QUERY_FIELD_METHODS: Readonly<Record<string, Role>> = {
 /** GlideQuery methods whose first argument is an object of the values they write, by field (FIX-155). */
 const QUERY_WRITE_METHODS: ReadonlySet<string> = new Set(["insert", "insertOrUpdate", "update", "updateMultiple"]);
 
-/** Classes that are their own query and write every row it selects. */
-const MULTIPLE_CLASSES: ReadonlySet<string> = new Set(["GlideMultipleUpdate", "GlideMultipleDelete"]);
-/** Their methods whose first argument is a field or an encoded query: the conditions, and an update's values (FIX-155). */
+/** The methods of a GlideMultiple class whose first argument is a field or an encoded query: the conditions, and an update's values (FIX-155). */
 const MULTIPLE_FIELD_METHODS: ReadonlySet<string> = new Set(["addQuery", "addEncodedQuery", "addNullQuery", "addNotNullQuery", "setValue"]);
 
 const EQUALITY = new Set(["=", "!=", "IN", "NOT IN"]);
@@ -509,6 +527,8 @@ const OPTIONAL_RESULTS: ReadonlySet<string> = new Set(["selectOne", "get", "getB
 const OPTIONAL_KEEPS: ReadonlySet<string> = new Set(["map", "filter"]);
 /** Array methods that call their first argument with the `this` given as their second. */
 const THIS_CALLBACKS: ReadonlySet<string> = new Set(["forEach", "map", "filter", "some", "every", "find", "findIndex", "flatMap"]);
+/** The methods and tables an object of values in a variable is judged for, at most, so that the cost stays linear in the script (FIX-198). */
+const MAX_OBJECT_WRITES = 64;
 /** Variables and values followed from one record expression; past it the record is unknown (fail closed). */
 export const MAX_RECORD_STEPS = 64;
 
@@ -565,6 +585,8 @@ interface Reach {
   row: boolean;
   /** The analyzer cannot tell the write's record, or where the record steps, apart from this query's. */
   doubt: boolean;
+  /** A write of one row that the query finds (FIX-198). */
+  single?: true;
   /** Tied by its values only: what selects its rows was read, or may have been read, from this query's rows (FIX-120). */
   values?: true;
 }
@@ -590,7 +612,7 @@ interface Named {
   how: string;
   /** A field of an encoded query. */
   encoded: boolean;
-  /** One of several names or texts the argument may hold, which are judged for labels only (FIX-034). */
+  /** One of several names or texts of which the analyzer cannot tell that it reaches the condition: judged for labels only (FIX-034). */
   several: boolean;
   tables: ReadonlyArray<string | null>;
   on: AnyNode | undefined;
@@ -598,16 +620,50 @@ interface Named {
   use: ConditionUse;
 }
 
+const NO_KNOWLEDGE: { readonly schema: KnowledgeSchema } = {
+  // Without knowledge no name is known, so only labels are reported (FIX-198).
+  schema: {
+    hasTable: () => false,
+    table: () => undefined,
+    tableNames: () => [],
+    ancestors: () => [],
+    descendants: () => [],
+    fields: () => [],
+    field: () => undefined,
+    definedBelow: () => [],
+    choices: () => [],
+    describe: () => "",
+  },
+};
+
 /** Why a condition's field that cannot be checked is not known to narrow a write (FIX-155). */
 const IGNORED_CONDITION = ", and the platform ignores a condition on a field the table does not have";
 
 /**
- * The records `expr` may hold: `new@<offset>` for a record made in place (`new GlideRecord(…)`,
- * `A4S.table(…)`, `GlideQuery.parse(…)`), `var@<index>` for each variable on the way, through plain
- * copies, `?:`, `||`, assignments and a GlideQuery's chained calls. Anything else (a parameter, a
- * call's result, a property, `this`, a global) is unknown, as is a chain past MAX_RECORD_STEPS.
+ * The key of the place that makes a record: a `new`, `A4S.table(…)`, `GlideQuery.parse(…)`, a
+ * GlideMultiple class called without `new` (FIX-198); undefined for any other expression.
  */
-function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
+function madeKey(n: AnyNode, ctx: FinishContext): string | undefined {
+  if (n.type === "NewExpression") return `new@${n.start}`;
+  if (n.type !== "CallExpression" && n.type !== "TaggedTemplateExpression") return undefined;
+  if (multipleMade(n, ctx)) return `new@${n.start}`;
+  const callee = calledMember(n);
+  if (!callee) return undefined;
+  const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
+  const method = staticPropertyName(callee);
+  return (method === "table" && isHelper(callee.object, ctx.scopes)) || ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse")
+    ? `new@${n.start}`
+    : undefined;
+}
+
+/**
+ * The records `expr` may hold: `new@<offset>` for a record made in place (`madeKey`), `var@<index>`
+ * for each variable on the way, through plain copies, `?:`, `||`, assignments and a GlideQuery's
+ * chained calls. Anything else (a parameter, a call's result, a property, `this`, a global) is
+ * unknown, as is a chain past MAX_RECORD_STEPS, and what `new` makes of a class of the script that
+ * `isAnother` cannot rule out to give a record made elsewhere (FIX-198).
+ */
+function recordKeys(expr: AnyNode | undefined, ctx: FinishContext, isAnother: (made: AnyNode) => boolean): RecordKeys {
   if (!expr) return "unknown";
   const keys = new Set<string>();
   const seen = new Set<Binding>();
@@ -615,10 +671,13 @@ function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
   const visit = (node: AnyNode): boolean => {
     if (++steps > MAX_RECORD_STEPS) return false;
     const n = unwrap(node);
+    const made = madeKey(n, ctx);
+    if (made !== undefined) {
+      if (n.type === "NewExpression" && isAnother(n)) return false;
+      keys.add(made);
+      return true;
+    }
     switch (n.type) {
-      case "NewExpression":
-        keys.add(`new@${n.start}`);
-        return true;
       case "Literal":
         return n.value === null;
       case "Identifier": {
@@ -640,15 +699,8 @@ function recordKeys(expr: AnyNode | undefined, ctx: FinishContext): RecordKeys {
       case "CallExpression":
       case "TaggedTemplateExpression": {
         const callee = calledMember(n);
-        if (!callee) return false;
-        const owner = globalName(callee.object, ctx.scopes) ?? aliasedGlobalName(callee.object, ctx.scopes);
-        const method = staticPropertyName(callee);
-        if ((method === "table" && isHelper(callee.object, ctx.scopes)) || ((owner === "GlideQuery" || owner === "global.GlideQuery") && method === "parse")) {
-          keys.add(`new@${n.start}`);
-          return true;
-        }
         // A GlideQuery's chained call returns the same query with one more step.
-        return ctx.values.valueOf(n).every((v) => v.kind === "GQ") && visit(callee.object);
+        return callee !== undefined && ctx.values.valueOf(n).every((v) => v.kind === "GQ") && visit(callee.object);
       }
       default:
         return false;
@@ -725,85 +777,6 @@ function receiverOf(values: ValueSet, kind: "GR" | "GQ"): { tables: string[]; op
 function tablesOf(values: ValueSet, kind: "GR" | "GQ"): string[] | undefined {
   const receiver = receiverOf(values, kind);
   return receiver && !receiver.open && receiver.tables.length ? receiver.tables : undefined;
-}
-
-/** The class of a GlideMultipleUpdate or GlideMultipleDelete value, without `global.`. */
-const multipleName = (value: AbstractValue): string | undefined => {
-  if (value.kind !== "Class") return undefined;
-  const name = value.name.replace(/^global\./, "");
-  return MULTIPLE_CLASSES.has(name) ? name : undefined;
-};
-
-/**
- * The tables of the GlideMultipleUpdate or GlideMultipleDelete records `expr` may hold, read from
- * the `new` that makes each (FIX-155): `open` when one is not a literal, or the analyzer cannot
- * follow the value to its `new` (in at most MAX_RECORD_STEPS steps), so that only labels are read
- * (FIX-034). Undefined for a value of another kind.
- */
-function multipleRecord(expr: AnyNode, ctx: WalkContext): { tables: string[]; open: boolean } | undefined {
-  const values = ctx.valueOf(expr);
-  if (!values.some((v) => multipleName(v) !== undefined) || values.some((v) => v.kind !== "Unknown" && multipleName(v) === undefined)) return undefined;
-  const tables: string[] = [];
-  let open = values.some((v) => v.kind === "Unknown");
-  const seen = new Set<Binding>();
-  let steps = 0;
-  const visit = (node: AnyNode): void => {
-    const n = unwrap(node);
-    if (++steps > MAX_RECORD_STEPS) {
-      open = true;
-      return;
-    }
-    switch (n.type) {
-      case "NewExpression": {
-        const first = n.arguments[0];
-        if (!first || first.type === "SpreadElement") {
-          open = true;
-          return;
-        }
-        for (const v of ctx.valueOf(first)) {
-          if (v.kind !== "Str") open = true;
-          else if (!tables.includes(v.value)) tables.push(v.value);
-        }
-        return;
-      }
-      case "Literal":
-        if (n.value !== null) open = true;
-        return;
-      case "Identifier": {
-        const binding = ctx.binding(n);
-        if (!binding || binding.definitions.length === 0) {
-          open = true;
-          return;
-        }
-        if (seen.has(binding)) return;
-        seen.add(binding);
-        for (const d of binding.definitions) {
-          if ((d.kind === "init" || d.kind === "assign") && d.value !== undefined) visit(d.value);
-          else open = true;
-        }
-        return;
-      }
-      case "ConditionalExpression":
-        visit(n.consequent);
-        visit(n.alternate);
-        return;
-      case "LogicalExpression":
-        visit(n.left);
-        visit(n.right);
-        return;
-      case "SequenceExpression":
-        visit(n.expressions[n.expressions.length - 1]!);
-        return;
-      case "AssignmentExpression":
-        if (n.operator === "=") visit(n.right);
-        else open = true;
-        return;
-      default:
-        open = true;
-    }
-  };
-  visit(expr);
-  return { tables, open: open || tables.length === 0 };
 }
 
 /** How a field resolved on one table; `column` is the field a name with capitals means in lower case. */
@@ -896,8 +869,28 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     else labelledNames.set(node, new Set([name]));
   };
 
+  const guardKeys = new Map<Binding, string>();
+  /** Stands for the name a variable holds, in the key of a field's guard: no field's name has a space. */
+  const guardKey = (binding: Binding): string => {
+    let key = guardKeys.get(binding);
+    if (key === undefined) guardKeys.set(binding, (key = `variable ${guardKeys.size}`));
+    return key;
+  };
+  const heldIn = (node: AnyNode, ctx: Pick<FinishContext, "scopes">): Binding | undefined => {
+    const n = unwrap(node);
+    return n.type === "Identifier" ? ctx.scopes.resolve(n) : undefined;
+  };
+
+  // FIX-198: the uses of a name that may be one of several, and the encoded queries with several
+  // texts: `finish` judges each name that reaches the use, as the direct form's. A variable written
+  // again for another table holds that name only from there on.
+  const severalUses: Array<Omit<FieldUse, "path" | "how"> & { from: AnyNode; how: (name: string) => string; prefix?: string }> = [];
+  const severalQueries: Array<(typeof queryUses)[number]> = [];
+  // The objects GlideQuery writes that are not written in place, read once the walk knows what changes them.
+  const heldWrites: Array<{ given: AnyNode; method: string; tables: string[]; open: boolean }> = [];
+
   // FIX-095: a list given as an array (GlideQuery's own form, or addQuery's) is one value per element.
-  const literals = (node: AnyNode | undefined, ctx: WalkContext, list = false): string[] | undefined => {
+  const literals = (node: AnyNode | undefined, ctx: Pick<FinishContext, "valueOf">, list = false): string[] | undefined => {
     if (!node) return undefined;
     const n = unwrap(node);
     if (n.type === "Literal" && typeof n.value === "number") return [String(n.value)];
@@ -928,6 +921,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     const held = ctx.valueOf(node);
     const possible = extra.open === true || held.length > 1;
     if (role === "filter" && !possible && held[0]?.kind === "Str") checkedNames.add(node);
+    if (knowledge && !extra.open && held.length > 1 && held.some((v) => v.kind === "Str")) {
+      const binding = role === "filter" && extra.receiver ? recordBindingKey(extra.receiver, ctx.scopes) : undefined;
+      severalUses.push({ node, from: node, how: (name) => `${how}('${name}')`, tables, role, ...(binding !== undefined ? { binding } : {}) });
+    }
     for (const value of held) {
       if (value.kind !== "Str") continue;
       const name = value.value;
@@ -954,7 +951,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
 
   // B-029: the literals a write of a field sets it to, on a plain field name (no dot-walk, no
   // label), when every value the analyzer reads is a literal.
-  const writtenInto = (use: FieldUse, value: AnyNode, ctx: WalkContext): void => {
+  const writtenInto = (use: FieldUse, value: AnyNode, ctx: Pick<FinishContext, "valueOf">): void => {
     if (!FIELD_PATH.test(use.path) || use.path.includes(".")) return;
     const values = literals(value, ctx);
     if (values?.length) use.written = values;
@@ -985,6 +982,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     }
   };
 
+  /** Keeps an encoded query with several texts for `finish` (FIX-198). */
+  const severalQuery = (use: (typeof queryUses)[number], ctx: WalkContext): void => {
+    if (knowledge && ctx.valueOf(use.node).length > 1) severalQueries.push(use);
+  };
+
   // `open`: a record whose table is not a literal, read for labels only (FIX-034).
   const recordCall = (node: CallExpression, method: string, receiver: AnyNode, tables: string[], ctx: WalkContext, open = false): void => {
     const args = node.arguments.map((a) => (a.type === "SpreadElement" ? undefined : a));
@@ -996,6 +998,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       const name = args[0] && ctx.values.stringOf(args[0]);
       // It vouches for the name on the receiver's tables only, never on every table (FIX-010).
       if (name && tables.length === 1) guardedFields.record(node, `${tables[0]}.${name}`, ctx);
+      // One of several names, or one it cannot read, in a variable no later write changes: for that variable (FIX-198).
+      const held = name === undefined && args[0] ? heldIn(args[0], ctx) : undefined;
+      const last = held?.definitions[held.definitions.length - 1];
+      if (held && last && tables.length === 1 && last.target.start < node.start) guardedFields.record(node, `${tables[0]}.${guardKey(held)}`, ctx);
       return;
     }
     // `query(field, value)` and `query(encodedQuery)` filter as addQuery does, also as `_query` (FIX-034 review).
@@ -1003,9 +1009,14 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (method === "addEncodedQuery" || (filter && args.length === 1)) {
       if (args[0]) queryLabels(ctx, args[0], `${method}()`, tables);
       const query = args[0] && ctx.values.stringOf(args[0]);
-      if (open || query === undefined || !args[0]) return;
+      if (open || !args[0]) return;
       const binding = recordBindingKey(receiver, ctx.scopes);
-      queryUses.push({ node: args[0], how: `${method}()`, query, tables, ...(binding !== undefined ? { binding } : {}), record: receiver });
+      const use = { node: args[0], how: `${method}()`, query: query ?? "", tables, ...(binding !== undefined ? { binding } : {}), record: receiver };
+      if (query === undefined) {
+        severalQuery(use, ctx);
+        return;
+      }
+      queryUses.push(use);
       checkedNames.add(args[0]);
       return;
     }
@@ -1013,7 +1024,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (method === "applyEncodedQuery") {
       if (args[0]) queryLabels(ctx, args[0], `${method}()`, tables, "write");
       const query = args[0] && ctx.values.stringOf(args[0]);
-      if (!open && query !== undefined && args[0]) queryUses.push({ node: args[0], how: `${method}()`, query, tables, role: "write" });
+      if (open || !args[0]) return;
+      const use = { node: args[0], how: `${method}()`, query: query ?? "", tables, role: "write" as const };
+      if (query === undefined) severalQuery(use, ctx);
+      else queryUses.push(use);
       return;
     }
     if (filter || (method === "get" && args.length === 2)) {
@@ -1049,8 +1063,23 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       return;
     }
     // FIX-155: the keys of the values GlideQuery writes are write targets, as `setValue`'s.
-    const values = QUERY_WRITE_METHODS.has(method) && args[0] ? unwrap(args[0]) : undefined;
-    if (values?.type !== "ObjectExpression") return;
+    if (!QUERY_WRITE_METHODS.has(method) || !args[0]) return;
+    const values = unwrap(args[0]);
+    if (values.type === "ObjectExpression") writtenKeys(values, method, tables, open, ctx);
+    // A variable's object, a choice of two, an `Object.assign` and a spread's (FIX-198).
+    if (values.type !== "ObjectExpression" || values.properties.some((p) => p.type === "SpreadElement"))
+      heldWrites.push({ given: values, method, tables, open });
+  };
+
+  /** The keys of an object of values GlideQuery writes, as `setValue`'s field (FIX-155). */
+  const writtenKeys = (
+    values: Extract<AnyNode, { type: "ObjectExpression" }>,
+    method: string,
+    tables: string[],
+    open: boolean,
+    ctx: Pick<FinishContext, "valueOf">,
+    valued = true,
+  ): void => {
     for (const property of values.properties) {
       if (property.type !== "Property" || property.kind !== "init") continue;
       const key = property.key;
@@ -1062,12 +1091,13 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           : key.type === "Literal" && (typeof key.value === "string" || typeof key.value === "number")
             ? [String(key.value)]
             : [];
-      // A key with several values, or on a query whose table is not a literal, is read for its labels only (FIX-034).
+      // On a query whose table is not a literal a key is read for its labels only (FIX-034); one of several names is judged where it reaches the object (FIX-198).
       const possible = open || (held !== undefined && held.length > 1);
+      if (knowledge && !open && possible) severalUses.push({ node: key, from: key, how: (name) => `${method}() key '${name}'`, tables, role: "write" });
       for (const name of names)
         if (labelAt(name) !== undefined || (!possible && FIELD_PATH.test(name))) {
           const use: FieldUse = { node: key, how: `${method}() key '${name}'`, tables, path: name, role: "write" };
-          if (!possible) writtenInto(use, property.value, ctx);
+          if (!possible && valued) writtenInto(use, property.value, ctx);
           fieldUses.push(use);
         }
     }
@@ -1097,13 +1127,27 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       const tables = tablesOf(count.record, "GR");
       const query = count.query && ctx.values.stringOf(count.query);
       if (count.query) queryLabels(ctx, count.query, "A4S.count()", receiverOf(count.record, "GR")?.tables ?? []);
-      if (tables && count.query && query !== undefined) queryUses.push({ node: count.query, how: "A4S.count()", query, tables, own: true });
+      if (tables && count.query) {
+        const use = { node: count.query, how: "A4S.count()", query: query ?? "", tables, own: true as const };
+        if (query === undefined) severalQuery(use, ctx);
+        else queryUses.push(use);
+      }
     }
     return run !== undefined || count !== undefined;
   };
 
+  /** The table of a GlideMultiple class that the value model types nothing of: called without `new`, a tag, or read under its name from an object (FIX-198). */
+  const madeTable = (node: CallNode | NewExpression, ctx: WalkContext): boolean => {
+    const made = multipleMade(node, ctx);
+    if (!made) return false;
+    const how = `${made.byNew ? "new " : ""}${made.cls}`;
+    if (made.text !== undefined) tableUses.push({ node, how: `${how}('${made.text}')`, table: made.text });
+    else tableUse(ctx, made.table, how);
+    return true;
+  };
+
   const visitCall = (node: CallExpression, ctx: WalkContext): void => {
-    if (helperCall(node, ctx)) return;
+    if (helperCall(node, ctx) || madeTable(node, ctx)) return;
     const callee = unwrap(node.callee);
     if (callee.type !== "MemberExpression") return;
     const method = staticPropertyName(callee) ?? (callee.computed ? ctx.values.stringOf(callee.property) : undefined);
@@ -1127,8 +1171,13 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       if (!query) return;
       queryLabels(ctx, query, "GlideQuery.parse()", tables);
       const text = ctx.values.stringOf(query);
-      if (text === undefined || tables.length === 0 || tables.length < held.length) return;
-      queryUses.push({ node: query, how: "GlideQuery.parse()", query: text, tables, record: node });
+      if (tables.length === 0 || tables.length < held.length) return;
+      const use = { node: query, how: "GlideQuery.parse()", query: text ?? "", tables, record: node };
+      if (text === undefined) {
+        severalQuery(use, ctx);
+        return;
+      }
+      queryUses.push(use);
       checkedNames.add(query);
       return;
     }
@@ -1163,11 +1212,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     const value = values[0];
     const first = node.arguments[0]?.type === "SpreadElement" ? undefined : node.arguments[0];
     // FIX-155: the table of a GlideMultipleUpdate or GlideMultipleDelete is a table use too.
-    const multiple = values.length === 1 && value ? multipleName(value) : undefined;
-    if (multiple) {
-      tableUse(ctx, first, `new ${multiple}`);
-      return;
-    }
+    if (madeTable(node, ctx)) return;
     if (!value || (value.kind !== "GR" && value.kind !== "GQ")) return;
     tableUse(ctx, first, `new ${value.kind === "GR" ? value.class : "GlideQuery"}`);
   };
@@ -1176,15 +1221,20 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   // a field of one: each label among the literals.
   const memberLabels = (node: MemberExpression, role: Role, ctx: WalkContext): void => {
     const tables: string[] = [];
+    let open = false;
     const prefixes = new Set<string>();
     for (const value of ctx.valueOf(node.object)) {
+      if (value.kind === "Unknown" || value.kind === "Plain") open = true;
       if (value.kind === "Unknown") continue;
       if (value.kind !== "GR" && value.kind !== "Element") return;
       prefixes.add(value.kind === "Element" ? `${value.field}.` : "");
-      if (value.table !== null && !tables.includes(value.table)) tables.push(value.table);
+      if (value.table === null) open = true;
+      else if (!tables.includes(value.table)) tables.push(value.table);
     }
     const [prefix] = prefixes;
     if (prefix === undefined || prefixes.size > 1) return;
+    // Each name that reaches it is a field of the record, but for a method's (FIX-198).
+    if (knowledge && !open) severalUses.push({ node: node.property, from: node.property, how: (name) => `${prefix}${name}`, tables, role, prefix });
     for (const key of ctx.valueOf(node.property)) {
       const path = key.kind === "Str" ? `${prefix}${key.value}` : undefined;
       if (path !== undefined && memberLabel(path, role)) fieldUses.push({ node: node.property, how: path, tables, path, role });
@@ -1245,11 +1295,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   };
 
   // FIX-095: the writes that may reach a query's rows and the places where a record steps through
-  // them, for the negated conditions the value checks find. Collected with knowledge only.
-  const calls: Runs | undefined = knowledge ? runs({ raw: options.raw === true }) : undefined;
-  // FIX-120: every call that adds a condition, in the forms the checks above do not read too. With
-  // knowledge only, as the checks that read them (FIX-138).
-  const filters = knowledge ? conditions() : undefined;
+  // them, for the negated conditions the value checks find, and for the labels of a written query's
+  // conditions, which need no knowledge (FIX-198).
+  const calls: Runs = runs({ raw: options.raw === true });
+  // FIX-120: every call that adds a condition, in the forms the checks above do not read too.
+  const filters = conditions();
   const writes: WriteSite[] = [];
   const iterations: Iteration[] = [];
   /** Functions written in place that an Optional calls, once at most per call there: where that call is. */
@@ -1414,6 +1464,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
 
   const reachCall = (node: CallExpression, ctx: WalkContext): void => {
     noteCall(node, ctx);
+    reachMade(node, ctx);
     const callee = unwrap(node.callee);
     if (callee.type !== "MemberExpression") return;
     const record = unwrap(callee.object);
@@ -1487,13 +1538,17 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   };
 
   // A GlideMultipleUpdate or GlideMultipleDelete writes every row its conditions select (FIX-120).
-  const reachNew = (node: NewExpression, ctx: WalkContext): void => {
-    const name = ctx
-      .valueOf(node)
-      .find((v) => v.kind === "Class")
-      ?.name.replace(/^global\./, "");
-    if (name !== "GlideMultipleUpdate" && name !== "GlideMultipleDelete") return;
-    noteWrite(ctx, { what: name, bulk: true, unread: false, record: node, start: node.start, line: lineOf(node) });
+  // So does one made without `new`, or under a name the value model does not type (FIX-198).
+  const reachMade = (node: NewExpression | CallNode, ctx: WalkContext): void => {
+    const name =
+      multipleMade(node, ctx)?.cls ??
+      (node.type === "NewExpression"
+        ? ctx
+            .valueOf(node)
+            .map(multipleName)
+            .find((n) => n !== undefined)
+        : undefined);
+    if (name !== undefined) noteWrite(ctx, { what: name, bulk: true, unread: false, record: node, start: node.start, line: lineOf(node) });
   };
 
   // A record's member under a name the analyzer cannot read, used as a tag, is called with the record as `this` (FIX-120).
@@ -1550,7 +1605,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       NewExpression: visitNew,
       // `` A4S.table`incident` `` is A4S.table('incident') (FIX-108), in every form of the helper (FIX-142).
       TaggedTemplateExpression(node, ctx) {
-        if (node.quasi.expressions.length === 0) helperCall(node, ctx);
+        if (node.quasi.expressions.length > 0 || !helperCall(node, ctx)) madeTable(node, ctx);
       },
       MemberExpression: visitMember,
     },
@@ -1645,17 +1700,48 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           else reportLabel(use, at);
         }
       };
+      const keysMemo = new Map<AnyNode, RecordKeys>();
+      const keysOf = (node: AnyNode | undefined): RecordKeys => {
+        if (!node) return "unknown";
+        let keys = keysMemo.get(node);
+        if (!keys) keysMemo.set(node, (keys = recordKeys(node, ctx, isAnother)));
+        return keys;
+      };
+      /** `new M()` of a class of the script whose constructor may return, or whose prototype may be, a record. */
+      const isAnother = (made: AnyNode): boolean =>
+        made.type === "NewExpression" &&
+        heldIn(made.callee, ctx) !== undefined &&
+        ctx.valueOf(made).some((v) => v.kind === "Unknown") &&
+        !reader.noRecord(made) &&
+        !multipleMade(made, ctx);
+      const reader = filters.reader(ctx, keysOf, calls, (n) => madeKey(n, ctx));
+      // FIX-198: the objects GlideQuery writes that a variable holds, or a choice, a spread or an `Object.assign` gives.
+      const judgedObjects = new Map<AnyNode, Set<string>>();
+      for (const { given, method, tables, open } of heldWrites) {
+        const objects = reader.written(given);
+        for (const object of objects) {
+          if (object === given) continue;
+          let judged = judgedObjects.get(object);
+          if (!judged) judgedObjects.set(object, (judged = new Set()));
+          const write = [method, open, ...tables].join(" ");
+          if (judged.has(write) || judged.size >= MAX_OBJECT_WRITES) continue;
+          judged.add(write);
+          // Of several objects put together, a later one may replace a value: only their names are judged.
+          writtenKeys(object, method, tables, open, ctx, objects.length === 1);
+        }
+      }
       if (!knowledge) {
         reportLabels();
-        return;
+        // The labels of the conditions only the reader reads need no knowledge, where the script writes (FIX-198).
+        if (writes.length === 0) return;
       }
 
-      const { schema } = knowledge;
+      const { schema } = knowledge ?? NO_KNOWLEDGE;
       const built = schema.describe();
       // B-253: a name created after discover is not in the knowledge; the wrapper checks every
       // such name on the instance before the script's first line. --raw has no wrapper.
       const newer =
-        ` It may be newer than knowledge build ${knowledge.build}` +
+        ` It may be newer than knowledge build ${knowledge?.build ?? ""}` +
         (options.raw
           ? "; --raw cannot check it on the instance."
           : ": the run checks it on the instance before the script's first line and stops if it is missing.");
@@ -1701,14 +1787,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
 
       // FIX-095: the first write that reaches the rows of a negated condition's query (see the
       // module comment), or undefined; `doubt` where the analyzer cannot tell its record or step.
-      const keysMemo = new Map<AnyNode, RecordKeys>();
-      const keysOf = (node: AnyNode | undefined): RecordKeys => {
-        if (!node) return "unknown";
-        let keys = keysMemo.get(node);
-        if (!keys) keysMemo.set(node, (keys = recordKeys(node, ctx)));
-        return keys;
-      };
-      const repeats = (w: WriteSite): boolean => w.looped || (w.fn.type !== "Program" && calls!.repeats(w.fn, ctx));
+      const repeats = (w: WriteSite): boolean => w.looped || (w.fn.type !== "Program" && calls.repeats(w.fn, ctx));
       /** As `repeats`, with the function an Optional calls run once where it is given (FIX-120). */
       const runsAgain = (w: WriteSite): boolean => {
         if (w.looped) return true;
@@ -1717,21 +1796,21 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           if (once.looped) return true;
           fn = once.fn;
         }
-        return fn.type !== "Program" && calls!.repeats(fn, ctx);
+        return fn.type !== "Program" && calls.repeats(fn, ctx);
       };
       /** Whether `w` runs once per row `step` steps to: `doubt` where the analyzer cannot place the step or the write. */
       const stepped = (step: Iteration, w: WriteSite): "yes" | "doubt" | undefined => {
         if (step.kind === "unplaced") return repeats(w) ? "doubt" : undefined;
-        if (w.around.includes(step.node)) return step.kind !== "fn" || calls!.repeats(step.node, ctx) ? "yes" : undefined;
+        if (w.around.includes(step.node)) return step.kind !== "fn" || calls.repeats(step.node, ctx) ? "yes" : undefined;
         if (step.kind === "fn") {
           // A step in a helper: the write shares a loop with a call of the helper.
-          const points = calls!.pointsIn(step.node, w.fn, ctx);
+          const points = calls.pointsIn(step.node, w.fn, ctx);
           if (!points) return repeats(w) ? "doubt" : undefined;
           return points.some((p) => p.loops.some((loop) => w.around.includes(loop))) ? "yes" : undefined;
         }
         if (w.fn.type === "Program") return undefined;
         // The write's function runs inside the loop or the callback, directly or through others.
-        const points = calls!.pointsIn(w.fn, step.kind === "loop" ? step.fn : step.node, ctx);
+        const points = calls.pointsIn(w.fn, step.kind === "loop" ? step.fn : step.node, ctx);
         if (!points) return "doubt";
         return (step.kind === "loop" ? points.some((p) => p.loops.includes(step.node)) : points.length > 0) ? "yes" : undefined;
       };
@@ -1740,11 +1819,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // records). A script with none only reads, and keeps its verdict (review round 2), and a
       // table check of its own (FIX-123, below).
       const ruledIn = writing || writes.some((w) => !w.maybe);
-      const reader = filters!.reader(ctx, keysOf);
       const reachMemo = new Map<string, Reach | undefined>();
       /** The first write of the record's own rows, or of rows its values select. */
       const ownReach = (record: AnyNode | undefined): Reach | undefined => {
-        if (!calls) return undefined;
         const mine = keysOf(record);
         const key = mine === "unknown" ? mine : [...mine].sort().join();
         if (!reachMemo.has(key)) reachMemo.set(key, firstReach(mine));
@@ -1752,6 +1829,87 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
       /** A write of a query that got this one's conditions reaches what they select too. */
       const reachOf = (record: AnyNode | undefined): Reach | undefined => ownReach(record) ?? copiedTo(keysOf(record)).reach;
+      /** The writes of one row (FIX-198). */
+      interface RowWrites {
+        /** The first of each record, through the calls of the write's function too. */
+        readonly of: ReadonlyMap<string, WriteSite>;
+        /** The first whose record is not followed to its end. */
+        readonly anywhere: WriteSite | undefined;
+        /** The first of such a record, or of one that is handed on. */
+        readonly loose: WriteSite | undefined;
+        /** The records handed on: an argument, a property, a return. */
+        readonly handed: ReadonlySet<string>;
+        /** The records the script steps through or writes. */
+        readonly used: ReadonlySet<string>;
+        /** The first write whose row is selected by a value read from each record's rows, where the analyzer follows it. */
+        readonly byValue: () => ReadonlyMap<string, WriteSite>;
+      }
+      let rowWrites: RowWrites | undefined;
+      const readRowWrites = (): RowWrites => {
+        const handed = new Set(reader.handedOn().flatMap((node) => [...reader.records(node).keys]));
+        const used = new Set<string>();
+        for (const { record } of [...iterations, ...writes]) if (record) for (const key of reader.records(record).keys) used.add(key);
+        const of = new Map<string, WriteSite>();
+        let anywhere: WriteSite | undefined;
+        let loose: WriteSite | undefined;
+        for (const w of writes) {
+          if (w.maybe || w.bulk || !w.record) continue;
+          const { keys, open } = reader.records(w.record);
+          for (const key of keys) if (!of.has(key)) of.set(key, w);
+          if (open) anywhere ??= w;
+          if (open || [...keys].some((key) => handed.has(key))) loose ??= w;
+        }
+        let values: Map<string, WriteSite> | undefined;
+        const byValue = (): ReadonlyMap<string, WriteSite> => {
+          if (values) return values;
+          values = new Map();
+          for (const w of writes) {
+            const from = w.maybe ? [] : reader.sources(w.record, w.selects ?? []);
+            if (from === "unknown") continue;
+            for (const keys of from) if (keys !== "unknown") for (const key of keys) if (!values.has(key)) values.set(key, w);
+          }
+          return values;
+        };
+        return { of, anywhere, loose, handed, used, byValue };
+      };
+      /** The write of one row that a record's query finds: of the record itself, or of one the analyzer does not follow where either is handed on. */
+      const rowReach = (record: AnyNode | undefined): Reach | undefined => {
+        if (!record) return undefined;
+        rowWrites ??= readRowWrites();
+        const { of, anywhere, loose, handed, byValue } = rowWrites;
+        const { keys, open } = reader.records(record);
+        let found: WriteSite | undefined;
+        for (const key of keys) found ??= of.get(key);
+        const own = found !== undefined;
+        if (!found && [...keys].some((key) => handed.has(key))) found = anywhere;
+        if (!found && open) found = loose;
+        for (const key of found ? [] : keys) found ??= byValue().get(key);
+        return found && { what: found.what, line: found.line, start: found.start, row: false, doubt: !own, single: true };
+      };
+      /** The value a loose condition is on is a record: one the analyzer types reaches it, or the script steps through its rows or writes it. */
+      const isRecord = (on: AnyNode | undefined): boolean => {
+        if (!on) return false;
+        const { keys, record } = reader.records(on);
+        rowWrites ??= readRowWrites();
+        return record || [...keys].some((key) => rowWrites!.used.has(key));
+      };
+      /** The tables of a record handed to the script's functions, where every call of them is followed; `null` for one that is not. */
+      const rowTables = (on: AnyNode | undefined, tables: ReadonlyArray<string | null>): ReadonlyArray<string | null> => {
+        if (!on || !tables.includes(null)) return tables;
+        const held = reader.records(on);
+        return held.record && !held.open && !held.tables.has(null) ? [...held.tables] : tables;
+      };
+      /** `isValidField(f)` succeeded on every way to this use of `f`, on each of the tables. */
+      const guardedVariable = (node: AnyNode, tables: ReadonlyArray<string | null>): boolean => {
+        const held = heldIn(node, ctx);
+        const key = held && guardKeys.get(held);
+        return (
+          key !== undefined &&
+          reader.isLocal(unwrap(node) as Identifier) &&
+          tables.length > 0 &&
+          tables.every((table) => table !== null && guardedFields.covers(ctx.program, node, `${table}.${key}`))
+        );
+      };
       /** The writes whose rows are selected by values from each record's rows, by record key; under `unknown`, by values the analyzer cannot follow. */
       let valueWrites: Map<string, WriteSite[]> | undefined;
       const writesBy = (mine: RecordKeys): readonly WriteSite[] => {
@@ -1852,7 +2010,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           out.set(key, next);
           changed.push(key);
         };
-        for (const use of filters!.uses) {
+        for (const use of filters.uses) {
           const given = use.kind === "nested" ? [use.inner] : use.kind === "query" && use.query ? (reader.query(use.query)?.copies ?? []) : [];
           if (given.length === 0) continue;
           const to = reader.origin(use.on);
@@ -2160,6 +2318,29 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         for (const miss of results as Array<Extract<Resolution, { ok: false }>>) if (!use.caseOnly || miss.column) reportMiss(use, miss);
       };
 
+      /** FIX-198: of a name or a query that may be one of several, each that reaches its use; a label is reported wherever it is (FIX-034). */
+      const checkSeveral = (): void => {
+        for (const { from, how, prefix, ...use } of severalUses) {
+          if (guardedVariable(from, use.tables)) continue;
+          for (const name of reader.names(from).names) {
+            const path = `${prefix ?? ""}${name.split("$")[0] ?? name}`;
+            if (TEXT_QUERY_FIELDS.has(path) || !FIELD_PATH.test(path) || (prefix !== undefined && RECORD_MEMBERS.has(path.split(".")[0] ?? ""))) continue;
+            checkField({ ...use, how: how(name), path });
+          }
+        }
+        for (const use of severalQueries)
+          for (const query of reader.names(use.node).names)
+            for (const ref of parseEncodedQuery(query).fields)
+              checkField({
+                node: use.node,
+                how: `${use.how} field '${ref.name}'`,
+                tables: use.tables,
+                path: ref.name,
+                role: use.role ?? roleOf(ref.role),
+                ...(use.binding !== undefined && ref.role === "condition" ? { binding: use.binding } : {}),
+              });
+      };
+
       const reportMiss = (use: FieldUse, miss: Extract<Resolution, { ok: false }>): void => {
         const segments = use.path.split(".");
         const walked = miss.at > 0 ? ` (reached through ${segments.slice(0, miss.at).join(".")})` : "";
@@ -2210,16 +2391,18 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // A negated condition whose value the analyzer reads goes through the value checks above, on
       // every table its record may be on; one it cannot read, or whose record's table it cannot
       // tell, is not known to narrow the write, and is certain as a void value is.
-      const unreadCondition = (use: ConditionUse, how: string, what: string, reached: Reach, negates: boolean): void =>
+      const unreadCondition = (use: ConditionUse, how: string, what: string, reached: Reach, negates: boolean): void => {
+        if (!knowledge) return;
         report(
           "KB-UNREAD-CONDITION",
           { node: use.node, how },
-          `${how}: ${what}, so it is not known whether this condition, which ${negates ? "excludes" : "may exclude"} rows, narrows the write. So ${reachWrite(reached)} may reach the rows it was to spare.`,
+          `${how}: ${what}, so it is not known whether this condition, which ${negates ? "excludes" : "may exclude"} rows, narrows the write. So ${reachWrite(reached)} may ${reached.single ? "write another row than the one it was to select" : "reach the rows it was to spare"}.`,
           {
-            fix: "Write the condition so that the analyzer can read it: addQuery with a literal field, operator and value (a sys_id for a reference, looked up in a read first; the stored value for a choice), on a record of one literal table.",
+            fix: "Write the condition so that the analyzer can read it: addQuery with a literal field, operator and value (a sys_id for a reference, looked up in a read first; the stored value for a choice), on a record of one literal table. A field's name that is only known at run time passes on a write of one row where gr.isValidField(f) is tested before it, f a plain variable.",
             certain: "warn",
           },
         );
+      };
       /** One negated (or unreadable) condition on a field: `undefined` for a part the analyzer cannot read. */
       interface Negated {
         fields: readonly string[] | undefined;
@@ -2323,6 +2506,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       const negatesAfterUnknown = (text: string): boolean =>
         text.split("^").some((term) => term.includes(UNKNOWN_OPERAND) && /!|<>|NOT/.test(term.slice(term.indexOf(UNKNOWN_OPERAND) + UNKNOWN_OPERAND.length)));
       const checkCondition = (use: ConditionUse): void => {
+        if (!knowledge) return checkLabels(use);
+        const runs = "runs" in use && use.runs === true;
+        // Another object's `query(…)` is no condition: only one that negates counts there, as before (FIX-198).
+        const other = runs && reader.noRecord(use.on);
+        if (other && (use.kind === "query" || use.kind === "taken" || (use.kind === "field" && (use.op === "=" || use.op === undefined)))) return;
         const { record: on, tables: own } = reader.origin(use.on);
         // A copied condition is one on the tables of the records that got it too.
         const tables = [...new Set([...own, ...(use.other ? [null] : []), ...copiedTo(keysOf(on)).tables])];
@@ -2336,12 +2524,16 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           return;
         }
         if (use.kind === "field") {
+          const loose = use.loose === true && !(runs && !other);
+          if (use.apart === "get" ? !loose || reader.records(use.on!).record : !loose && !use.other && !(runs && !isRecord(on)) && !reachOf(on))
+            return checkRow(use, on, tables);
+          if (use.apart === "get") return;
           const ops = use.op === "=" ? ["="] : use.op && reader.strings(use.op);
           const negating = ops?.map((op) => op.trim().toUpperCase()).filter((op) => NEGATING.test(op));
-          if (negating ? negating.length === 0 : use.loose) {
+          if (negating ? negating.length === 0 : loose) {
             // FIX-155: one that negates nothing is judged for its field, unless it may add no
             // condition at all (a method a record does not have, on a value that may be another).
-            if (negating && !use.loose && !use.other) checkName(use, on, tables);
+            if (negating && !loose && !use.other) checkName(use, on, tables);
             return;
           }
           checkNegated(use, on, tables, {
@@ -2352,6 +2544,13 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             direct: use.direct,
           });
           return;
+        }
+        // FIX-198: an encoded query with a condition on a field the analyzer cannot read, on a write of one row.
+        if (!reachOf(on)) {
+          if (runs && !isRecord(on)) return;
+          const row = rowReach(on);
+          if (row && (!use.query || reader.unset(use.query) || reader.fieldUnread(use.query)))
+            unreadCondition(use, `${use.how}()`, `the analyzer cannot read the field of a condition in the encoded query${IGNORED_CONDITION}`, row, false);
         }
         const query = use.query && reader.query(use.query);
         const unreadQuery = (): void => unread(`${use.how}()`, "the analyzer cannot read the whole encoded query");
@@ -2394,16 +2593,19 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             });
           }
         }
-        const reached = named.size > 0 && use.query ? reachOf(on) : undefined;
-        if (reached && use.query)
+        if (named.size === 0 || !use.query) return;
+        const bulk = reachOf(on);
+        const reached = bulk ?? rowReach(on);
+        const reaching = query.texts.length > 1 ? fieldsIn(reader.names(use.query).names) : undefined;
+        if (reached)
           for (const name of named)
             checkNamed({
               node: use.query,
               name,
               how: `${use.how}() field '${name}'`,
               encoded: true,
-              several: query.texts.length > 1,
-              tables,
+              several: reaching !== undefined && !reaching.has(name),
+              tables: bulk ? tables : rowTables(on, tables),
               on,
               reached,
               use,
@@ -2422,7 +2624,84 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         const node = use.field;
         const names = node && reader.strings(node);
         if (!node || !names) return unreadCondition(use, `${use.how}()`, `the analyzer cannot read the condition's field${IGNORED_CONDITION}`, reached, false);
-        for (const name of names) checkNamed({ node, name, how: `${use.how}('${name}')`, encoded: false, several: names.length > 1, tables, on, reached, use });
+        // Of several names, those that reach the condition are judged (FIX-198).
+        const reaching = names.length > 1 && !guardedVariable(node, tables) ? reader.names(node).names : undefined;
+        for (const name of names) {
+          const several = names.length > 1 && !reaching?.has(name);
+          checkNamed({ node, name, how: `${use.how}('${name}')`, encoded: false, several, tables, on, reached, use });
+        }
+      };
+      /**
+       * FIX-198: the field of a condition whose query finds the one row a write writes. A name is
+       * read through the calls of its function too, and a record's table: a name the table lacks is
+       * reported as in the direct form, and one the analyzer cannot read is a condition the platform
+       * may drop. A record whose table it cannot tell is judged for its labels only.
+       */
+      const checkRow = (use: Extract<ConditionUse, { kind: "field" }>, on: AnyNode | undefined, tables: ReadonlyArray<string | null>): void => {
+        const node = use.field;
+        // The walk's checks judged the one name it holds, but not whether it holds it on every path.
+        if (node && checkedNames.has(node) && !reader.unset(node)) return;
+        const reached = rowReach(on) ?? (use.apart === "get" ? reachOf(on) : undefined);
+        if (!reached) return;
+        const own = rowTables(on, tables);
+        const held = node && reader.names(node);
+        const names = held && !held.open ? [...held.names] : undefined;
+        if (node && guardedVariable(node, own)) return;
+        for (const name of names ?? held?.names ?? [])
+          if (node)
+            checkNamed({
+              node,
+              name,
+              how: `${use.how}('${name}')`,
+              encoded: false,
+              several: false,
+              tables: own,
+              on,
+              reached: { ...reached, single: true },
+              use,
+            });
+        if (!names) unreadCondition(use, `${use.how}()`, `the analyzer cannot read the condition's field${IGNORED_CONDITION}`, reached, false);
+      };
+      /** The fields of the conditions in encoded queries. */
+      const fieldsIn = (texts: Iterable<string>): ReadonlySet<string> => {
+        const names = new Set<string>();
+        for (const text of texts) {
+          const parsed = parseEncodedQuery(text);
+          for (const ref of [...parsed.fields, ...parsed.labels]) if (ref.role === "condition") names.add(ref.name);
+        }
+        return names;
+      };
+      /** The labels an encoded query names, by its text: many uses may share one. */
+      const labelsOf = new Map<string, readonly string[]>();
+      /** FIX-198: without knowledge, the labels of a condition on a query the script writes, where the walk did not read them. */
+      const checkLabels = (use: ConditionUse): void => {
+        if (use.kind !== "field" && use.kind !== "query") return;
+        const node = use.kind === "field" ? use.field : use.query;
+        if (!node) return;
+        const texts = new Set(reader.names(node).names);
+        for (const text of (use.kind === "field" ? reader.strings(node) : reader.query(node)?.texts) ?? []) texts.add(text);
+        // A name with a part that is not read may be a field's.
+        const isLabel = (name: string): boolean => !name.includes(UNKNOWN_OPERAND) && labelAt(name.split("$")[0] ?? name) !== undefined;
+        const labels = new Set<string>();
+        for (const text of texts) {
+          if (use.kind === "field") {
+            if (isLabel(text)) labels.add(text);
+            continue;
+          }
+          let known = labelsOf.get(text);
+          if (!known) labelsOf.set(text, (known = [...fieldsIn([text])].filter(isLabel)));
+          for (const name of known) labels.add(name);
+        }
+        if (labels.size === 0) return;
+        const loose = use.kind === "field" && use.loose === true;
+        const { record: on, tables } = reader.origin(use.on);
+        if ((loose || use.runs) && (reader.noRecord(on) || !isRecord(on) || (loose && !use.runs && use.kind === "field" && use.apart !== "get"))) return;
+        const reached = reachOf(on) ?? rowReach(on);
+        if (!reached) return;
+        for (const name of labels) {
+          const how = use.kind === "field" ? `${use.how}('${name}')` : `${use.how}() field '${name}'`;
+          checkNamed({ node, name, how, encoded: use.kind === "query", several: false, tables, on, reached, use });
+        }
       };
       const checkNamed = ({ node, name, how, encoded, several, tables, on, reached, use }: Named): void => {
         const path = name.split("$")[0] ?? name;
@@ -2446,6 +2725,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           return;
         }
         if (checkedNames.has(node)) return;
+        if (tables.includes(null) && reached.single) return;
         if (tables.includes(null))
           return unreadCondition(use, how, `the analyzer cannot tell which table the record is on${IGNORED_CONDITION}`, reached, false);
         // Of several names, or texts, only the labels are judged, as above (FIX-034).
@@ -2454,7 +2734,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
       const checkConditions = (): void => {
         if (writes.length === 0) return;
-        for (const use of filters!.uses) checkCondition(use);
+        for (const use of filters.uses) checkCondition(use);
       };
 
       // FIX-008: a field written as its label needs no knowledge to be reported; a knowledge read
@@ -2479,6 +2759,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           return undefined;
         }
       };
+      if (!knowledge) return checkConditions();
       reportLabels(labelMeaning);
 
       // A knowledge read that fails must not stop the analysis: the KB checks are skipped.
@@ -2550,10 +2831,11 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           }
         }
         for (const use of fieldUses) checkField(use);
+        checkSeveral();
         checkConditions();
       } catch {
         // A bulk write whose conditions were not checked is not known to be narrowed (FIX-120).
-        const use = filters!.uses.find((u) => u.kind !== "field" || u.op !== "=");
+        const use = filters.uses.find((u) => (u.kind === "field" ? u.op !== "=" : u.kind !== "query" || !u.runs));
         const write = writes.find((w) => !w.maybe && (w.bulk || w.looped || w.fn.type !== "Program"));
         if (use && write) {
           const reached = { what: write.what, line: write.line, start: write.start, row: false, doubt: true };
@@ -2575,19 +2857,19 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       }
     },
   };
-  if (!calls) return own;
   const reach: WalkRule = {
     name: "kb-reach",
     enter: {
       CallExpression: reachCall,
       TaggedTemplateExpression(node, ctx) {
         noteCall(node, ctx);
+        reachMade(node, ctx);
         reachTag(node, ctx);
       },
       MemberExpression: reachMember,
       ObjectPattern: reachPattern,
-      NewExpression: reachNew,
+      NewExpression: reachMade,
     },
   };
-  return composeRules("kb", [calls.rule, reach, filters!.rule, own]);
+  return composeRules("kb", [calls.rule, reach, filters.rule, own]);
 }

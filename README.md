@@ -993,10 +993,10 @@ do not stop the run; they come back in `analysis`.
 - Schema preflight (`KB-*`): with knowledge of the selected instance (`check -i <name>`, `run`;
   the current build, also when `run --kb` names one it replaced, and only while it describes the
   host the profile points to), the script's literal tables, fields, dot-walks and encoded queries are
-  checked against it (also the tables of `GlideMultipleUpdate` and `GlideMultipleDelete` made with
-  `new`, by the class's name, through `global.` or through one variable set to the class, and of
-  `GlideQuery.parse`, their conditions, the keys of an object GlideQuery writes in place and the
-  fields `applyEncodedQuery` sets, FIX-155; SECURITY.md lists the forms they do not follow):
+  checked against it (also the tables of `GlideMultipleUpdate` and `GlideMultipleDelete`, with or
+  without `new`, and of `GlideQuery.parse`, their conditions, the keys of an object GlideQuery
+  writes, in place or in a variable nothing changes, and the fields `applyEncodedQuery` sets,
+  FIX-155, FIX-198; SECURITY.md lists the forms they do not follow):
   `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean
   `suggestions`), `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
   `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
@@ -1039,7 +1039,8 @@ do not stop the run; they come back in `analysis`.
   `KB-REFERENCE-LITERAL` or `KB-CHOICE-VALUE` is certain in the same way (FIX-095). A literal written as a field's stored value
   (`setValue(f, v)`, `gr.f = v`, the element's `setValue`, also on `getElement(f)` and on an element
   kept in a variable, a `GlideMultipleUpdate`'s value, the
-  objects GlideQuery's `insert`, `update` and `updateMultiple` write) is checked too (B-029): a choice's
+  objects GlideQuery's `insert`, `update` and `updateMultiple` write, in place or in a variable
+  nothing changes) is checked too (B-029): a choice's
   label (`KB-CHOICE-VALUE`, whose fix names the stored value) and text that is no sys_id in a reference
   (`KB-REFERENCE-LITERAL`, whose fix names the sys_id or `setDisplayValue`), but in a reference keyed by
   name, are refused in write mode while the knowledge is current, and neither `--force` nor a
@@ -1065,16 +1066,21 @@ do not stop the run; they come back in `analysis`.
   that is on a record whose table they cannot tell (a table from `A4S.params`, a record handed to a
   function), as the platform ignores a condition on a field the table does not have; a label or a
   name the knowledge lacks in an alternative, through `.call` or on a record handed to a function
-  is reported there as in `addQuery` (FIX-155), but a `query` or `_query` on a record handed to a
-  function, which may be another object's method, is judged only with three arguments and an
-  operator that negates (FIX-120). Write the filter with literals: a sys_id looked up
-  in a read first, or the stored value. Conditions added with `addOrCondition` or `addCondition`,
+  is reported there as in `addQuery` (FIX-155). That holds for a condition that compares no value
+  (`addNullQuery`, `whereNull`), and for `query(field, value)` on a record handed to a function, but
+  not for the `query` of an object the analyzer can tell is no record (FIX-198). On a write of one
+  row a condition whose field's name they cannot read, or that may be undefined there, is refused too;
+  check the name, held in a plain variable, with `isValidField(f)` or against a list of literals
+  (`indexOf(f)`) first, or write it as a literal. A name taken from a list by its index is read
+  where a loop's start, step and test keep the index inside the list, as in `i < fields.length`. Of a name that may be one of several, each that
+  reaches the condition is checked. Write the filter with literals: a sys_id looked up in a read first, or the stored value. Conditions added with `addOrCondition` or `addCondition`,
   through `.call` or `.apply`, and those of `GlideQuery.parse`, `GlideMultipleUpdate` and
   `GlideMultipleDelete` are read too; a value in variables that hold only literals by then, in a
   list nothing changes, also joined with `join`, or directly in an object nothing changes is read
   (text with a negated condition in such a list or object only while every other part of its query
   is read too), `gs.getUserID()` counts as a user's sys_id, and text against a text field is not
-  judged. On a read or a single-row write (also in an Optional's `ifPresent` or `map`) it stays a
+  judged. On a read or a single-row write (also in an Optional's `ifPresent` or `map`) a negated
+  condition's value stays a
   warning, and `NOT LIKE`, `DOES NOT CONTAIN`, a record's own sys_id and a `document_id` get none.
   While the knowledge is stale the others are only information (`KB-STALE`), except on a
   protected instance.

@@ -124,6 +124,17 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   `instances` and `doctor` show the record as `authorisation`, and on `confidential` the journal's
   `started` line has `authId`. A malformed record is a configuration error on every class.
   `synthetic` and `internal` profiles need none.
+- With knowledge, a write is refused (exit 3) over the conditions the KB rules still let pass, as over
+  their direct form (FIX-198): `query(…)` with arguments on a record handed to a function, `addNullQuery`,
+  `addNotNullQuery`, `whereNull` and `whereNotNull` with a name or a table the analyzer cannot read, and,
+  on a write of one row, a condition whose field's name it cannot read (`KB-UNREAD-CONDITION`, which
+  nothing lowers; a name in a plain variable checked with `isValidField(f)` first passes, and one that may
+  be undefined there, as an element past the end of its list, does not). The arguments of a `query` bound to its record or run as a template's tag
+  are not read, so a bulk write after one is refused. A name or an encoded query that may
+  be one of several is checked for each that reaches its use (`KB-UNKNOWN-FIELD`, a warning on a read), and
+  so are the keys of an object GlideQuery writes that a variable holds, and the table and conditions of a
+  `GlideMultipleUpdate` or `GlideMultipleDelete` made without `new`. Without knowledge, a field written as
+  its label is now refused in every condition of a query the script writes.
 - Starting automated tests (ATF) is a write: building or starting an ATF executor
   (`sn_atf.ScheduledRunsExecutor`, `sn_atf.ExecuteUserTest`, their `start()`) is the new finding
   `EXEC-ATF` (tier W, never suppressible), also through an alias, `global.`, a computed name,
@@ -1706,7 +1717,8 @@ CIUtils()` and `var helper = new Helper()` were refused on every profile, with a
   `.call`, a field the analyzer cannot read) is refused so too, as the condition reader cannot tell
   its table, and so is a condition of one in a form FIX-142 does not follow, except a `query()` or
   `_query()` without three arguments and an operator that negates, and a null condition (FIX-198).
-  Reads and writes of one row keep their verdict (FIX-155).
+  Reads and writes of one row keep their verdict (FIX-155); FIX-198, above, judges the forms this
+  entry leaves out.
 - On an instance that says it is production the class in force is at least `confidential`, also where
   a person confirmed a lower class, `synthetic` included (OD-46): `--out` outside the store is
   refused, a spill never goes into the working folder, and the step up runs as any raise does, so what

@@ -56,7 +56,7 @@ export interface PolicyFinding extends Finding {
    * warns on a read and, like any unknown field, refuses a run in write mode (FIX-008, FIX-155); so
    * does a negated condition whose value its field cannot hold or is not known to, or that the
    * analyzer cannot read, on a query the script writes in bulk (FIX-095, FIX-120), and a condition
-   * there whose field the KB rules cannot read (FIX-155).
+   * there whose field the KB rules cannot read (FIX-155), on a write of one row too (FIX-198).
    */
   certain?: boolean;
   /**

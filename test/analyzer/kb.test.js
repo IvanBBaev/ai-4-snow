@@ -1137,6 +1137,9 @@ test("the certain KB findings over the fixtures are pinned", () => {
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:11",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:16",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:20",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:26",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:31",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:35",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread-name.js:6",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:10",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:12",
@@ -2171,7 +2174,7 @@ test("FIX-155: the conditions of GlideMultipleUpdate and GlideMultipleDelete, an
 
 // FIX-155: with knowledge, a condition of a record the script writes whose field the KB rules
 // cannot read is refused on the write, as FIX-120 refuses an unread condition (KB-UNREAD-CONDITION).
-test("FIX-155: a condition's field the KB rules cannot read says so on the write it reaches; a read and a write of one row keep their verdict", () => {
+test("FIX-155: a condition's field the KB rules cannot read says so on the write it reaches, of one row too (FIX-198); a read keeps its verdict", () => {
   const tail = (write = "deleteMultiple() on line 3") =>
     `, and the platform ignores a condition on a field the table does not have, so it is not known whether this condition, which may exclude rows, narrows the write. So ${write} may reach the rows it was to spare.`;
   for (const [what, script, message] of [
@@ -2196,7 +2199,12 @@ test("FIX-155: a condition's field the KB rules cannot read says so on the write
     assert.deepEqual([found.map((f) => f.message), found.map((f) => `${f.action}/${f.resolve}`)], [[message], ["block/fix"]], what);
   }
   const name = "gr.addQuery(A4S.params.field, false);\ngr.setLimit(5);\ngr.query();";
-  for (const then of ["return gr.next();", "if (gr.next()) gr.deleteRecord();"]) assert.deepEqual(unread(incident(name, then)), [], then);
+  assert.deepEqual(unread(incident(name, "return gr.next();")), []);
+  // FIX-198's step 6: the platform may drop that condition too, so the write takes another row.
+  assert.match(
+    unread(incident(name, "if (gr.next()) gr.deleteRecord();"))[0]?.message ?? "",
+    /So deleteRecord\(\) on line 5 may write another row than the one it was to select\.$/,
+  );
   // A field the record's table has, or one of several names the analyzer reads, keeps its verdict on the write.
   for (const script of [
     incident("var f = A4S.params.mine ? 'assigned_to' : 'caller_id';\ngr.addQuery(f, gs.getUserID());"),

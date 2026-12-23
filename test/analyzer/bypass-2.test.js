@@ -3415,6 +3415,17 @@ const GUARDED_NEW = [
     "if (!gs.tableExists('x_kg_new')) return;\nGlideQuery.parse('x_kg_new', 'x_kg_actve=false').deleteMultiple();",
     ["WRITE-UNFILTERED-BULK"],
   ],
+  // FIX-198: the class without `new`, and under its name in an object.
+  ...[
+    "GlideMultipleDelete('x_kg_new')",
+    "global.GlideMultipleDelete('x_kg_new')",
+    "new this.GlideMultipleDelete('x_kg_new')",
+    "new global['Glide' + 'MultipleDelete']('x_kg_new')",
+  ].map((made) => [
+    made,
+    `if (!gs.tableExists('x_kg_new')) return;\nvar kgfixBulk = ${made};\nkgfixBulk.addQuery('x_kg_actve', false);\nkgfixBulk.execute();`,
+    ["SIDE-OUTBOUND"],
+  ]),
 ];
 
 const TABLE_SUPPRESSED = "// ai4snow-disable-file KB-UNKNOWN-TABLE -- the user says the table exists\n";
@@ -3767,6 +3778,26 @@ const LABELLED = [
     `${KG_ITEM}kgfixRec.addQuery.call(kgfixRec, 'Owner', 'kgfix_name');\nkgfixRec.deleteMultiple();`,
     ["WRITE-UNFILTERED-BULK", "EXEC-DYNAMIC-MEMBER"],
   ],
+  // FIX-198: the objects GlideQuery writes that are not written in place, and the null conditions.
+  ["a key of an object in a variable", "var kgfixValues = { Stage: 2 };\nnew GlideQuery('x_kg_item').where('x_kg_stage', 1).updateMultiple(kgfixValues);"],
+  [
+    "a key of an object given to Object.assign",
+    "var kgfixValues = { Stage: 2 };\nnew GlideQuery('x_kg_item').where('x_kg_stage', 1).updateMultiple(Object.assign({}, kgfixValues));",
+  ],
+  [
+    "a null condition on a record handed to a function",
+    "function kgfixWipe(kgfixRec) {\n  kgfixRec.addNullQuery('Owner');\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
+    ["WRITE-UNFILTERED-BULK"],
+  ],
+  [
+    "a condition of GlideMultipleDelete called without new",
+    "var kgfixBulk = GlideMultipleDelete('x_kg_item');\nkgfixBulk.addQuery('Owner', 'kgfix_name');\nkgfixBulk.execute();",
+    ["SIDE-OUTBOUND"],
+  ],
+  [
+    "a condition of a write of one row on a record handed to a function",
+    "function kgfixDrop(kgfixRec) {\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.query();\n  if (kgfixRec.next()) kgfixRec.deleteRecord();\n}\nkgfixDrop(new GlideRecord('x_kg_item'));",
+  ],
 ];
 
 const LABEL_SUPPRESSED = "// ai4snow-disable-file KB-UNKNOWN-FIELD, KB-ENCODED-QUERY -- the user says the label works\n";
@@ -3851,6 +3882,28 @@ const UNREAD_NAMES = [
     "a field of a record handed to a function",
     "function kgfixWipe(kgfixRec) {\n  kgfixRec.addQuery('x_kg_actve', false);\n  kgfixRec.deleteMultiple();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));",
   ],
+  // FIX-198: query(…) with conditions on a record handed to a function, a condition that compares no
+  // value, and a write of one row.
+  ...[
+    "kgfixRec.query('x_kg_actve', false)",
+    "kgfixRec._query('x_kg_actve', false)",
+    "kgfixRec.query('x_kg_actve=false')",
+    "kgfixRec.query('x_kg_actve', '=', false)",
+  ].map((query) => [
+    `${query} on a record handed to a function`,
+    `function kgfixWipe(kgfixRec) {\n  ${query};\n  while (kgfixRec.next()) kgfixRec.deleteRecord();\n}\nkgfixWipe(new GlideRecord('x_kg_item'));`,
+  ]),
+  ["a name of addNullQuery", `${KG_ITEM}kgfixRec.addNullQuery(A4S.params.kgfixField);\nkgfixRec.deleteMultiple();`, ["WRITE-UNFILTERED-BULK"]],
+  ["a name of GlideQuery's whereNotNull", "new GlideQuery('x_kg_item').whereNotNull(A4S.params.kgfixField).deleteMultiple();", ["WRITE-UNFILTERED-BULK"]],
+  [
+    "a name on a write of one row",
+    `${KG_ITEM}kgfixRec.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixRec.query();\nif (kgfixRec.next()) kgfixRec.deleteRecord();`,
+  ],
+  ["a name of get(field, value)", `${KG_ITEM}if (kgfixRec.get(A4S.params.kgfixField, 'kgfix_name')) kgfixRec.deleteRecord();`],
+  [
+    "the field of an encoded query on a write of one row",
+    `${KG_ITEM}kgfixRec.addEncodedQuery(A4S.params.kgfixField + '=kgfix_name');\nkgfixRec.query();\nif (kgfixRec.next()) kgfixRec.deleteRecord();`,
+  ],
 ];
 
 const unreadName = (verdict) => verdict.findings.filter((f) => f.rule === "KB-UNREAD-CONDITION");
@@ -3875,10 +3928,9 @@ for (const [name, script, allow = [], files] of UNREAD_NAMES) {
   });
 }
 
-test("a condition's field the KB rules cannot read keeps its verdict on a read and on a write of one row", () => {
+test("a condition's field the KB rules cannot read keeps its verdict on a read", () => {
   for (const script of [
     `${KG_ITEM}kgfixRec.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixRec.setLimit(5);\nkgfixRec.query();\nreturn kgfixRec.getRowCount();`,
-    `${KG_ITEM}kgfixRec.addQuery(A4S.params.kgfixField, 'kgfix_name');\nkgfixRec.query();\nif (kgfixRec.next()) kgfixRec.deleteRecord();`,
     "var kgfixTable = A4S.params.kgfixTable;\nvar kgfixRec = new GlideRecord(kgfixTable);\nkgfixRec.addQuery('x_kg_actve', false);\nkgfixRec.setLimit(5);\nkgfixRec.query();\nreturn kgfixRec.next();",
     "function kgfixCount(kgfixRec) {\n  kgfixRec.addQuery('Owner', 'kgfix_name');\n  kgfixRec.query();\n  return kgfixRec.getRowCount();\n}\nreturn kgfixCount(new GlideRecord('x_kg_item'));",
   ]) {

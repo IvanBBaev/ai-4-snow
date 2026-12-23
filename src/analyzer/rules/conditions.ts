@@ -16,6 +16,12 @@
 //   before. What they cannot read is undefined;
 // - `sources` follows the values that select a record's rows back to the records they were read
 //   from; `unknown` when a part cannot be followed, in at most MAX_SOURCE_STEPS steps.
+// - `names`, `records`, `noRecord` and `fieldUnread` (condition-names.ts, FIX-198) read a field's
+//   name, a record and an encoded query's fields through the writes that reach them and the calls of
+//   their function, for a write of one row and for what is no record at all.
+// `query(…)` of a value the analyzer cannot type is recorded whatever its arguments, and a condition
+// that compares no value (`addNullQuery`, `whereNull`) and the field of `get(field, value)` are
+// recorded apart: they are no part of the selections that tie a write to a query (FIX-198).
 // Everything fails closed: the caller takes undefined and `unknown` for a condition it cannot read
 // and a write it cannot rule out.
 
@@ -25,8 +31,14 @@ import { QUERY_SCRIPT_DATA } from "../encoded-query.js";
 import type { Binding } from "../scope.js";
 import { aliasedGlobalName, chainStep, globalName, MAX_UNION, mayBeOther } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
+import { assigned } from "./assigned.js";
+import { conditionNames, type ConditionNames, type HeldNames, type HeldRecords, type NameSources } from "./condition-names.js";
+import { heldLists } from "./held-lists.js";
+import { multipleMade, multipleName, multipleRecord } from "./multiple-class.js";
 import { unseenNegation } from "./negated-text.js";
 import { UNKNOWN_OPERAND, unwrap } from "./records.js";
+import type { Runs } from "./runs.js";
+import { scriptWrites } from "./script-writes.js";
 import { ELEMENT_CALLBACKS } from "./table-args.js";
 
 /** Variables and condition objects followed from one expression, at most. */
@@ -74,12 +86,20 @@ export type ConditionUse = {
       readonly direct: boolean;
       /** The call may add no condition at all (a method the analyzer cannot name, `query` or `where` of a value it cannot type): it counts only with an operator it reads as negated. */
       readonly loose?: boolean;
+      /**
+       * Kept out of the selections that tie writes to a query, which `keyed` has: `null`, a
+       * condition that compares no value (`addNullQuery`, `whereNull`); `get`, the field of
+       * `get(field, value)`, which selects one row (FIX-198).
+       */
+      readonly apart?: "null" | "get";
+      /** `query(…)` of a value the analyzer cannot type: a condition unless that value is no record ({@link ConditionReader.noRecord}, FIX-198). */
+      readonly runs?: true;
     }
-  | { readonly kind: "query"; readonly query: AnyNode | undefined; readonly direct: boolean }
+  | { readonly kind: "query"; readonly query: AnyNode | undefined; readonly direct: boolean; readonly runs?: true }
   /** The conditions of another GlideQuery, given to `where` or `orWhere`. */
   | { readonly kind: "nested"; readonly inner: AnyNode }
   /** A condition method taken without a call: whatever it adds is not read. */
-  | { readonly kind: "taken" }
+  | { readonly kind: "taken"; readonly apart?: "null"; readonly runs?: true }
 );
 
 /** The record a condition belongs to and the tables it may be on: null for one the analyzer cannot tell, none for a GlideQuery made without a table. */
@@ -108,12 +128,28 @@ export interface ConditionReader {
   rowsRead(keys: RecordKeys): boolean;
   /** Where the values that select `record`'s rows come from, `extra` arguments of the write included. */
   sources(record: AnyNode | undefined, extra: readonly AnyNode[]): Sources;
+  /** The names an expression may hold where it is read, also through the calls of its function (condition-names.ts). */
+  names(expr: AnyNode): HeldNames;
+  /** The records an expression may hold, also through the calls of its function. */
+  records(expr: AnyNode): HeldRecords;
+  /** Nothing the expression may hold is a record. */
+  noRecord(expr: AnyNode | undefined): boolean;
+  /** The expression may hold no value where it is read. */
+  unset(expr: AnyNode): boolean;
+  /** A condition of the encoded query is on a field the analyzer cannot read. */
+  fieldUnread(query: AnyNode): boolean;
+  /** The variable is written only in the function that reads it here. */
+  isLocal(id: Identifier): boolean;
+  /** The records handed on: an argument, a property, a return. */
+  handedOn(): readonly AnyNode[];
+  /** The object literals whose keys a GlideQuery write gets from its argument: in place, in a variable nothing changes, and the parts of a choice, a spread and an `Object.assign`. */
+  written(expr: AnyNode): ReadonlyArray<Extract<AnyNode, { type: "ObjectExpression" }>>;
 }
 
 export interface Conditions {
   readonly rule: WalkRule;
   readonly uses: readonly ConditionUse[];
-  reader(ctx: FinishContext, keysOf: (node: AnyNode | undefined) => RecordKeys): ConditionReader;
+  reader(ctx: FinishContext, keysOf: (node: AnyNode | undefined) => RecordKeys, calls: Runs, made: NameSources["made"]): ConditionReader;
 }
 
 /** Methods of a record, a condition object or a GlideMultiple class that add a condition on a field. */
@@ -122,6 +158,10 @@ const FIELD_CONDITIONS: ReadonlySet<string> = new Set(["addQuery", "addOrConditi
 const QUERY_CONDITIONS: ReadonlySet<string> = new Set(["where", "orWhere"]);
 /** Run the query, and add a condition first when they are given one. */
 const RUN_CONDITIONS: ReadonlySet<string> = new Set(["query", "_query"]);
+/** Add a condition that compares no value: a record's, and a GlideQuery's (FIX-198). */
+const NULL_CONDITIONS: ReadonlySet<string> = new Set(["addNullQuery", "addNotNullQuery"]);
+const QUERY_NULLS: ReadonlySet<string> = new Set(["whereNull", "whereNotNull", "orWhereNull", "orWhereNotNull"]);
+const isNull = (name: string | undefined): name is string => name !== undefined && (NULL_CONDITIONS.has(name) || QUERY_NULLS.has(name));
 /** Calls that return the condition object of their record. */
 const CONDITION_RESULTS: ReadonlySet<string> = new Set([
   ...FIELD_CONDITIONS,
@@ -194,7 +234,6 @@ const QUIET: ReadonlySet<string> = new Set([
   "setWorkflow",
   "updateMultiple",
 ]);
-const MULTIPLE_CLASSES: ReadonlySet<string> = new Set(["GlideMultipleUpdate", "GlideMultipleDelete"]);
 
 /** Record methods that return a value of the current row. */
 const ROW_VALUES: ReadonlySet<string> = new Set(["getUniqueValue", "getValue", "getDisplayValue", "getElement", "getRecordClassName"]);
@@ -254,12 +293,18 @@ export function conditions(): Conditions {
   const uses: ConditionUse[] = [];
   /** Members read as the function of a `.call`, `.apply` or `Reflect.apply` that a condition was read from. */
   const handled = new Set<AnyNode>();
+  /** Those of a null condition, whose selection is still kept apart. */
+  const handledNull = new Set<AnyNode>();
   const listUses = new Map<Identifier, ListUse>();
   /** Functions that read `arguments`, which hold an element callback's list. */
   const readsArguments = new Set<AnyNode>();
   /** The list or stream a function written in place is an element callback of. */
   const callbackOf = new Map<AnyNode, AnyNode>();
   const rowReads: AnyNode[] = [];
+  /** Records handed on: an argument, a property, a return. */
+  const handedOn: AnyNode[] = [];
+  /** What a function is run on by `.call`, `.apply`, `.bind` or `Reflect.apply`. */
+  const ranOn: Array<AnyNode | undefined> = [];
   /** Calls that select rows by their arguments; undefined: arguments the analyzer does not read. */
   const keyed: Array<{ on: AnyNode | undefined; args: readonly AnyNode[] | undefined }> = [];
   const constructed = new Map<string, AnyNode | undefined>();
@@ -313,7 +358,11 @@ export function conditions(): Conditions {
     const args = given?.some((a) => a === null || a.type === "SpreadElement") ? undefined : (given as readonly AnyNode[] | undefined);
     const typed = on === undefined ? undefined : kinds(on, ctx);
     // `where` of a record that may be another value, as one through an alias of A4S (FIX-089).
-    const other = method !== undefined && QUERY_CONDITIONS.has(method) && on !== undefined && ctx.valueOf(on).some((v) => v.kind !== "GQ" && mayBeOther(v));
+    const other =
+      method !== undefined &&
+      (QUERY_CONDITIONS.has(method) || QUERY_NULLS.has(method)) &&
+      on !== undefined &&
+      ctx.valueOf(on).some((v) => v.kind !== "GQ" && mayBeOther(v));
     const untyped = typed === undefined || typed.has("Unknown") || typed.has("Class") || other;
     const use = { node: args?.[0] ?? node, how: method ?? "a method the analyzer cannot name", on, ...(other ? { other } : {}) };
     if (method === undefined) {
@@ -330,12 +379,18 @@ export function conditions(): Conditions {
       if (args?.length !== 0) uses.push({ ...use, kind: "query", query: args?.[0], direct });
       return;
     }
-    const query = QUERY_CONDITIONS.has(method);
+    const query = QUERY_CONDITIONS.has(method) || QUERY_NULLS.has(method);
     if (query && !untyped && !typed?.has("GQ")) return;
+    if (isNull(method)) {
+      if (args?.length !== 0) uses.push({ ...use, kind: "field", field: args?.[0], op: "=", value: undefined, direct, apart: "null" });
+      return;
+    }
     const loose = RUN_CONDITIONS.has(method) && (other || !typed?.has("GR"));
-    if (loose && (args === undefined || args.length < 3)) return;
+    // On a record handed to a function too (FIX-198); on another object's value, only what may negate.
+    if (loose && !typed?.has("Unknown") && (args === undefined || args.length < 3)) return;
+    const runs = loose ? { runs: true as const } : {};
     if (args === undefined) {
-      uses.push({ ...use, kind: "field", field: undefined, op: undefined, value: undefined, direct: false });
+      uses.push({ ...use, kind: "field", field: undefined, op: undefined, value: undefined, direct: false, loose, ...runs });
       return;
     }
     if (args.length === 0) return;
@@ -346,11 +401,20 @@ export function conditions(): Conditions {
         if (typed?.has("GQ") || (!isFunction(unwrap(only)) && ["GQ", "Class", "Unknown"].some((kind) => inner.has(kind))))
           uses.push({ ...use, kind: "nested", inner: only });
       } else if (method !== "addCondition" && method !== "addOrCondition")
-        uses.push({ ...use, kind: "query", query: only, direct: direct && method === "addQuery" });
+        uses.push({ ...use, kind: "query", query: only, direct: direct && method === "addQuery", ...runs });
       return;
     }
     const read = direct && (method === "addQuery" || query);
-    uses.push({ ...use, kind: "field", field: args[0], op: args.length >= 3 ? args[1] : "=", value: args[args.length >= 3 ? 2 : 1], direct: read, loose });
+    uses.push({
+      ...use,
+      kind: "field",
+      field: args[0],
+      op: args.length >= 3 ? args[1] : "=",
+      value: args[args.length >= 3 ? 2 : 1],
+      direct: read,
+      loose,
+      ...runs,
+    });
   };
   const adds = (name: string | undefined): name is string =>
     name !== undefined && (FIELD_CONDITIONS.has(name) || QUERY_CONDITIONS.has(name) || RUN_CONDITIONS.has(name) || name === "addEncodedQuery");
@@ -361,6 +425,7 @@ export function conditions(): Conditions {
     const object = unwrap(callee.object);
     const name = nameOf(callee, ctx);
     const args = node.arguments as readonly AnyNode[];
+    noteMade(node, ctx);
     const global = globalOf(callee, ctx);
     if (global === "GlideQuery.parse") {
       constructed.set(`new@${node.start}`, args[0]);
@@ -382,6 +447,7 @@ export function conditions(): Conditions {
       const method = target.type === "MemberExpression" ? nameOf(target, ctx) : undefined;
       const on = args[reflected ? 1 : 0];
       const record = on !== undefined && on.type !== "SpreadElement" ? unwrap(on) : undefined;
+      ranOn.push(record);
       const held = record ? kinds(record, ctx) : new Set<string>();
       const spread = args.findIndex((a) => a.type === "SpreadElement");
       const list = args[reflected ? 2 : 1];
@@ -398,6 +464,15 @@ export function conditions(): Conditions {
         note(node, method, record, rest, false, ctx);
         return;
       }
+      if (target.type === "MemberExpression" && isNull(method) && name !== "bind") {
+        handledNull.add(target);
+        note(node, method, record, rest, false, ctx);
+      }
+      // `gr.query.bind(gr)('actve', false)`: what the bound method is called with is not read (FIX-198).
+      if (target.type === "MemberExpression" && method !== undefined && RUN_CONDITIONS.has(method) && (!record || mayBeRecord(record, ctx)))
+        uses.push({ kind: "taken", node, how: method, on: record, runs: true });
+      // `gr.get.call(gr, field, value)` loads the row its condition selects, as `gr.get(field, value)` does.
+      if (method === "get" && name !== "bind" && record && mayBeRecord(record, ctx)) noteGet(node, record, rest, ctx);
       // A selection, or a method the analyzer cannot name, run on a record: `d.get.call(d, id)`, `f.call(gr, …)`.
       if (method !== undefined && KEY_SELECTIONS.has(method)) keyed.push({ on: record, args: undefined });
       else if (method === undefined && record && (held.has("GR") || held.has("GQ")) && !ownFunction(target, ctx)) {
@@ -414,6 +489,7 @@ export function conditions(): Conditions {
       const typed = from.has("GR") || from.has("GQ");
       if (parse || (method === undefined ? typed : adds(method) && !RUN_CONDITIONS.has(method) && mayBeRecord(args[0], ctx)))
         uses.push({ kind: "taken", node, how: method ?? "Reflect.get", on: parse ? undefined : args[0] });
+      else if (isNull(method) && mayBeRecord(args[0], ctx)) uses.push({ kind: "taken", node, how: method, on: args[0], apart: "null" });
       if (method === undefined ? typed : KEY_SELECTIONS.has(method) && mayBeRecord(args[0], ctx)) keyed.push({ on: args[0], args: undefined });
     }
     onRecordCallback(node, name, object, ctx);
@@ -424,14 +500,30 @@ export function conditions(): Conditions {
       rowReads.push(object);
       return;
     }
-    if (name === undefined ? callee.computed : adds(name)) {
+    if (name === undefined ? callee.computed : adds(name) || isNull(name)) {
       const typed = ctx.valueOf(object).every((v) => v.kind === "GR" || v.kind === "GQ");
       note(node, name, object, args, typed, ctx);
     }
     const typed = kinds(object, ctx);
+    if (name === "get") noteGet(node, object, args, ctx);
     const other = typed.has("GR") && (name === undefined || !QUIET.has(name));
     if (args.length > 0 && globalOf(object, ctx) === undefined && (other || (name !== undefined && KEY_SELECTIONS.has(name)))) keyed.push({ on: object, args });
     if (other || (name !== undefined && (ROW_VALUES.has(name) || (QUERY_READS.has(name) && typed.has("GQ"))))) rowReads.push(object);
+  };
+
+  /** `get(field, value)` loads the first row its condition selects (FIX-198); undefined, or a spread: arguments the analyzer cannot see. */
+  const noteGet = (node: AnyNode, on: AnyNode, given: ReadonlyArray<AnyNode | null> | undefined, ctx: WalkContext): void => {
+    const typed = kinds(on, ctx);
+    const args = given?.some((a) => a === null || a.type === "SpreadElement") ? undefined : (given as readonly AnyNode[] | undefined);
+    if ((args && args.length !== 2) || !(typed.has("GR") || typed.has("Unknown"))) return;
+    const [field, value] = args ?? [];
+    uses.push({ kind: "field", node: field ?? node, how: "get", on, field, op: "=", value, direct: false, loose: !typed.has("GR"), apart: "get" });
+  };
+
+  /** A record of a GlideMultiple class made without `new`, or of a class under a name the value model does not type (FIX-198). */
+  const noteMade = (node: AnyNode, ctx: WalkContext): void => {
+    const made = multipleMade(node, ctx);
+    if (made) constructed.set(`new@${node.start}`, made.table);
   };
 
   /**
@@ -520,7 +612,9 @@ export function conditions(): Conditions {
           const method = staticPropertyName(callee);
           if (method !== undefined && TEXT_RESULTS.has(method)) return "read";
           if (method === "push" && callee.object.type === "Identifier") return { into: callee.object, boxed: true };
-          return ctx.valueOf(callee.object).every((v) => v.kind === "GR" || v.kind === "GQ" || v.kind === "Class") ? "read" : "away";
+          return ctx.valueOf(callee.object).every((v) => v.kind === "GR" || v.kind === "GQ" || v.kind === "Class") || multipleRecord(callee.object, ctx)
+            ? "read"
+            : "away";
         }
         case "NewExpression":
           return p.callee !== child && !kinds(p, ctx).has("Unknown") ? "read" : "away";
@@ -558,7 +652,10 @@ export function conditions(): Conditions {
       const plain =
         (parent.type === "VariableDeclarator" && parent.id.type === "Identifier") ||
         (parent.type === "AssignmentExpression" && parent.left.type === "Identifier");
-      if (!plain) rowReads.push(node);
+      if (!plain) {
+        rowReads.push(node);
+        handedOn.push(node);
+      }
       return;
     }
     const grand = ctx.ancestors[ctx.ancestors.length - 2];
@@ -676,12 +773,14 @@ export function conditions(): Conditions {
       uses.push({ kind: "taken", node: node.property, how: name ?? "a member of GlideQuery", on: undefined });
       return;
     }
-    if (name === undefined || handled.has(node) || called || (!adds(name) && !KEY_SELECTIONS.has(name)) || RUN_CONDITIONS.has(name)) return;
+    if (name === undefined || handled.has(node) || called || (!adds(name) && !isNull(name) && !KEY_SELECTIONS.has(name)) || RUN_CONDITIONS.has(name)) return;
     if (valueFlow(node, ctx.ancestors) === undefined || !mayBeRecord(object, ctx)) return;
     // On a value the analyzer cannot type, `where` may be any field: what runs it is read in `onCall`.
-    if (QUERY_CONDITIONS.has(name) && !kinds(object, ctx).has("GQ")) return;
+    if ((QUERY_CONDITIONS.has(name) || QUERY_NULLS.has(name)) && !kinds(object, ctx).has("GQ")) return;
     if (KEY_SELECTIONS.has(name)) keyed.push({ on: object, args: undefined });
-    else uses.push({ kind: "taken", node: node.property, how: name, on: object });
+    if (isNull(name)) {
+      if (!handledNull.has(node)) uses.push({ kind: "taken", node: node.property, how: name, on: object, apart: "null" });
+    } else if (!KEY_SELECTIONS.has(name)) uses.push({ kind: "taken", node: node.property, how: name, on: object });
   };
 
   const onFunction = (node: AnyNode, ctx: WalkContext): void => void inFunction.set(node, ctx.fn.node);
@@ -702,14 +801,21 @@ export function conditions(): Conditions {
       },
       NewExpression(node, ctx) {
         const first = node.arguments[0];
+        noteMade(node, ctx);
         if (kinds(node, ctx).has("Unknown")) return;
         constructed.set(`new@${node.start}`, first);
       },
       MemberExpression: onMember,
       // A tag is called with the template's text: `gr[m]`state!=7`` may add a condition.
       TaggedTemplateExpression(node, ctx) {
+        noteMade(node, ctx);
         const tag = unwrap(node.tag);
-        if (tag.type !== "MemberExpression" || !tag.computed || nameOf(tag, ctx) !== undefined) return;
+        if (tag.type !== "MemberExpression") return;
+        const name = nameOf(tag, ctx);
+        // `gr.query`actve=false`` runs the query with the template's text (FIX-198); the other condition methods are read as members.
+        if (name !== undefined && RUN_CONDITIONS.has(name) && mayBeRecord(tag.object, ctx))
+          uses.push({ kind: "taken", node, how: name, on: tag.object, runs: true });
+        if (!tag.computed || name !== undefined) return;
         const typed = kinds(tag.object, ctx);
         if (typed.has("GR") || typed.has("GQ")) uses.push({ kind: "taken", node, how: "a method the analyzer cannot name", on: tag.object });
       },
@@ -736,12 +842,30 @@ export function conditions(): Conditions {
               ? record
               : FIELD_CONDITIONS.has(name) || name === "addEncodedQuery" || (QUERY_CONDITIONS.has(name) && (from?.has("GQ") ?? false));
           if (parse || condition) uses.push({ kind: "taken", node: property, how: name ?? "a member", on: parse ? undefined : (source ?? undefined) });
+          else if (NULL_CONDITIONS.has(name ?? "") || (QUERY_NULLS.has(name ?? "") && from?.has("GQ")))
+            uses.push({ kind: "taken", node: property, how: name!, on: source ?? undefined, apart: "null" });
         }
       },
     },
   };
 
-  const reader = (ctx: FinishContext, keysOf: (node: AnyNode | undefined) => RecordKeys): ConditionReader => {
+  const reader = (ctx: FinishContext, keysOf: (node: AnyNode | undefined) => RecordKeys, calls: Runs, made: NameSources["made"]): ConditionReader => {
+    const script = scriptWrites(ctx);
+    const lists = heldLists(ctx, script);
+    let followed: ConditionNames | undefined;
+    const follow = (): ConditionNames =>
+      (followed ??= conditionNames(ctx, {
+        calls,
+        held: lists.literal,
+        filled: lists.filled,
+        still: lists.still,
+        script,
+        written: writes,
+        whole,
+        made,
+        ranOn: () => ranOn,
+      }));
+    const noRecord = (on: AnyNode | undefined): boolean => on !== undefined && follow().noRecord(on);
     const bindingOf = (n: Identifier): Binding | undefined => ctx.scopes.resolve(n);
     /** The values written to a variable, when each is an expression the script writes. */
     const written = (binding: Binding): AnyNode[] | undefined => {
@@ -776,71 +900,84 @@ export function conditions(): Conditions {
      * it, or, for a use in a function, before every place the function is used. Otherwise it may be
      * undefined there.
      */
-    const settledIn = new Map<Binding, Map<AnyNode, boolean>>();
     const writtenBefore = (binding: Binding, use: AnyNode): boolean =>
       binding.definitions.some((d) => {
         const block = statementOf.get(d.node);
         if (!block || (d.kind !== "init" && (d.kind !== "assign" || d.operator !== "="))) return false;
         return block.start <= use.start && use.end <= block.end && d.node.end <= use.start && inFunction.get(d.target) === inFunction.get(use);
       });
-    const settled = (binding: Binding, use: AnyNode): boolean => {
-      if (binding.definitions.length > MAX_READ_WRITES) return false;
-      if (binding.definitions.some((d) => d.kind === "function" || d.kind === "param" || d.kind === "class")) return true;
-      if (writtenBefore(binding, use)) return true;
-      const start = inFunction.get(use);
-      if (!start) return false;
-      let held = settledIn.get(binding);
-      if (!held) settledIn.set(binding, (held = new Map()));
-      // Every function from which the use is reached without a write before it, and the one it was
-      // reached from: an answer found in a circle of calls holds for all of them together only.
-      const from = new Map<AnyNode, AnyNode | undefined>([[start, undefined]]);
-      let steps = 0;
-      for (const fn of from.keys()) {
-        const known = fn.type === "Program" ? false : held.get(fn);
-        if (known === true) continue;
-        // A function written in place is used where it is written, a declared one where its name is.
-        const name = fn.type === "FunctionDeclaration" ? fn.id : undefined;
-        const uses = known === false ? undefined : fn.type !== "FunctionDeclaration" ? [fn] : name && bindingOf(name)?.references.filter((id) => id !== name);
-        steps += 1 + (uses?.length ?? 0);
-        const open = (steps > MAX_CALL_STEPS ? undefined : uses)?.filter((id) => !writtenBefore(binding, id)).map((id) => inFunction.get(id));
-        if (!open || open.includes(undefined)) {
-          for (let at: AnyNode | undefined = fn; at; at = from.get(at)) held.set(at, false);
-          return false;
+    const settledBy = (writtenBefore: (binding: Binding, use: AnyNode) => boolean): ((binding: Binding, use: AnyNode) => boolean) => {
+      const settledIn = new Map<Binding, Map<AnyNode, boolean>>();
+      return (binding, use) => {
+        if (binding.definitions.length > MAX_READ_WRITES) return false;
+        if (binding.definitions.some((d) => d.kind === "function" || d.kind === "param" || d.kind === "class")) return true;
+        if (writtenBefore(binding, use)) return true;
+        const start = inFunction.get(use);
+        if (!start) return false;
+        let held = settledIn.get(binding);
+        if (!held) settledIn.set(binding, (held = new Map()));
+        // Every function from which the use is reached without a write before it, and the one it was
+        // reached from: an answer found in a circle of calls holds for all of them together only.
+        const from = new Map<AnyNode, AnyNode | undefined>([[start, undefined]]);
+        let steps = 0;
+        for (const fn of from.keys()) {
+          const known = fn.type === "Program" ? false : held.get(fn);
+          if (known === true) continue;
+          // A function written in place is used where it is written, a declared one where its name is.
+          const name = fn.type === "FunctionDeclaration" ? fn.id : undefined;
+          const uses = known === false ? undefined : fn.type !== "FunctionDeclaration" ? [fn] : name && bindingOf(name)?.references.filter((id) => id !== name);
+          steps += 1 + (uses?.length ?? 0);
+          const open = (steps > MAX_CALL_STEPS ? undefined : uses)?.filter((id) => !writtenBefore(binding, id)).map((id) => inFunction.get(id));
+          if (!open || open.includes(undefined)) {
+            for (let at: AnyNode | undefined = fn; at; at = from.get(at)) held.set(at, false);
+            return false;
+          }
+          for (const next of open) if (!from.has(next!)) from.set(next!, fn);
         }
-        for (const next of open) if (!from.has(next!)) from.set(next!, fn);
-      }
-      for (const fn of from.keys()) held.set(fn, true);
-      return true;
+        for (const fn of from.keys()) held.set(fn, true);
+        return true;
+      };
     };
+    const settled = settledBy(writtenBefore);
 
     /** Whether every variable `expr` takes its value from was written before it is read there. */
-    const certainMemo = new Map<AnyNode, boolean>();
-    const certainIn = new Set<Binding>();
-    const certain = (expr: AnyNode): boolean => {
-      const known = certainMemo.get(expr);
-      if (known !== undefined) return known;
-      const seen = new Set<Binding>();
-      const queue: AnyNode[] = [expr];
-      let answer = true;
-      for (let steps = 0, n = queue.pop(); n && answer; n = queue.pop()) {
-        if (++steps > MAX_SOURCE_STEPS) answer = false;
-        else if (n.type === "Identifier") {
-          const binding = bindingOf(n);
-          if (!binding) answer = n.name !== "undefined";
-          else if (!settled(binding, n)) answer = false;
-          else if (!seen.has(binding) && !certainIn.has(binding)) {
-            seen.add(binding);
-            for (const d of binding.definitions) if (d.value) queue.push(d.value);
-          }
-        } else if (!isFunction(n))
-          for (const { key, node } of childrenOf(n))
-            if (!(n.type === "MemberExpression" && key === "property" && !n.computed) && !(n.type === "Property" && key === "key")) queue.push(node);
-      }
-      // Only an answer found for all of them holds for each.
-      if (answer) for (const binding of seen) certainIn.add(binding);
-      certainMemo.set(expr, answer);
-      return answer;
+    const certainBy = (settled: (binding: Binding, use: AnyNode) => boolean): ((expr: AnyNode) => boolean) => {
+      const certainMemo = new Map<AnyNode, boolean>();
+      const certainIn = new Set<Binding>();
+      return (expr) => {
+        const known = certainMemo.get(expr);
+        if (known !== undefined) return known;
+        const seen = new Set<Binding>();
+        const queue: AnyNode[] = [expr];
+        let answer = true;
+        for (let steps = 0, n = queue.pop(); n && answer; n = queue.pop()) {
+          if (++steps > MAX_SOURCE_STEPS) answer = false;
+          else if (n.type === "Identifier") {
+            const binding = bindingOf(n);
+            if (!binding) answer = n.name !== "undefined";
+            else if (!settled(binding, n)) answer = false;
+            else if (!seen.has(binding) && !certainIn.has(binding)) {
+              seen.add(binding);
+              for (const d of binding.definitions) if (d.value) queue.push(d.value);
+            }
+          } else if (!isFunction(n))
+            for (const { key, node } of childrenOf(n))
+              if (!(n.type === "MemberExpression" && key === "property" && !n.computed) && !(n.type === "Property" && key === "key")) queue.push(node);
+        }
+        // Only an answer found for all of them holds for each.
+        if (answer) for (const binding of seen) certainIn.add(binding);
+        certainMemo.set(expr, answer);
+        return answer;
+      };
     };
+    const certain = certainBy(settled);
+    // For the names of a condition's field, a write on every path counts too (FIX-198).
+    const assignments = assigned(ctx.program);
+    const writes = {
+      ...assignments,
+      before: settledBy((binding, use) => inFunction.get(use) !== undefined && assignments.before(binding, use)),
+    };
+    const whole = certainBy(writes.before);
 
     const merge = <T>(sets: ReadonlyArray<readonly T[] | undefined>): T[] | undefined => {
       const out = new Set<T>();
@@ -880,16 +1017,39 @@ export function conditions(): Conditions {
     });
 
     /** The list or object literal a variable holds, when nothing in the script changes it: an element handed on is text, or the reader does not read it. */
-    const heldLists = new Map<Binding, AnyNode | undefined>();
+    const heldListOf = new Map<Binding, AnyNode | undefined>();
     const heldList = (binding: Binding): AnyNode | undefined => {
-      if (heldLists.has(binding)) return heldLists.get(binding);
+      if (heldListOf.has(binding)) return heldListOf.get(binding);
       const only = binding.definitions.length === 1 ? binding.definitions[0]! : undefined;
       const value = only?.kind === "init" && only.value ? unwrap(only.value) : undefined;
       const literal = value?.type === "ArrayExpression" || value?.type === "ObjectExpression";
       const own = new Set<Identifier>(binding.declarations);
       const plain = literal && binding.references.every((id) => own.has(id) || ["read", "element", "alias", "field"].includes(listUses.get(id)?.kind ?? ""));
-      heldLists.set(binding, plain ? value : undefined);
+      heldListOf.set(binding, plain ? value : undefined);
       return plain ? value : undefined;
+    };
+    type ObjectNode = Extract<AnyNode, { type: "ObjectExpression" }>;
+    const writtenObjects = (expr: AnyNode): readonly ObjectNode[] => {
+      const found = new Set<ObjectNode>();
+      const seen = new Set<AnyNode>();
+      const stack: AnyNode[] = [expr];
+      for (let next = stack.pop(); next && seen.size <= MAX_READ_DEPTH; next = stack.pop()) {
+        const n = unwrap(next);
+        if (seen.has(n)) continue;
+        seen.add(n);
+        if (n.type === "ObjectExpression") {
+          found.add(n);
+          for (const p of n.properties) if (p.type === "SpreadElement") stack.push(p.argument);
+        } else if (n.type === "Identifier") {
+          const binding = bindingOf(n);
+          const value = binding && lists.literal(binding);
+          if (value) stack.push(value);
+        } else if (n.type === "ConditionalExpression") stack.push(n.consequent, n.alternate);
+        else if (n.type === "LogicalExpression") stack.push(n.left, n.right);
+        else if (n.type === "CallExpression" && globalOf(n.callee, ctx) === "Object.assign")
+          for (const arg of n.arguments) if (arg.type !== "SpreadElement") stack.push(arg);
+      }
+      return [...found];
     };
 
     /** What `STATES.CLOSED` holds, for an object literal in a variable that nothing changes. */
@@ -1076,7 +1236,8 @@ export function conditions(): Conditions {
       const { record } = origin(on);
       if (!record) return true;
       const values = ctx.valueOf(record);
-      if (values.some((v) => v.kind === "GR" || v.kind === "GQ" || (v.kind === "Class" && MULTIPLE_CLASSES.has(bare(v.name))))) return true;
+      if (values.some((v) => v.kind === "GR" || v.kind === "GQ" || multipleName(v) !== undefined)) return true;
+      if (multipleRecord(record, ctx)) return true;
       return values.some((v) => v.kind === "Unknown") && keysOf(record) === "unknown";
     };
 
@@ -1086,6 +1247,8 @@ export function conditions(): Conditions {
         const out = new Set(real.flatMap((p) => tablesIn(p, depth + 1)));
         return real.length > 0 && out.size <= MAX_UNION ? [...out] : [null];
       };
+      const multiple = multipleMade(n, ctx);
+      if (multiple) return multiple.text !== undefined ? [multiple.text] : namedTables(multiple.table);
       switch (n.type) {
         case "Identifier": {
           const binding = bindingOf(n);
@@ -1102,7 +1265,6 @@ export function conditions(): Conditions {
           return n.operator === "=" ? tablesIn(n.right, depth + 1) : [null];
         case "NewExpression": {
           const name = globalOf(n.callee, ctx);
-          if (name !== undefined && MULTIPLE_CLASSES.has(name)) return namedTables(n.arguments[0]);
           // Conditions to give to another GlideQuery: on that one's table, which its copies name.
           if (name === "GlideQuery" && n.arguments.length === 0) return [];
           break;
@@ -1179,6 +1341,10 @@ export function conditions(): Conditions {
           for (const key of found === "unknown" ? ["unknown"] : found) put(key, args);
         };
         for (const use of uses) {
+          // Those kept apart are in `keyed`, or compare no value (FIX-198); what is no record's is no condition.
+          if ("apart" in use && use.apart) continue;
+          const narrow = use.kind === "query" || use.kind === "taken" || (use.kind === "field" && (use.op === "=" || use.op === undefined));
+          if ("runs" in use && use.runs && narrow && noRecord(use.on)) continue;
           if (use.kind === "taken") add(use.on, undefined);
           else if (use.kind === "nested") add(use.on, { of: use.inner });
           else if (use.kind === "query") add(use.on, use.query && { args: [use.query] });
@@ -1480,7 +1646,23 @@ export function conditions(): Conditions {
       return start({ selected, follow }) ? distinct(found) : "unknown";
     };
 
-    return { origin, strings, list, query, unseenText, rowsRead, sources };
+    return {
+      origin,
+      strings,
+      list,
+      query,
+      unseenText,
+      rowsRead,
+      sources,
+      names: (expr) => follow().names(expr),
+      records: (expr) => follow().records(expr),
+      noRecord,
+      unset: (n) => follow().unset(n),
+      fieldUnread: (n) => follow().fieldUnread(n),
+      isLocal: (id) => follow().isLocal(id),
+      handedOn: () => handedOn,
+      written: writtenObjects,
+    };
   };
 
   return { rule, uses, reader };

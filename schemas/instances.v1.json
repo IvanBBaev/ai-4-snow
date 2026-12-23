@@ -53,6 +53,14 @@
             ],
             "description": "B-271: the environment's role, as a person declared it (add --env): never verified."
           },
+          "production": {
+            "enum": [
+              "true",
+              "false",
+              "unknown"
+            ],
+            "description": "FIX-158: glide.installation.production as this machine last recorded it for this host: true when the last recorded read or the profile's class record says so (the record keeps it over a later false until a person has confirmed it), false when that read was false, unknown when no read is recorded or the last one could not tell. The instance's own claim, not proof."
+          },
           "ready": {
             "type": "boolean"
           },
@@ -181,7 +189,8 @@
           "ready",
           "default",
           "dataClass",
-          "role"
+          "role",
+          "production"
         ],
         "additionalProperties": false
       }

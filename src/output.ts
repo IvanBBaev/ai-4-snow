@@ -17,6 +17,7 @@ import type { ChangedSince } from "./knowledge/lineage.js";
 import type { NetworkCause } from "./net-errors.js";
 import type { InstanceTime } from "./prelude/clock.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
+import type { ProductionView } from "./production-view.js";
 import type { CaptureContext, LiveIdentity, PlatformMessages, Precondition, ScriptError } from "./protocol.js";
 import type { FailureDetail, Ran } from "./runner.js";
 
@@ -63,6 +64,8 @@ export interface WaivedTarget {
   /** The class and role in force (B-271). */
   dataClass: DataClass;
   role: EnvironmentRole;
+  /** What the instance says of being production (FIX-158). */
+  production: ProductionView;
   ticketWaiver: string;
 }
 
@@ -92,6 +95,8 @@ export interface RunOutput extends VerboseFields, FailureDetail {
     /** The class and role in force (B-271). */
     dataClass: DataClass;
     role: EnvironmentRole;
+    /** What the instance says of being production, as last read (FIX-158). */
+    production: ProductionView;
     rollback: boolean;
     ticketWaiver?: string;
   };
@@ -407,7 +412,7 @@ export interface InstancesOutput {
   v: 1;
   command: "instances";
   ok: true;
-  instances: InstanceSummary[];
+  instances: (InstanceSummary & { production: ProductionView })[];
   /** Profiles readable by other users (POSIX modes, Windows ACLs). */
   warnings?: string[];
 }

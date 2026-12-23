@@ -210,6 +210,7 @@ build/prelude/table-access.js
 build/prelude/table-guard.js
 build/prelude/types.js
 build/prelude/update-set.js
+build/production-view.js
 build/protocol.js
 build/raw-gate.js
 build/reason.js

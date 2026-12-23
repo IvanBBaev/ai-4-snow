@@ -154,6 +154,11 @@ SN_PROTECTED=false
   The class and role in force show as `dataClass` and `role` in `instances`, `doctor`,
   `kb status`, every `target` and the journal's `started` lines, and as `class=` and `role=` in
   `kb`'s tag line.
+- `production` in `instances`, `doctor` and every `target` is what the CLI last recorded of
+  `glide.installation.production` for the instance: `true`, `false`, or `unknown` (no run read it
+  yet, or its value was neither). A `--write` on a `confidential` instance of role `dev`, `test`,
+  `clone` or none declared warns when the run read `glide.email.smtp.active` as `true` or could not
+  read it, since the write may send e-mail to real people; it is never refused for that.
 - A protected instance refuses `run`, `probe`, `discover` and `doctor --online` with exit 3 and
   `{"failure":"protected","needsUserConfirmation":true}` before any request. The message asks
   the agent to get your confirmation, and the ticket, in chat and never names the bypass flag.

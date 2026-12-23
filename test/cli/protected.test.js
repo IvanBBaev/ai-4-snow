@@ -984,6 +984,7 @@ test("a waived protected profile: instances, doctor, the run's target, its histo
     protected: true,
     dataClass: "confidential",
     role: "undeclared",
+    production: "unknown",
     rollback: false,
     ticketWaiver: WAIVER,
   });

@@ -191,7 +191,7 @@ ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
               [--allow RULE[,RULE]] [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
 ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
-ai-4-snow instances              # name, host, protected, dataClass, role, authorisation, ready, default
+ai-4-snow instances              # name, host, protected, dataClass, role, production, authorisation, ready, default
 ai-4-snow doctor [-i <name>]     # setup check (offline); show the user what fails
 ai-4-snow discover -i <name>     # (re)build the knowledge [--resume] [--incremental: changed rows, all code records]; ask first
 ai-4-snow kb status -i <name>    # knowledge folder, buildId, build tag, counts, stale

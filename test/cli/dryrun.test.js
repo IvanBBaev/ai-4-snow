@@ -54,6 +54,7 @@ test("--dry-run contacts nothing and shows target, mode, verdict, a stable hash 
     protected: false,
     dataClass: "confidential",
     role: "undeclared",
+    production: "unknown",
     rollback: false,
   });
   assert.equal(a.analysis.decision, "block");

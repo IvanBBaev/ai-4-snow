@@ -331,6 +331,8 @@ export interface ExecResult extends FailureDetail {
    * judges it in a frame (B-969).
    */
   production?: "true" | "false";
+  /** glide.email.smtp.active as a run that ran read it (B-268's step 6); absent when unknown. Not printed. */
+  smtp?: "true" | "false";
   /** Current update set and application after the run (wrapper meta marker). */
   capture?: CaptureContext;
   /** B-350: the instance's time at the run's start and end (wrapper `before()` and meta marker), with the local clock's skew; never with --raw. */
@@ -831,6 +833,7 @@ async function postScript(
     ...(parsed.build ? { build: parsed.build } : {}),
     ...(parsed.live ? { live: parsed.live } : {}),
     ...(parsed.production ? { production: parsed.production } : {}),
+    ...(parsed.smtp ? { smtp: parsed.smtp } : {}),
     ...(parsed.capture ? { capture: parsed.capture } : {}),
     ...instanceTime,
     ...(page.historyId ? { historyId: page.historyId } : {}),

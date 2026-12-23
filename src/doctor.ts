@@ -59,6 +59,7 @@ import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
 import { LEGACY_CONFIG, LEGACY_DATA } from "./paths.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
+import { productionView, type ProductionView } from "./production-view.js";
 import type { ProbeResult } from "./runner.js";
 import { activeAuthFailure, authFailFile } from "./session.js";
 import { packageVersion } from "./version.js";
@@ -79,6 +80,8 @@ export interface DoctorCheck {
   /** The class and role in force of the profile a profile check is about (B-271). */
   dataClass?: DataClass;
   role?: EnvironmentRole;
+  /** What that profile's instance says of being production, as last read (FIX-158). */
+  production?: ProductionView;
   /** That profile's authorisation record (B-230); absent when it has none and its class needs none. */
   authorisation?: AuthorisationView;
 }
@@ -962,7 +965,7 @@ export function profileCheck(name: string, env: Env, home: string, now: () => nu
   const byDefault = values.SN_DATA_CLASS === undefined && dataClass === "confidential" ? " (SN_DATA_CLASS missing: confidential by default)" : "";
   const classed = `class ${dataClass}${byDefault}, role ${role}`;
   const authorisation = authorisationView(state.policy);
-  const inForce = { ...at, dataClass, role, ...(authorisation ? { authorisation } : {}) };
+  const inForce = { ...at, dataClass, role, production: productionView(home, name, host), ...(authorisation ? { authorisation } : {}) };
   const record = authorisation ? `, ${authorisationText(authorisation)}` : "";
   const detail = `${host}, ${protection}, ${classed}${record}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
   if (missing.length) {

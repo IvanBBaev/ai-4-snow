@@ -184,6 +184,7 @@ import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from ".
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
 import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
 import { attributionTrailer, DEFAULT_MAX_RESULT_KB, hasReasonText, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
+import { productionView, smtpWriteWarning, type ProductionView } from "./production-view.js";
 import { rawProductionRefusal } from "./raw-gate.js";
 import { ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type ScopeLookup, type Target } from "./analyzer/target.js";
 import { suggest } from "./analyzer/suggest.js";
@@ -1727,7 +1728,15 @@ function refuseInsecureTransport(ctx: Context, profile: InstanceProfile): void {
 
 /** Discover and probe on a protected instance whose ticket the profile waived: the waiver, shown in `target` (B-227). */
 function waivedTarget(ctx: Context, profile: InstanceProfile, waiver: string | undefined): { target?: WaivedTarget } {
-  return waiver ? { target: { host: new URL(profile.baseUrl).host, protected: true, ...classFields(classStateOf(ctx, profile)), ticketWaiver: waiver } } : {};
+  if (!waiver) return {};
+  const host = new URL(profile.baseUrl).host;
+  const production = productionView(ctx.home, profile.name, host);
+  return { target: { host, protected: true, ...classFields(classStateOf(ctx, profile)), production, ticketWaiver: waiver } };
+}
+
+/** FIX-158: the target was built before the request; its `production` is what the answer said, or what the command recorded of it. */
+function refreshProduction(ctx: Context, profile: InstanceProfile, output: { target?: { production: ProductionView } }, observed?: ProductionView): void {
+  if (output.target) output.target = { ...output.target, production: productionView(ctx.home, profile.name, new URL(profile.baseUrl).host, observed) };
 }
 
 /** B-271: the class, role and policy in force for the profile (src/flags/add.ts). */
@@ -2209,6 +2218,7 @@ function runTarget(
     es: verdict.target.es,
     protected: profile.protected,
     ...classFields(classStateOf(ctx, profile)),
+    production: productionView(ctx.home, profile.name, new URL(profile.baseUrl).host),
     rollback,
     ...(waiver ? { ticketWaiver: waiver } : {}),
   };
@@ -2327,7 +2337,10 @@ async function probeCapabilities(ctx: Context, profile: InstanceProfile): Promis
   const probed: ProbeOutput = { v: 1, command: "probe", ...result, ...shown, host };
   addClassWarnings(ctx, probed);
   if (exec?.failure === "precondition" && exec.precondition) {
-    if (exec.precondition.kind === "production") keepProduction(ctx, profile, probed, exec.live);
+    if (exec.precondition.kind === "production") {
+      keepProduction(ctx, profile, probed, exec.live);
+      refreshProduction(ctx, profile, probed, "true");
+    }
     // FIX-139: the wrapper refused the compile test before its first line (production): nothing ran, and no flag changes that.
     Object.assign(probed, {
       ok: false,
@@ -2698,11 +2711,12 @@ const COMMANDS: readonly Command[] = [
     handler: (ctx) => {
       const classWarnings: string[] = [];
       const instances = describeInstances(ctx.deps.env).map((instance) => {
-        if (instance.problem) return instance; // counts as confidential, as it counts as protected
+        const production = productionView(ctx.home, instance.name, instance.host);
+        if (instance.problem) return { ...instance, production }; // counts as confidential, as it counts as protected
         const state = classStateOf(ctx, instance);
         classWarnings.push(...state.warnings);
         const authorisation = authorisationView(state.policy);
-        return { ...instance, ...classFields(state), ...(authorisation ? { authorisation } : {}) };
+        return { ...instance, ...classFields(state), production, ...(authorisation ? { authorisation } : {}) };
       });
       const warnings = [
         ...permissionWarnings(
@@ -2928,6 +2942,7 @@ const COMMANDS: readonly Command[] = [
         durationMs: Date.now() - started,
       }));
       const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, ...shown, host: new URL(profile.baseUrl).host };
+      refreshProduction(ctx, profile, discovered, result.precondition?.kind === "production" ? "true" : undefined);
       addClassWarnings(ctx, discovered);
       print(ctx, markUntrusted(discovered, ["excerpt"]));
       return outcome(ctx, result);
@@ -3564,7 +3579,7 @@ const COMMANDS: readonly Command[] = [
       afterRun(ctx, local, "session domain not named", () => {
         domain = runDomain(ctx, profile.name, known, result);
       });
-      const { capped, rollbackLink, followUp, unconfirmed, production: observedProduction, ...answer } = result;
+      const { capped, rollbackLink, followUp, unconfirmed, production: observedProduction, smtp, ...answer } = result;
       const handles =
         writeMode && result.historyId && result.ran !== "no"
           ? resolveHandles({
@@ -3682,6 +3697,20 @@ const COMMANDS: readonly Command[] = [
         raised: atStart.policy.dataClass !== "confidential" && reportedFloors(atStart.record, atStart.record?.marks, host, reported).length > 0,
       });
       if (unrecorded) output.warnings = [...(output.warnings ?? []), unrecorded];
+      // FIX-158: what the run read, over what the target said before it; a run that read nothing (--raw, a lost marker) leaves the record's.
+      if (result.ran !== "no") refreshProduction(ctx, profile, output, observedProduction ?? (result.ran === "yes" && !values.raw ? "unknown" : undefined));
+      else if (refusedAsProduction) refreshProduction(ctx, profile, output, "true");
+      if (writeMode && result.ran !== "no") {
+        // The class after the run counts too: the run may have raised it. A profile that is gone counts as confidential.
+        let now: Pick<ReturnType<typeof classOf>, "dataClass" | "role"> = { dataClass: "confidential", role: atStart.role };
+        try {
+          now = classStateOf(ctx, profile);
+        } catch {
+          // warned of above
+        }
+        const mail = smtpWriteWarning({ dataClass: atStart.dataClass === "confidential" ? "confidential" : now.dataClass, role: now.role }, smtp);
+        if (mail) output.warnings = [...(output.warnings ?? []), mail];
+      }
       if (!values["no-history"] && historyFile) {
         afterRun(ctx, output, "history not written", () => {
           const sweepWarnings: string[] = [];

@@ -179,11 +179,10 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.test) }}
     runs-on: ${{ matrix.os }}
     # Running time: 45 minutes for a macOS leg that runs `check`, as in the full tier and the nightly
-    # (OD-77, E17-Q3: a macOS leg that runs `check` takes 16 to 24 minutes), 25 for
-    # a Windows leg (OD-75, E15-Q14: on 2026-12-16 two 22.13.0 legs ran out of time at 15 with every
-    # test passing so far; CHORE-009 raises it to 35 after a leg was cancelled at 25), 25 for a Linux leg (CHORE-012: a Node 26.x leg was
-    # cancelled at 15 with every test passed, after runs of 8:29 and 13:14), 15 for a macOS `test:unit` leg.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 35 || matrix.os == 'macos-latest' && matrix.script == 'test:unit' && 15 || 25 }}
+    # (OD-77, E17-Q3: a macOS leg that runs `check` takes 16 to 24 minutes), 15 for a macOS `test:unit`
+    # leg, and the nightly's limits for the others, 50 for a Windows leg and 35 for a Linux leg
+    # (CHORE-013): run 50608390610 was cancelled at the 35 and 25 minutes of CHORE-009 and CHORE-012.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 50 || matrix.os == 'macos-latest' && matrix.script == 'test:unit' && 15 || 35 }}
     env:
       DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
     steps:

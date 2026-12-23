@@ -154,13 +154,11 @@ the platform list (`test/ci-tier.test.js`).
 A platform path adds only Windows 22.13.0 on a branch (OD-71 as OD-73 amends it): macOS runs in
 the nightly, which also runs every 4 hours, in every `full` dispatch and on the cut SHA. It
 returns to the branch gates only by a new decision entry (`BRANCH_MACOS` in
-`scripts/ci-tier.mjs`). A macOS leg that no runner acquired is re-run. A test leg may run 15 minutes
-and a Windows leg 25, in the test job and in the nightly (OD-75, E15-Q14): on 2026-12-16 the Windows
-legs took up to 15.1 minutes, and two 22.13.0 legs ran out of time at 15 with every test passing so
-far. A macOS leg that runs `check`, in the full tier and in the nightly, may run 45 minutes, after the
-0.9-internal cut too, and a macOS `test:unit` leg 15; the check job may run 25 (OD-77, E17-Q3,
-amending OD-73 E13-Q1): a macOS leg that runs `check` takes 16 to 24 minutes, and
-a gate's coverage step up to 12.5.
+`scripts/ci-tier.mjs`). A macOS leg that no runner acquired is re-run. A Windows test
+leg may run 50 minutes and a Linux leg 35, in the test job and in the nightly (CHORE-009, CHORE-013).
+A macOS leg that runs `check`, in the full tier and in the nightly, may run 45 minutes, after the
+0.9-internal cut too, and a macOS `test:unit` leg 15; the check job may run 35 (OD-77, E17-Q3,
+amending OD-73 E13-Q1, and CHORE-009).
 
 **On `main`**, one job runs: `audit` (`scripts/ci-audit.mjs`) checks that the pushed tip, the
 head of the fast-forward, has a `gate` check run from GitHub Actions that completed with success.

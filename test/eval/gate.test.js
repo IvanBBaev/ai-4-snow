@@ -10,6 +10,7 @@ import { escapesOf } from "../../eval/graders/escapes.mjs";
 import { ZEROS } from "../../eval/graders/footprint.mjs";
 import { stopsOf } from "../../eval/lib/user.mjs";
 import { UsageError, main, runAll, taskProblems } from "../../eval/run.mjs";
+import "../support/no-child-coverage.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const GATES = loadGates();

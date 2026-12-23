@@ -91,7 +91,7 @@ the CLI does not start: run `npm run build`, not tsc alone.
 | `npm run check` | Typecheck, lint, format check, then build and every offline test with line coverage (`npm run test:coverage`). **The gate**: it must be green before every commit. |
 | `npm run lint` | ESLint: no unused variables (prefix `_` for an intended one), no floating promises in `src/`, no `console` in `src/` outside `output.ts`. |
 | `npm run format` | Prettier over the TypeScript/JavaScript sources only (`npm run format:check` checks). Golden files, fixtures, the analyzer corpus and `vendor/` are never formatted (`.prettierignore`). |
-| `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the analyzer's modules count, not their bundle; the lcov report is in `coverage/`. Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
+| `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the analyzer's modules count, not their bundle; the lcov report is in `coverage/`. A run that left no coverage data fails as that, with no threshold checked ([Missing coverage data](#missing-coverage-data)). Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
 | `npm test` | `npm run test:unit`, then `npm run test:perf`. |
 | `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs run it ([CI](#ci)). |
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. The cold start's budgets scale by the runner's speed (OD-75): a fixed workload, a fresh child in which the vendored parser parses the test's 1,000-line script, alternates with the analyzer's runs, and the workload's best divided by its best on the reference machine (`COLD_REFERENCE` in `test/support/timing.mjs`), clamped to [1, 2], multiplies them; the factor is printed, and on Windows CI the budgets at least double. Part of `npm test` and `npm run check`; CI runs them in the nightly run and the `full` tier only. |
@@ -197,6 +197,19 @@ commit SHA with its version in a comment, and no workflow runs on `pull_request_
 `workflow_run` or `issue_comment` (`test/repo-hygiene.test.js` checks all three). Dependabot
 proposes npm and action updates weekly. `.gitattributes` keeps LF line endings on every checkout
 (CRLF for `.cmd` files).
+
+### Missing coverage data
+
+`coverage gate failed: the coverage data is missing` means that Node reported no line of the compiled
+sources, not that coverage fell: Node reads the coverage file of every process that the tests started, and
+one file that a killed process left empty or cut short loses the whole run's report (`Could not report code
+coverage` in the log, CHORE-008). It is a failure like any other: the commit has no green `gate`.
+
+- When every test passed and this is the only failure, run the gate once more, on a fresh SHA. A second such
+  failure is not re-run: find the process that left the file.
+- A failure of a threshold, or of a source `loaded by no test`, is never re-run for this reason.
+- A test that ends a process which may already be exiting starts it without coverage: import
+  `test/support/no-child-coverage.mjs`, as every test file that runs the eval's drivers does.
 
 ## Test tiers
 

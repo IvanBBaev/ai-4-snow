@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { loadTasks } from "../../eval/run.mjs";
+import "../support/no-child-coverage.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const AT_ONCE = 4;

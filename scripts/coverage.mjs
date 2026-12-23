@@ -4,10 +4,11 @@
 // sources (build/**/*.js, one file per src/**/*.ts). Exits 1 when a test fails, when coverage is
 // below a threshold, or when a source file is loaded by no test (Node only sees loaded modules).
 // The analyzer's bundle is not counted, as its modules are (FIX-160, scripts/coverage-lines.mjs).
+// A run that left no coverage data fails as that, not as a threshold (CHORE-008): no data is never coverage that passed.
 // It also prints the slowest test files (FIX-209), which do not fail it.
 // Spawned without a shell, so the glob and the reporter paths need no quoting on any OS.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { lineCounts } from "./coverage-lines.mjs";
 
@@ -62,20 +63,27 @@ if (times.length === 0) console.log("  no file times were recorded");
 const built = readdirSync("build", { recursive: true })
   .map((name) => `build/${String(name).split(path.sep).join("/")}`)
   .filter((name) => name.endsWith(".js"));
-const { covered, total, unloaded } = lineCounts(readFileSync(LCOV, "utf8"), built);
+const { covered, total, unloaded } = lineCounts(existsSync(LCOV) ? readFileSync(LCOV, "utf8") : "", built);
+// The bundle's lines are not in the total, so a report that holds only them is missing data too.
+if (total.found === 0) {
+  console.error(
+    `\ncoverage gate failed: the coverage data is missing. ${LCOV} has no line of a compiled source, so no threshold was checked.\n` +
+      '  Node\'s own reason, if it gave one, is above ("Could not report code coverage"). What to do: CONTRIBUTING.md, "Missing coverage data".',
+  );
+  process.exit(run.status || 1);
+}
 const failures = unloaded.map((file) => `${file}: loaded by no test`);
-const pct = ({ found, hit }) => (found === 0 ? 100 : (hit / found) * 100);
 const rows = [
   [`src/ overall (${covered.size} files)`, total, OVERALL_LINES],
   ...Object.entries(FILE_LINES).map(([file, min]) => [file, covered.get(file), min]),
 ];
 console.log("\nline coverage of the compiled sources (B-102 thresholds):");
 for (const [label, counts, min] of rows) {
-  if (!counts) {
+  if (!counts || counts.found === 0) {
     failures.push(`${label}: no coverage data`);
     continue;
   }
-  const value = pct(counts);
+  const value = (counts.hit / counts.found) * 100;
   console.log(`  ${value >= min ? "ok  " : "FAIL"} ${value.toFixed(2).padStart(6)} % (min ${min} %)  ${label}`);
   if (value < min) failures.push(`${label}: lines ${value.toFixed(2)} % < ${min} %`);
 }

@@ -1,5 +1,6 @@
-// The shared parts of the never list's CLI tests (test/cli/never-list*.test.js): one form of each rule, the profiles
+// The shared parts of the never list's CLI tests (test/cli/never-*.test.js): one form of each rule, the profiles
 // and what each test runs and asserts.
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -90,3 +91,63 @@ export async function refusedTwice(rule, argv, script, profile, at) {
 
 /** A Rhino-only line the parser refuses. */
 export const RHINO = "for each (var kgfix in [1]) {}\n";
+
+/** A record of the table inserted, and a field of one updated: literal and through an alias. */
+export const insertOf = (table) => [
+  `var r = new GlideRecord('${table}');\nr.initialize();\nr.insert();\nreturn 1;`,
+  `var t = '${table}';\nvar r = new global.GlideRecord(t);\nr.initialize();\nr.insert();\nreturn 1;`,
+];
+export const updateOf = (table, field) => [
+  `var r = new GlideRecord('${table}');\nif (r.get('abc')) {\n  r.setValue('${field}', 'x');\n  r.update();\n}\nreturn 1;`,
+  `var t = '${table}';\nvar f = '${field}';\nvar r = new global.GlideRecord(t);\nif (r.get('abc')) {\n  r.setValue(f, 'x');\n  r.update();\n}\nreturn 1;`,
+];
+
+/**
+ * One test per entry, `{ what: [rule, scripts] }`: each script is refused on every profile with every flag
+ * combination and a comment, by the text scan, a preview, `check` and `--raw`, and nothing is sent.
+ */
+export function refusedEverywhere(entries) {
+  for (const [what, [rule, scripts]] of Object.entries(entries)) {
+    test(`${what} (${rule}), literal and aliased: refused on every profile with every flag combination, nothing sent (B-946)`, async () => {
+      for (const script of scripts) {
+        const others = othersOf(script);
+        const allow = others.length ? ["--allow", others.join(",")] : [];
+        const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
+        for (const [name, profile] of Object.entries(PROFILES)) {
+          const write = ["--write", "--reason", "x"];
+          for (const [flags, text] of [
+            [[], script],
+            [write, script],
+            [["--force"], script],
+            [[...write, ...allow], comment + script],
+            [[...write, "--force", ...allow], comment + script],
+            // --allow-heavy is a usage error on a protected profile.
+            profile.protected ? [[...TICKET, "--write", "--force", ...allow], comment + script] : [[...write, "--allow-heavy", ...allow], script],
+          ]) {
+            const at = `${what} on ${name}: ${flags.join(" ")}\n${text}`;
+            // The strongest consent again with --approve and the run's own hash.
+            if (flags.includes("--force") && flags.includes("--write")) await refusedTwice(rule, ["run", ...flags], text, profile, at);
+            else assertRefused(rule, await cli(["run", ...flags], text, profile), at);
+          }
+        }
+        // A script that does not parse: only the text scan judges it, and --force --write would send it.
+        await refusedTwice(rule, ["run", "--write", "--reason", "x", "--force", ...allow], RHINO + script, PROFILES.unprotected, `the scan: ${script}`);
+        // A preview says the same; --raw posts no wrapper, so the script returns nothing.
+        for (const argv of [
+          ["run", "--dry-run", "--write", "--reason", "x", "--force", ...allow],
+          ["check", "--write", "--reason", "x", "--force", ...allow],
+        ]) {
+          const { exit, json, instance } = await cli(argv, script);
+          const at = `${argv.join(" ")}\n${script}`;
+          assert.deepEqual([exit, argv[0] === "check" ? json.decision : json.analysis.decision, instance.calls], [3, "block", []], at);
+          assert.equal(json.analysis.findings.find((f) => f.rule === rule)?.never, true, at);
+          assert.equal(json.analysis.neverList.version, 10, at);
+          assert.match(json.next, /in the instance's UI; no script does/, at);
+          assert.equal(json.approveHash, undefined, at);
+        }
+        const raw = script.replace(/return (.*);$/, (_, value) => (value === "1" ? "" : `gs.info(${value});`));
+        await refusedTwice(rule, ["run", "--raw", "--force", ...allow], raw, PROFILES.unprotected, `--raw: ${raw}`);
+      }
+    });
+  }
+}

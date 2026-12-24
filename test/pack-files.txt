@@ -163,6 +163,7 @@ build/story/commands/status.js
 build/story/commands/stop.js
 build/story/commands/verify.js
 build/story/data/capture-names.v1.json
+build/story/data/kinds.v1.json
 build/story/data/refusals.v1.json
 build/story/engine/apply.js
 build/story/engine/check.js

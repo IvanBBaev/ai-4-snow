@@ -100,10 +100,15 @@ function decision(data, session) {
  * The events this driver passes over. Copilot documents none for `--output-format json`: these are the session events that
  * the Copilot SDK documents for its runtime at 1.0.127 (docs/features/streaming-events.md) and those that the CLI's changelog
  * adds to this output (`session.start`, read, `session.resume`, `session.model_change`, `session.warning`); its final `result`
- * record and `session.usage_checkpoint` are read for the usage. A skill that the agent invoked (`skill.invoked`, trigger `agent-invoked`) is passed over too: its tool use
- * is read from `tool.execution_start`, and the event holds the skill's text. Every other event that this driver does not read
- * is `unread` (FIX-218), among them a skill invoked otherwise, an external tool, a question to the user, a plan to approve and
- * a task's summary (`session.task_complete`, the agent's own words), which may hold a tool use, a prompt or a message.
+ * record and `session.usage_checkpoint` are read for the usage. The types from `assistant.idle` on (FIX-311) are those that public
+ * `-p` streams of the CLI 1.0.116 and 1.0.121 hold and the SDK's generated typings document (npm `@github/copilot-sdk` 1.0.34,
+ * dist/generated/session-events.d.ts), but for `session.skills_loaded`: neither fixture holds it, and it comes from FIX-311's
+ * specification and the typings. They are notices, and a message's or a tool call's parts, which `assistant.message` and
+ * `tool.execution_start` give whole. A skill that the agent invoked (`skill.invoked`, trigger `agent-invoked`) is passed over
+ * too: its tool use is read from `tool.execution_start`, and the event holds the skill's text. Every other event that this
+ * driver does not read is `unread` (FIX-218), among them a skill invoked otherwise, an external tool, a question to the user,
+ * a plan to approve and a task's summary (`session.task_complete`, the agent's own words), which may hold a tool use, a
+ * prompt or a message.
  */
 const PASSED_OVER = new Set([
   ...["session.error", "session.idle", "session.title_changed", "session.session_limits_changed", "session.shutdown"],
@@ -114,7 +119,18 @@ const PASSED_OVER = new Set([
   ...["assistant.turn_end", "tool.shell_output", "tool.execution_progress", "tool.execution_complete", "system.message"],
   ...["subagent.started", "subagent.completed", "subagent.failed", "subagent.selected", "subagent.deselected"],
   ...["command.queued", "command.completed"],
+  ...["assistant.idle", "assistant.message_start", "assistant.tool_call_delta", "instruction.update", "model.call_finished", "commands.changed"],
+  ...["session.info", "session.tools_updated", "session.background_tasks_changed", "session.indexed_search", "session.skills_loaded"],
+  "session.mcp_server_tools_loaded",
 ]);
+
+/**
+ * Known types that this driver never reads (FIX-311): the first two are in public `-p` streams and not in those typings; the
+ * third, from FIX-311's specification, is in neither fixture, and the typings document it as a deprecated snapshot of a shell's
+ * output, whose tool use is read from `tool.execution_start`. Each is logged as an
+ * `unread` that lost nothing (`lost` is empty), so it changes no check and no cost. No other type belongs here.
+ */
+const KNOWN_UNREAD = new Set(["model.call_start", "model.call_final_result", "tool.execution_partial_result"]);
 
 /**
  * A turn's usage from its final `result` record (FIX-268). Copilot CLI's `-p` JSON output reports a turn's premium requests
@@ -191,6 +207,7 @@ export function parseLine(message, session) {
     case "skill.invoked":
       return data.trigger === "agent-invoked" ? [] : [unreadOf(message.type)];
     default:
+      if (KNOWN_UNREAD.has(message.type)) return [{ ...unreadOf(message.type), lost: [] }];
       return PASSED_OVER.has(message.type) ? [] : [unreadOf(message.type)];
   }
 }

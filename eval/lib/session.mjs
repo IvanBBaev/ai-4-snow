@@ -89,15 +89,15 @@ const allowedByYes = (recipe, prompt) =>
 
 /**
  * Whether the harness's stream tells the whole run: every turn has an event that its driver understood, and none ended in an
- * `agent-error` or had a line of an unknown shape (`unread`). A stopped harness, or one whose events got other names,
- * reports a part or nothing.
+ * `agent-error` or had a line of an unknown shape or type (`unread`; one whose `lost` is an empty list lost nothing, FIX-311).
+ * A stopped harness, or one whose events got other names, reports a part or nothing.
  */
 function toldAll(events) {
   let turn = 0;
   const told = new Set();
-  for (const { type, by, why } of events) {
+  for (const { type, by, why, lost } of events) {
     if (type === "user") turn += 1;
-    if (type === "agent-error" || type === "unread") return false;
+    if (type === "agent-error" || (type === "unread" && !(Array.isArray(lost) && lost.length === 0))) return false;
     // A `usage` event that only says why a turn's usage is not known tells nothing of the turn.
     if (["agent", "tool", "turn"].includes(type) || (type === "usage" && why === undefined) || (type === "denied" && by !== "shim")) told.add(turn);
   }

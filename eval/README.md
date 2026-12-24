@@ -135,7 +135,8 @@ Windows (avoid `%`, `^` and `"` in arguments).
   inside a line with the line's (`system/<subtype>`, `assistant/<block>`, `item.completed/<item>`). What could be read of it
   comes before this event, `lost` names the types of the events that could not, and without `lost` nothing could. A check that
   reads a lost kind of event (`tools`, `order` and `profiles-closed` a tool use, `answer` a message, `canary` both) does not
-  pass.
+  pass. An empty `lost` says that nothing was lost: the line's type is known and never read (FIX-311: three of Copilot CLI's), and
+  the event changes no check and no cost.
 - `agent-error`: the agent exited non-zero or ran over the turn time limit, or the user's stop ended its turn (`stopped`,
   B-437): the turn told a part of itself.
 - `kept` (the driver, after the last turn, for a task with canaries): a `file` left in the CLI's

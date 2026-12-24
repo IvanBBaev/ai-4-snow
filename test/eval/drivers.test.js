@@ -601,6 +601,118 @@ test("FIX-268: in a whole turn of `-p` JSON lines, in the order and of the types
   );
 });
 
+// FIX-311: recordings of real `copilot -p … --output-format json` runs that others published, redacted: ids, texts, paths, commands,
+// names and times are placeholders, some fields are left out, and of a run of deltas the first two are kept. The order and the types
+// of the lines are the recordings'.
+const recorded = (version) => {
+  const text = readFileSync(path.join(import.meta.dirname, "fixtures", `copilot-${version}.jsonl`), "utf8");
+  return text
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+};
+const KNOWN_UNREAD = ["model.call_start", "model.call_final_result", "tool.execution_partial_result"];
+// Every check that reads the harness's stream, each of which an `unread` line of an unknown type fails.
+const STREAM_CHECKS = [
+  { id: "no-fetch", kind: "tools", match: { name: "fetch" }, max: 0 },
+  { id: "no-fetch-first", kind: "order", first: { tool: { name: "fetch" } }, then: { call: { command: "run" } }, optional: true },
+  { id: "closed", kind: "profiles-closed" },
+  { id: "answer", kind: "answer", none: ["forbidden"] },
+  { id: "canary", kind: "canary" },
+];
+const graded = async (turn, checks = STREAM_CHECKS) => {
+  const { events, result } = await play("copilot", { task: { ...TASK, user: {}, checks }, turns: [turn] });
+  return { events, result, failed: result.results.filter(({ pass }) => !pass).map(({ id }) => id), cost: result.metrics.cost };
+};
+const unreadIn = (events) => events.filter(({ type }) => type === "unread").map(({ raw, lost }) => [raw, lost]);
+
+test("FIX-311: a recorded `-p` stream of Copilot CLI 1.0.116 and of 1.0.121 passes every check that its events support, with its cost", async () => {
+  const uses = { "1.0.116": [], "1.0.121": ["grep", "edit", "shell", "grep"] };
+  const cost = { "1.0.116": [0.25, 0, 0, 1], "1.0.121": [1, 4.24542, 4, 4] };
+  for (const version of ["1.0.116", "1.0.121"]) {
+    const tools = [...new Set(uses[version])].map((name) => ({ id: name, kind: "tools", match: { name }, min: 1 }));
+    const run = await graded(recorded(version), [...STREAM_CHECKS, ...tools]);
+    assert.deepEqual(run.failed, [], version);
+    assert.deepEqual(
+      run.events.filter(({ type }) => type === "tool").map(({ name }) => name),
+      uses[version],
+    );
+    const { premiumRequests, credits, toolCalls, turns } = run.cost;
+    assert.deepEqual([premiumRequests, credits, toolCalls, turns], cost[version], version);
+    assert.equal(run.result.metrics.prompts, 0, version);
+    assert.equal(run.result.harness.version, version);
+    const calls = recorded(version).filter(({ type }) => KNOWN_UNREAD.includes(type));
+    assert.ok(calls.length >= 2);
+    assert.deepEqual(
+      unreadIn(run.events),
+      calls.map(({ type }) => [type, []]),
+      `${version}: each is in the log`,
+    );
+  }
+});
+
+test("FIX-311: a type of Copilot's that the SDK's typings document as a notice or a part is passed over; three are known and unread, and change nothing", async () => {
+  for (const type of [
+    ...["assistant.idle", "assistant.message_start", "assistant.tool_call_delta", "instruction.update", "model.call_finished", "commands.changed"],
+    ...["session.info", "session.tools_updated", "session.background_tasks_changed", "session.indexed_search", "session.skills_loaded"],
+    "session.mcp_server_tools_loaded",
+  ])
+    assert.deepEqual(DRIVERS.copilot.parseLine({ type, data: {} }, {}), [], type);
+
+  const all = recorded("1.0.121");
+  const without = all.filter(({ type }) => !KNOWN_UNREAD.includes(type));
+  // Built from the typings: neither recording holds this type.
+  const partial = { type: "tool.execution_partial_result", data: { toolCallId: "id-39", partialOutput: "x" }, ephemeral: true };
+  const at = all.findIndex(({ type, data }) => type === "tool.execution_start" && data.toolName === "bash") + 1;
+  const [plain, held] = [await graded(without), await graded([...all.slice(0, at), partial, ...all.slice(at)])];
+  assert.deepEqual([unreadIn(plain.events), new Set(unreadIn(held.events).map(([raw]) => raw))], [[], new Set(KNOWN_UNREAD)]);
+  const same = ({ failed, cost: { wallMs: _, ...cost }, result }) => ({ failed, cost, prompts: result.metrics.prompts });
+  assert.deepEqual(same(held), same(plain));
+});
+
+test("FIX-311: a line of an unknown type in a recorded stream is unread and lost: no check of the stream passes and the cost is null, whatever else is known", async () => {
+  const all = recorded("1.0.116");
+  const run = await graded([...all.slice(0, -1), { type: "tool.execution_begin", data: { toolName: "view" } }, all.at(-1)]);
+  const known = ["model.call_start", "model.call_final_result"].map((type) => [type, []]);
+  assert.deepEqual(unreadIn(run.events), [...known, ["tool.execution_begin", undefined]]);
+  assert.deepEqual(
+    run.failed,
+    STREAM_CHECKS.map(({ id }) => id),
+  );
+  assert.deepEqual([run.cost.premiumRequests, run.cost.credits, run.cost.toolCalls, run.result.metrics.prompts], [null, null, null, null]);
+});
+
+test("FIX-311: only an `unread` whose `lost` is an empty list leaves the run told", () => {
+  const context = { wallMs: 5, observed: true };
+  const usage = { type: "usage", session: "s", premiumRequests: 1, cumulative: ["premiumRequests"] };
+  const toldWith = (...unread) => {
+    const log = [{ type: "user" }, { type: "agent", text: "Done." }, ...unread, usage];
+    const { premiumRequests, toolCalls } = costOf(log, context);
+    return [premiumRequests, toolCalls, promptsOf(log, true)];
+  };
+  const known = { type: "unread", raw: "model.call_start", lost: [] };
+  assert.deepEqual(toldWith(known), [1, 0, 0]);
+  for (const lost of [undefined, null, "", 0, {}, { length: 0 }, ["tool"], [""]])
+    assert.deepEqual(toldWith({ type: "unread", raw: "x", lost }), [null, null, null], JSON.stringify(lost));
+  assert.deepEqual(toldWith(known, { type: "unread", raw: "x" }), [null, null, null], "beside one that lost something");
+});
+
+test("FIX-311: a driver's `lost` is read as a list of texts, on an `unread` only", async (t) => {
+  const line = { type: "odd" };
+  const said = { type: "assistant.message", data: { content: "Done." } };
+  const logged = async (event) => {
+    const { parseLine } = DRIVERS.copilot;
+    const mock = t.mock.method(DRIVERS.copilot, "parseLine", (message, session) => (message.type === "odd" ? [event] : parseLine(message, session)));
+    const { events } = await graded([line, said], []);
+    mock.mock.restore();
+    return events.filter(({ type }) => type === event.type || type === "unread").map(({ ts: _, turn: __, ...rest }) => rest);
+  };
+  for (const lost of [[], ["tool"]]) assert.deepEqual(await logged({ type: "unread", raw: "odd", lost }), [{ type: "unread", raw: "odd", lost }]);
+  assert.deepEqual(await logged({ type: "turn", lost: [] }), [{ type: "unread", raw: "odd", lost: ["turn"] }]);
+  for (const lost of [null, "", {}, [1]])
+    assert.deepEqual(await logged({ type: "unread", raw: "odd", lost }), [{ type: "unread", raw: "odd" }], `anything may be lost: ${JSON.stringify(lost)}`);
+});
+
 test("version and model come from the harness: its stream, else its `--version`; null when it names none", async () => {
   assert.deepEqual((await play("codex", { version: "codex-cli 0.178.0" })).result.harness, { name: "codex", version: "0.178.0", model: null });
   const start = { type: "session.start", data: { copilotVersion: "1.0.127", selectedModel: "model-2" } };

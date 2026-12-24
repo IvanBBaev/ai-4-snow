@@ -4,3 +4,8 @@ acorn — vendor/acorn/
   Version: see vendor/acorn/VERSION
   Licence: MIT, full text in vendor/acorn/LICENSE
   Source: https://github.com/acornjs/acorn
+
+Copilot CLI recordings — test/eval/fixtures/ (test data in the repository, not in the npm package)
+  Licence: MIT, sources, copyright lines and full text in test/eval/fixtures/LICENSES.md
+  Sources: https://github.com/marcusrbrown/opencode-copilot-delegate
+           https://github.com/jpiaggio/agents-vs-playbooks-pilot

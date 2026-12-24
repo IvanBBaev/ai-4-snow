@@ -225,15 +225,21 @@ export function jsonLine(line) {
 
 const TEXT_FIELDS = new Set(["type", "text", "name", "input", "path", "raw", "by", "answer", "version", "model", "session"]);
 
-/** Whether the graders and the cost unit can read an event: its texts are texts, and the rest are numbers. */
+/**
+ * Whether the graders and the cost unit can read an event: its texts are texts, an `unread`'s `lost` is a list of texts (FIX-311),
+ * and the rest are numbers.
+ */
 const readable = (event) =>
-  Object.entries(event).every(
-    ([key, value]) => key === "cumulative" || value === undefined || value === null || typeof value === (TEXT_FIELDS.has(key) ? "string" : "number"),
+  Object.entries(event).every(([key, value]) =>
+    key === "lost" && event.type === "unread"
+      ? Array.isArray(value) && value.every((type) => typeof type === "string")
+      : key === "cumulative" || value === undefined || value === null || typeof value === (TEXT_FIELDS.has(key) ? "string" : "number"),
   );
 
 /**
  * The events of one line of the harness. Where its shape is not what the vendor documents, an `unread` event follows those
- * that can be read; `lost` names the types of the others, and is absent when the driver could not tell them.
+ * that can be read; `lost` names the types of the others, and is absent when the driver could not tell them, or when one of
+ * them is itself an `unread`: what that one lost is not known.
  */
 function eventsOf(driver, value, session) {
   const unread = { type: "unread", ...(typeof value.type === "string" ? { raw: value.type } : {}) };
@@ -244,7 +250,8 @@ function eventsOf(driver, value, session) {
     return [unread];
   }
   const lost = events.filter((event) => !readable(event)).map(({ type }) => type);
-  return lost.length ? [...events.filter(readable), { ...unread, lost }] : events;
+  if (lost.length === 0) return events;
+  return [...events.filter(readable), lost.includes("unread") ? unread : { ...unread, lost }];
 }
 
 /** `folder` below the run's folder, made if it is missing. A link on the way, which could lead to the user's, is refused before anything is made behind it. */

@@ -235,3 +235,10 @@ test("a run with a failed test leaves no data for records; off the floor leg not
   assert.equal(passed.file, true);
   assert.deepEqual(parseMeasured(passed.said).files[PLAIN], { lines: 99, branches: 95 });
 });
+
+test("the committed floors were measured on the floor version and hold every safety module B-130 names", () => {
+  const floors = readFloors(root);
+  assert.ok(onFloorLeg(nodeFloor(root), floors.node, "linux"), floors.node);
+  assert.equal(readFileSync(path.join(root, FLOORS_FILE), "utf8"), formatFloors(floors));
+  for (const file of SAFETY_MODULES) assert.ok(floors.files[file], file);
+});

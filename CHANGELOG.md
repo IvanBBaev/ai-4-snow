@@ -2926,6 +2926,14 @@ EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback
   or straight after `new`, or where any function is run through `.call`, `.apply` or `.bind` or by a
   computed name other than one string literal. The list is now version 4, so an `approveHash` issued
   before no longer matches a write (FIX-114).
+- On a knowledge build whose `fields.tsv` is gone or cannot be read, though its `meta.json` counts field
+  rows, or whose lookup of a table's fields fails, a write of any table is `WRITE-CODE` (tier X), refused without
+  `--allow WRITE-CODE`; its message says that the fields could not be read and names `discover`, and
+  a file that cannot be read is now a warning of `check`, `run` and the dry run, as a missing one is.
+  A folder, a pipe or a link to a device in its place counts as one that cannot be read; a pipe there
+  held a script that looks a field up for good.
+  Before, a write of a table whose script field only the knowledge names went with `--write` alone.
+  Reads, a build whose file reads and an instance without knowledge are judged as before (FIX-255).
 - A write of `ecc_queue` or `ecc_agent*`, and the MID probe helper `JavascriptProbe`, are
   `EXEC-REMOTE-MID` (tier X), and `GlideUpdateManager2.saveRecord` is `WRITE-UPDATESET-ADD` (tier
   X); all were W. Table writes get the rule of their named group, each X: `WRITE-SECURITY-TABLE`,

@@ -133,6 +133,8 @@ export interface AnalyzerKnowledge {
   build: string;
   /** Why the knowledge is stale (the B-312 detail); absent while it is current. */
   stale?: string;
+  /** The build's fields.tsv is gone or cannot be read though its meta counts rows: no table can be told free of a script field (FIX-255). */
+  fieldsUnread?: true;
 }
 
 /** The rules this module reports, for the policy's rule catalogue. */

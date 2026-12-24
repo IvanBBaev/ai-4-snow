@@ -1379,6 +1379,29 @@ test("a table whose knowledge has a script field is WRITE-CODE (X), current or s
   assert.deepEqual([order.decision, order.findings.some((f) => f.rule === "WRITE-CODE")], ["warn", false]);
 });
 
+// FIX-255: knowledge that cannot give a table's fields cannot clear the table of a script field.
+test("a write is WRITE-CODE where the build's fields are unread or their lookup throws; a read is judged as before", () => {
+  const insert = (table) => `var r = new GlideRecord('${table}');\nr.initialize();\nr.setValue('sys_id', 'x');\nr.insert();`;
+  const read = "var r = new GlideRecord('x_acme_wo_rule');\nr.setLimit(1);\nr.query();\nreturn r.next();";
+  const throwing = Object.assign(Object.create(knowledge.schema), {
+    fields: () => {
+      throw new Error("EIO");
+    },
+  });
+  const judged = (script, extra, write = true) =>
+    judgeScript(script, { flags: flags(write ? { write: true, reason: "r" } : {}), context: { protected: false }, knowledge: { ...knowledge, ...extra } });
+  for (const extra of [{ fieldsUnread: true }, { schema: throwing }]) {
+    for (const table of ["x_acme_wo_rule", "x_acme_wo_order", "X_ACME_WO_ORDER"]) {
+      const verdict = judged(insert(table), extra);
+      const code = verdict.findings.filter((f) => f.rule === "WRITE-CODE");
+      assert.deepEqual([verdict.decision, code.map((f) => [f.action, f.table])], ["block", [["block", table]]]);
+      assert.match(code[0].message, /could not be read\. Ask the user whether to rebuild it with ai-4-snow discover\.$/);
+    }
+    assert.deepEqual(judged(read, extra, false).findings, judged(read, {}, false).findings);
+  }
+  assert.equal(judged(insert("x_acme_wo_order"), {}).decision, "warn");
+});
+
 // B-253: the wrapper checks every name the knowledge does not list, whatever the policy did with the finding.
 test("every flagged name is asserted with its did-you-mean, current or stale, warned, forced or suppressed; never with --raw", () => {
   const read = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";

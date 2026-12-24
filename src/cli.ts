@@ -1160,13 +1160,15 @@ type SchemaKnowledge = AnalyzerKnowledge & { schema: Schema };
  * judgeScript with the instance's knowledge, released as soon as the verdict is in. Of a build
  * without tables.tsv (`gone`, FIX-033) every table reads as unknown. A script that reads is judged
  * without that claim. One that writes, or is sent with --write, is judged with it, so the damage
- * never lets through a write that the knowledge refuses.
+ * never lets through a write that the knowledge refuses. Of a build whose fields cannot be read
+ * (`fieldsUnread`, FIX-255) no table is known to have no script field, so each write is WRITE-CODE.
  */
 function judgeWith(
-  knowledge: SchemaKnowledge | undefined,
-  { gone, write }: { gone: readonly string[]; write: boolean },
+  usable: SchemaKnowledge | undefined,
+  { gone, fieldsUnread, write }: Pick<ResolvedBuild, "gone" | "fieldsUnread"> & { write: boolean },
   judge: (knowledge: AnalyzerKnowledge | undefined) => Verdict,
 ): Verdict {
+  const knowledge = usable && fieldsUnread ? { ...usable, fieldsUnread } : usable;
   try {
     if (knowledge && !write && gone.includes("tables")) {
       // Assigned, not defined: judgeScript reads the schema through a Proxy, which must be free to answer its own function.
@@ -2511,7 +2513,7 @@ const COMMANDS: readonly Command[] = [
       const notices = [...resolved.warnings];
       const target = judgeTarget(ctx, name, host, resolved, READ_ONLY);
       const usable = name && host ? analyzerKnowledge(ctx, name, host, resolved.known, notices, READ_ONLY) : undefined;
-      const verdict = judgeWith(usable, { gone: resolved.gone, write: Boolean(ctx.values.write) }, (knowledge) =>
+      const verdict = judgeWith(usable, { ...resolved, write: Boolean(ctx.values.write) }, (knowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(ctx.values.raw),
@@ -3366,7 +3368,7 @@ const COMMANDS: readonly Command[] = [
       const host = new URL(profile.baseUrl).host;
       const target = judgeTarget(ctx, profile.name, host, resolved);
       const usable = analyzerKnowledge(ctx, profile.name, host, known, notices);
-      const verdict = judgeWith(usable, { gone: resolved.gone, write: policyFlags.write }, (schemaKnowledge) =>
+      const verdict = judgeWith(usable, { ...resolved, write: policyFlags.write }, (schemaKnowledge) =>
         judgeScript(script, {
           target,
           raw: Boolean(values.raw),

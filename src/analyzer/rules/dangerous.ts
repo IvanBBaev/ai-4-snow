@@ -34,6 +34,7 @@ import {
   serverGlobal,
   stripGlobal,
   tableEffects,
+  type ScriptFieldAnswer,
   unnamedMemberEffects,
   type EffectMatch,
   type TableEntry,
@@ -86,8 +87,8 @@ export interface DangerousRuleOptions {
    * `x_scope.X` names that are neither platform globals nor in the catalogue.
    */
   isScriptInclude?: (name: string) => boolean;
-  /** True when the knowledge gives a table a field of a script type: a code table, WRITE-CODE (B-259). */
-  hasScriptField?: (table: string) => boolean;
+  /** Whether the knowledge gives a table a field of a script type, or cannot say: a code table, WRITE-CODE (B-259, FIX-255). */
+  hasScriptField?: (table: string) => ScriptFieldAnswer;
 }
 
 // ---------------------------------------------------------------------------------------

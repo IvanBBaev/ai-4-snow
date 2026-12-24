@@ -13,7 +13,7 @@
 import type { AnyNode, CallExpression, MemberExpression } from "../../../vendor/acorn/acorn.mjs";
 import type { Schema } from "../../knowledge/schema.js";
 import { calledMember, staticPropertyName } from "../ast.js";
-import { isScriptType } from "../api.js";
+import { isScriptType, type ScriptFieldAnswer } from "../api.js";
 import { parseEncodedQuery } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
 import { TABLE_HELPER } from "../helper-runs.js";
@@ -762,14 +762,15 @@ export interface KnowledgeHooks {
   isScriptInclude?: (name: string) => boolean;
   /** Follows `path` from `table` through reference fields (fields.tsv). */
   walkPath?: (table: string, path: readonly string[]) => DotWalk | undefined;
-  /** True when the table has a field of a script type (fields.tsv `internal_type`), its own or inherited: a code table (B-259). */
-  hasScriptField?: (table: string) => boolean;
+  /** Whether the table has a field of a script type (fields.tsv `internal_type`), its own or inherited: a code table (B-259). */
+  hasScriptField?: (table: string) => ScriptFieldAnswer;
 }
 
 /**
  * The hooks of the knowledge build the CLI hands to the analyzer (B-315). A lookup that throws
  * answers "unknown", so the rule skips the check. Stale knowledge gives only the hierarchy: a
- * script include or a field added since discover must not turn into a finding.
+ * script include or a field added since discover must not turn into a finding. Only a table's
+ * script field fails closed: where its fields cannot be read, the answer is "unread" (FIX-255).
  */
 export function knowledgeHooks(knowledge: AnalyzerKnowledge): KnowledgeHooks {
   const schema = knowledge.schema as KnowledgeSchema &
@@ -786,7 +787,8 @@ export function knowledgeHooks(knowledge: AnalyzerKnowledge): KnowledgeHooks {
   };
   const hooks: KnowledgeHooks = { parentOf: (table) => safe(() => schema.table(table)?.parent) || undefined };
   // A script field only raises a write to WRITE-CODE (tier X), so stale knowledge counts too (B-259).
-  hooks.hasScriptField = (table) => safe(() => schema.fields(table).some((field) => isScriptType(field.type))) === true;
+  hooks.hasScriptField = (table) =>
+    knowledge.fieldsUnread ? "unread" : (safe(() => schema.fields(table).some((field) => isScriptType(field.type))) ?? "unread");
   if (knowledge.stale) return hooks;
   const names = typeof schema.scriptIncludeNames === "function" ? safe(() => schema.scriptIncludeNames!()) : undefined;
   if (names) hooks.isScriptInclude = (name) => names.has(name) || names.has(`global.${name}`);

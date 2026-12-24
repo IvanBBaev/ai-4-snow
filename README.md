@@ -712,7 +712,9 @@ do not stop the run; they come back in `analysis`.
   or `ecc_agent*` and the MID probe helper `JavascriptProbe`) and `WRITE-CODE`: a table with a
   script field (by `internal_type` in the instance's knowledge, stale or not), else one of a fixed
   list (`sys_script*`, `sys_ui_action`, `sys_ui_policy*`, `sys_choice`, `sp_widget` and their known
-  child tables, …), outside `sys_*` too. Code stays X until B-266.
+  child tables, …), outside `sys_*` too. Where the knowledge build's fields cannot be read
+  (`fields.tsv` gone or unreadable), a write of any table is `WRITE-CODE` too, and its message names
+  `discover` (FIX-255). Code stays X until B-266.
   Every other `sys_*` table stays `WRITE-SECURITY-TABLE`. `GlideUpdateManager2.saveRecord`, which
   puts a record into the current update set, is `WRITE-UPDATESET-ADD` (X); `WRITE-UPDATESET` (W)
   stays the notice that a write may be captured in the current update set.
@@ -1105,7 +1107,8 @@ do not stop the run; they come back in `analysis`.
   against; without knowledge the KB rules report only fields written as labels. A build that
   cannot be used (another host, a clone, a `meta.json` that is gone or does not read), or that lacks a
   file the checks read, is a warning of `check`, `run` and the dry run that names it and the reason;
-  a missing file skips only the checks that need it (FIX-033).
+  a missing file skips only the checks that need it (FIX-033). A `fields.tsv` that is there but
+  cannot be read is such a warning too, and without the fields every table write is `WRITE-CODE` (FIX-255).
 - Correctness and performance (`CORR-*`, `PERF-*`, read tier): mistakes that fail at run time
   block with `resolve: "fix"` (an undeclared name that is a typo of a declared one,
   `current`/`g_form` in a background script, `next()` without `query()`, `getAggregate` without

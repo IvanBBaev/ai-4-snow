@@ -2737,6 +2737,15 @@ Further limits:
 
 - Platform behaviour in the effect catalogue marked `verified: false` (for example parts of the
   update-set capture list) comes from experience and is checked on a live instance by B-219.
+- A table is known as a code table by the knowledge's script fields (`WRITE-CODE`, B-259) only as far
+  as the build can be read. Where its `fields.tsv` is gone or cannot be read though its `meta.json`
+  counts field rows, or the lookup of a table's fields fails, a write of any table is `WRITE-CODE`,
+  refused without its `--allow` (FIX-255). Only the fixed list and the catalogue's groups hold where
+  no knowledge is used: an instance without any, and a build `check` and `run` warn that they did not
+  use (another host, a clone, a `meta.json` or a `tables.tsv` that cannot be read). On a build without
+  `tables.tsv` a write is refused for its unknown table instead, which `--force`, stale knowledge or a
+  guard of the table can lift. A `fields.tsv` that is there but short is not noticed (FIX-257).
+  When a warning names a build that is not whole or was not used, run `discover` again before any write.
 - Knowledge-backed rules (unknown tables and fields, choice values; B-315) judge against the
   knowledge build bound to the run and drop to info when it is stale, except a certain finding,
   which write mode refuses whatever the knowledge's state (`--write`, or a write or tier-X

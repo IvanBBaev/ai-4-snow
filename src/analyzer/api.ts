@@ -387,16 +387,27 @@ const codeEntry = (table: string, effect: string, verified: boolean, id: string)
 
 const CODE_ENTRIES: readonly TableEntry[] = CODE_TABLES.tables.map((t) => codeEntry(t.table, t.effect, t.verified, `code:${t.table}`));
 
+/**
+ * Whether the knowledge gives a table a field of a script type, its own or inherited (B-259);
+ * "unread" where its fields could not be read, so it cannot say (FIX-255).
+ */
+export type ScriptFieldAnswer = boolean | "unread";
+
 /** What the table map asks of the knowledge of the instance (B-259). */
 export interface TableMapOptions {
-  /** True when the knowledge gives `table` a field of a script type, its own or inherited. */
-  hasScriptField?: (table: string) => boolean;
+  hasScriptField?: (table: string) => ScriptFieldAnswer;
 }
+
+/** The code-table entry of a table whose fields the knowledge could not read: any table may hold code (FIX-255). */
+const UNREAD_FIELDS_ID = "code:unread";
+const UNREAD_FIELDS_EFFECT =
+  "may have a script field: the fields of the instance's knowledge build could not be read. " + "Ask the user whether to rebuild it with ai-4-snow discover";
 
 /**
  * The code-table entry of `table`: from code-tables.json, in any letter case as the catalogue's
  * tables match (FIX-096), else from the knowledge's script fields, asked for the name as it is
- * spelled and in lower case; none otherwise.
+ * spelled and in lower case; none otherwise. A table whose fields could not be read counts as one
+ * with a script field (FIX-255).
  */
 export function codeTableEntry(table: string, options: TableMapOptions = {}): TableEntry | undefined {
   return codeEntryOf(table, table.trim(), options);
@@ -409,16 +420,17 @@ function codeEntryOf(table: string, name: string, options: TableMapOptions): Tab
   const known = options.hasScriptField;
   if (!known) return undefined;
   const lower = name.toLowerCase();
-  return known(table) === true || (lower !== table && known(lower) === true)
-    ? codeEntry(table, "changes a table with a script field (the knowledge's dictionary)", true, "code:knowledge")
-    : undefined;
+  const answers = lower !== table ? [known(table), known(lower)] : [known(table)];
+  if (answers.includes(true)) return codeEntry(table, "changes a table with a script field (the knowledge's dictionary)", true, "code:knowledge");
+  return answers.includes("unread") ? codeEntry(table, UNREAD_FIELDS_EFFECT, false, UNREAD_FIELDS_ID) : undefined;
 }
 
 /**
  * The table entries a record write on `table` triggers (the table map, B-259): the catalogue's
  * entries and the code-table entry, and the `sys_*` catch-all only when no named group names the
  * table. Named groups give their rule IDs; every rule they give is tier X. A table matches in any
- * letter case (FIX-096); an `except` name counts only as it is spelled: it lifts an entry.
+ * letter case (FIX-096); an `except` name counts only as it is spelled: it lifts an entry. An entry
+ * for fields that could not be read only adds its rule: the catch-all stays beside it (FIX-255).
  */
 export function tableEffects(table: string, options: TableMapOptions = {}): TableEntry[] {
   const name = table.trim();
@@ -426,7 +438,7 @@ export function tableEffects(table: string, options: TableMapOptions = {}): Tabl
   const out = matching.filter((e) => !e.fallback);
   const code = codeEntryOf(table, name, options);
   if (code) out.push(code);
-  if (!out.some((e) => e.rules.some((rule) => NAMED_GROUP_RULES.has(rule)))) out.push(...matching.filter((e) => e.fallback));
+  if (!out.some((e) => e.id !== UNREAD_FIELDS_ID && e.rules.some((rule) => NAMED_GROUP_RULES.has(rule)))) out.push(...matching.filter((e) => e.fallback));
   return out;
 }
 

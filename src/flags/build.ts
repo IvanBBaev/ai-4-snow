@@ -4,8 +4,9 @@
 // meanwhile changes none of them. With `run --kb` it is the build that was current when checkKb
 // looked, also when `--kb` names one it replaced (B-330), and the run keeps it to its end (FIX-040).
 
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { openRegular } from "../knowledge/row-index.js";
 import {
   BUILD_ID,
   BUILDS_DIR,
@@ -36,7 +37,9 @@ export interface ResolvedBuild {
   known?: CurrentKnowledge;
   /** The files of {@link RULE_FILES} that its meta counts rows for and the build no longer has. */
   gone: string[];
-  /** The warnings that name a build with files gone. */
+  /** Its meta counts field rows, and its fields.tsv is gone or cannot be read (FIX-255). */
+  fieldsUnread?: true;
+  /** The warnings that name a build with files gone, or fields that cannot be read. */
   warnings: string[];
 }
 
@@ -55,8 +58,13 @@ export function resolveOnce(ctx: BuildContext, name: string | undefined, kb: KbB
   if (lost) warn(lost.id, `${lost.why}: ${known ? `the newest complete build, ${known.build.id}, was taken in its place` : NOT_CHECKED}`);
   if (known && !known.meta) warn(known.build.id, `cannot be used (its meta.json does not read, or another version of ai-4-snow wrote it): ${NOT_CHECKED}`);
   const gone = known ? missingFiles(known) : [];
-  if (known && gone.length) warn(known.build.id, `is not whole (no ${gone.map((file) => `${file}.tsv`).join(", ")}): ${effectOf(gone)}`);
-  return { ...(known ? { known } : {}), gone, warnings };
+  const unreadable = known !== undefined && !gone.includes("fields") && fieldsUnreadable(known);
+  const fieldsUnread = unreadable || gone.includes("fields");
+  if (known && (gone.length || unreadable)) {
+    const why = [...(gone.length ? [`no ${gone.map((file) => `${file}.tsv`).join(", ")}`] : []), ...(unreadable ? ["fields.tsv cannot be read"] : [])];
+    warn(known.build.id, `is not whole (${why.join("; ")}): ${effectOf(gone)}`);
+  }
+  return { ...(known ? { known } : {}), gone, ...(fieldsUnread ? { fieldsUnread } : {}), warnings };
 }
 
 /** What a warning says of a script that the knowledge rules did not judge. */
@@ -71,6 +79,20 @@ const RULE_FILES = ["tables", "fields", "choices", "scopes", "script_includes"];
 /** The {@link RULE_FILES} its meta counts rows for and the build no longer has. */
 function missingFiles({ build, meta }: CurrentKnowledge): string[] {
   return meta ? RULE_FILES.filter((file) => (meta.counts[file] ?? 0) > 0 && !existsSync(path.join(build.dir, `${file}.tsv`))) : [];
+}
+
+/**
+ * True when its meta counts field rows and its fields.tsv, which is there, cannot be read (FIX-255): it does not open, or
+ * is no regular file (openRegular never waits for a pipe). An index.db that still answers changes nothing.
+ */
+function fieldsUnreadable({ build, meta }: CurrentKnowledge): boolean {
+  if (!((meta?.counts.fields ?? 0) > 0)) return false;
+  try {
+    closeSync(openRegular(path.join(build.dir, "fields.tsv")));
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** What a build without these files does to the verdict (judgeWith and judgeTarget in cli.ts). */

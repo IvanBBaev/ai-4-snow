@@ -3,10 +3,14 @@
 // the knowledge rules could not use is a warning that names it, never a silent skip.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveOnce } from "../../build/flags/build.js";
 import { LIVE_FILE, STALE_FILE } from "../../build/knowledge/identity.js";
 import { LINEAGE_FILE } from "../../build/knowledge/lineage.js";
+import { RowIndex } from "../../build/knowledge/row-index.js";
 import { BUILDS_DIR, CURRENT_FILE, knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { assertSchema } from "../support/schema.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -37,7 +41,7 @@ function setup(extracted = kb()) {
   const write = (what, at, host = HOST) => writeKnowledge("dev", host, what, 1, home, { now: () => new Date(at) }).buildId;
   const build = write(extracted, FIXED_NOW - DAY);
   const root = knowledgeDir("dev", home);
-  return { env, write, build, root, dir: (id) => path.join(root, BUILDS_DIR, id) };
+  return { env, home, write, build, root, dir: (id) => path.join(root, BUILDS_DIR, id) };
 }
 
 /** An instance on `tag`; `during` runs once, when the first request of the run arrives. */
@@ -169,9 +173,168 @@ for (const [file, effect, read, write] of [
       assert.deepEqual(kbRules(judged.json), write, args.join(" "));
     }
     const sent = await runCli(["run", "-", "-i", "dev", "--dry-run", ...REASON], { env: ctx.env, stdin: WRITE });
-    assert.equal(sent.exit, write.length ? 3 : 0, "an unknown name refuses the write, as on a whole build");
+    // Without the fields no table is known to have no script field, so the write is WRITE-CODE (FIX-255).
+    assert.equal(sent.exit, write.length || file === "fields" ? 3 : 0, "an unknown name, or fields that cannot be read, refuse the write");
   });
 }
+
+// FIX-255: x_acme_wo_rule has a script field that only the knowledge names; x_acme_wo_order has none.
+const RULE_TABLE = "x_acme_wo_rule";
+const ORDER_TABLE = "x_acme_wo_order";
+const insertOf = (table) => `var r = new GlideRecord('${table}');\nr.initialize();\nr.setValue('sys_id', 'x');\nr.insert();\n`;
+const readOf = (table) => `var r = new GlideRecord('${table}');\nr.setLimit(1);\nr.query();\nreturn r.getRowCount();\n`;
+const codeOf = (json) => json.analysis.findings.filter((f) => f.rule === "WRITE-CODE").map((f) => [f.table, f.action, f.unlock]);
+const refusedCode = (table) => [[table, "block", "--allow WRITE-CODE"]];
+const UNREAD_FIELDS = /may have a script field: the fields of the instance's knowledge build could not be read\. .*ai-4-snow discover/;
+const fieldsFile = (ctx) => path.join(ctx.dir(ctx.build), "fields.tsv");
+const BIN = fileURLToPath(new URL("../../build/bin.js", import.meta.url));
+/**
+ * Puts a pipe in the place of `file`, then checks a read and a write in a process of their own with a time limit: a
+ * read that waits for the pipe's writer blocks its whole process, where no test timeout ends it.
+ */
+function pipeAt(ctx, file) {
+  rmSync(file);
+  execFileSync("mkfifo", [file]);
+  for (const args of [[readOf(RULE_TABLE)], [insertOf(RULE_TABLE), ...REASON]]) {
+    const [input, ...flags] = args;
+    const child = spawnSync(process.execPath, [BIN, "check", "-", "-i", "dev", ...flags], { env: ctx.env, input, timeout: 20_000, killSignal: "SIGKILL" });
+    assert.equal(child.error, undefined, `check waits for ${path.basename(file)}`);
+  }
+}
+/** index.db could answer for a file that cannot be read: each such case runs with it and without it. */
+const UNREAD = [
+  ["gone", "no fields.tsv", (ctx) => rmSync(fieldsFile(ctx))],
+  ["a folder in its place", "fields.tsv cannot be read", (ctx) => (rmSync(fieldsFile(ctx)), mkdirSync(fieldsFile(ctx)))],
+  ...(process.platform === "win32"
+    ? []
+    : [
+        ["a pipe in its place", "fields.tsv cannot be read", (ctx) => pipeAt(ctx, fieldsFile(ctx))],
+        ["a link to a device", "fields.tsv cannot be read", (ctx) => (rmSync(fieldsFile(ctx)), symlinkSync("/dev/null", fieldsFile(ctx)))],
+      ]),
+  // Windows and root read a file of any mode.
+  ...(process.platform === "win32" || process.getuid?.() === 0
+    ? []
+    : [
+        ["closed", "fields.tsv cannot be read", (ctx) => chmodSync(fieldsFile(ctx), 0)],
+        [
+          "closed, without index.db",
+          "fields.tsv cannot be read",
+          (ctx) => (chmodSync(fieldsFile(ctx), 0), rmSync(path.join(ctx.dir(ctx.build), "index.db"), { force: true })),
+        ],
+      ]),
+];
+
+test("a build with its fields.tsv: only the table with a script field is WRITE-CODE, and its message is the dictionary's", async () => {
+  const ctx = setup();
+  const code = await judge(ctx, insertOf(RULE_TABLE), ...REASON);
+  assert.equal(code.exit, 3);
+  assert.deepEqual(codeOf(code.json), refusedCode(RULE_TABLE));
+  assert.match(code.json.analysis.findings.find((f) => f.rule === "WRITE-CODE").message, /changes a table with a script field \(the knowledge's dictionary\)/);
+  const data = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+  assert.deepEqual([data.exit, codeOf(data.json), data.json.warnings], [0, [], undefined]);
+});
+
+for (const [name, why, damage] of UNREAD) {
+  test(`fields.tsv ${name}: a write of any table is WRITE-CODE for check and run, nothing is sent, and a read keeps its verdict (FIX-255)`, async () => {
+    const ctx = setup();
+    const whole = await judge(ctx, readOf(RULE_TABLE));
+    damage(ctx);
+    const warning = `knowledge build ${ctx.build} of instance "dev" is not whole (${why}): ${SKIPPED}. Ask the user whether to rebuild it: ai-4-snow discover -i dev`;
+    for (const table of [RULE_TABLE, ORDER_TABLE]) {
+      const script = insertOf(table);
+      const checked = await judge(ctx, script, ...REASON);
+      assert.equal(checked.exit, 3, table);
+      assertSchema(checked.json, 3);
+      assert.deepEqual(checked.json.warnings, [warning]);
+      assert.deepEqual(codeOf(checked.json), refusedCode(table));
+      assert.match(checked.json.analysis.findings.find((f) => f.rule === "WRITE-CODE").message, UNREAD_FIELDS);
+      // Without --write too: the analyzer finds the write.
+      assert.deepEqual(codeOf((await judge(ctx, script)).json), refusedCode(table));
+
+      const fake = instance(OLD_TAG);
+      const ran = await runCli(["run", "-", "-i", "dev", ...REASON], { env: ctx.env, stdin: script, fetchImpl: fake.fetchImpl });
+      assert.deepEqual([ran.exit, ran.json.failure, fake.calls.length], [3, "blocked", 0], table);
+      assert.deepEqual(codeOf(ran.json), refusedCode(table));
+      // --force is no approval of it; its own --allow is.
+      assert.equal((await judge(ctx, script, ...REASON, "--force")).exit, 3);
+      assert.equal((await judge(ctx, script, ...REASON, "--allow", "WRITE-CODE")).exit, 0);
+    }
+    const read = await judge(ctx, readOf(RULE_TABLE));
+    assert.deepEqual(
+      [read.exit, read.json.decision, read.json.mode, read.json.analysis.findings],
+      [0, whole.json.decision, "read", whole.json.analysis.findings],
+    );
+    assert.deepEqual(read.json.warnings, [warning]);
+    const sent = await runCli(["run", "-", "-i", "dev"], { env: ctx.env, stdin: readOf(RULE_TABLE), fetchImpl: instance(OLD_TAG).fetchImpl });
+    assert.equal(sent.exit, 0);
+  });
+}
+
+test(
+  "a pipe in the place of a row index: check does not wait for it and reads the rows from the TSV (FIX-255)",
+  { skip: process.platform === "win32" },
+  async () => {
+    const ctx = setup();
+    const at = (name) => path.join(ctx.dir(ctx.build), name);
+    rmSync(at("index.db"), { force: true });
+    pipeAt(ctx, at("fields.idx.json"));
+    assert.deepEqual(codeOf((await judge(ctx, insertOf(RULE_TABLE), ...REASON)).json), refusedCode(RULE_TABLE));
+    assert.deepEqual(codeOf((await judge(ctx, insertOf(ORDER_TABLE), ...REASON)).json), []);
+  },
+);
+
+test("RowIndex refuses a TSV that is no regular file, also one put there after it was opened (FIX-255)", { skip: process.platform === "win32" }, () => {
+  const ctx = setup();
+  const dir = ctx.dir(ctx.build);
+  const index = RowIndex.open(dir, "fields", false);
+  assert.ok(index.rows(RULE_TABLE).length > 0);
+  rmSync(fieldsFile(ctx));
+  symlinkSync("/dev/null", fieldsFile(ctx));
+  for (const read of [() => index.rows(RULE_TABLE), () => RowIndex.open(dir, "fields", false)]) assert.throws(read, /fields\.tsv is not a regular file/);
+  rmSync(fieldsFile(ctx));
+  assert.equal(RowIndex.open(dir, "fields", false), undefined);
+});
+
+test("a build whose meta counts no field rows does not miss its fields.tsv, gone or unreadable: only its meta.json is named (FIX-255)", async () => {
+  for (const damage of [(file) => rmSync(file), (file) => (rmSync(file), mkdirSync(file))]) {
+    const ctx = setup();
+    const meta = path.join(ctx.dir(ctx.build), "meta.json");
+    const stored = JSON.parse(readFileSync(meta, "utf8"));
+    writeFileSync(meta, JSON.stringify({ ...stored, counts: { ...stored.counts, fields: 0 } }));
+    damage(fieldsFile(ctx));
+    const { exit, json } = await judge(ctx, insertOf(RULE_TABLE), ...REASON);
+    assert.deepEqual([exit, codeOf(json), json.warnings.length], [0, [], 1]);
+    assert.match(json.warnings[0], /cannot be used \(its meta\.json does not read/);
+    // The store takes such a meta for none; resolveOnce itself goes by the count too.
+    const build = { id: ctx.build, dir: ctx.dir(ctx.build) };
+    const resolved = (fields) => resolveOnce({ home: ctx.home }, "dev", { build, meta: { ...stored, counts: { ...stored.counts, fields } } });
+    assert.deepEqual([resolved(0).fieldsUnread, resolved(1).fieldsUnread], [undefined, true]);
+  }
+});
+
+test("run --kb on a build without fields.tsv, and stale knowledge without it: the write is WRITE-CODE as well (FIX-255)", async () => {
+  const ctx = damaged("fields");
+  const args = ["run", "-", "-i", "dev", "--dry-run", ...REASON];
+  const kbRun = await runCli([...args, "--kb", ctx.build], { env: ctx.env, stdin: insertOf(RULE_TABLE) });
+  assert.deepEqual([kbRun.exit, codeOf(kbRun.json)], [3, refusedCode(RULE_TABLE)]);
+  writeFileSync(
+    path.join(ctx.root, LIVE_FILE),
+    JSON.stringify({ format: 1, at: new Date(FIXED_NOW).toISOString(), host: HOST, build: NEW_TAG, instanceName: "dev1", instanceId: "id-1" }),
+  );
+  const stale = await runCli(args, { env: ctx.env, stdin: insertOf(RULE_TABLE) });
+  assert.equal(stale.json.analysis.knowledge.stale, true);
+  assert.deepEqual([stale.exit, codeOf(stale.json)], [3, refusedCode(RULE_TABLE)]);
+});
+
+test("no fields to miss: an instance without knowledge, and a build of another host, keep the write's verdict (FIX-255)", async () => {
+  const env = testEnv();
+  writeInstance(env, "dev");
+  assert.deepEqual(codeOf((await judge({ env }, insertOf(RULE_TABLE), ...REASON)).json), []);
+  const other = setup();
+  const moved = other.write(kb(), FIXED_NOW, "dev2.service-now.com");
+  rmSync(path.join(other.dir(moved), "fields.tsv"));
+  assert.deepEqual(codeOf((await judge(other, insertOf(RULE_TABLE), ...REASON)).json), []);
+});
 
 test("a build without script_includes.tsv is named, and its names are unknown, not missing", async () => {
   const ctx = damaged("script_includes", knowledgeFixture("acme-dev"));

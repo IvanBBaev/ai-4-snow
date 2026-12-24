@@ -1185,6 +1185,13 @@
             "type": "string"
           }
         },
+        "allowed": {
+          "type": "array",
+          "description": "What --allow unlocked (B-273): a tier-X rule, or RULE:table for a heavy read on a protected instance.",
+          "items": {
+            "type": "string"
+          }
+        },
         "refused": {
           "type": "array",
           "items": {

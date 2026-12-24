@@ -4,6 +4,8 @@
 // ServiceNow domains also needs SN_CUSTOM_DOMAIN=true (written by `add --custom-domain`).
 // SN_TICKET_WAIVER="<who, why>" lifts the ticket a protected instance needs (OD-11, B-227); only
 // a person writes it into the file: no flag, command or environment variable sets it.
+// SN_PERF_ALLOW=<table>:<field>[,…] names custom fields a person says are indexed, so that the
+// heavy-read rules count a filter on them as selective (B-273); only a person writes it, as the waiver.
 // SN_DATA_CLASS=synthetic|internal|confidential is the data class (OD-19, OD-31; src/policy.ts):
 // parsed fail-closed, `confidential` with a warning when missing.
 // SN_ENVIRONMENT=dev|test|uat|staging|clone is the environment's role (OD-31 C13, B-271), and
@@ -45,6 +47,8 @@ export interface InstanceProfile {
   protected: boolean;
   /** SN_TICKET_WAIVER, one line: who waived the ticket a protected instance needs, and why. */
   ticketWaiver?: string;
+  /** SN_PERF_ALLOW, lower case: `table:field` pairs a person says are indexed (B-273). */
+  perfAllow?: string[];
   /** SN_DATA_CLASS; `confidential` when the profile has none (OD-19, OD-31). */
   dataClass: DataClass;
   /** Set when SN_DATA_CLASS is missing: the class counts as `confidential` (B-271 shows it). */
@@ -189,6 +193,26 @@ function customDomainFlag(values: Record<string, string>): boolean {
 /** SN_TICKET_WAIVER as one line of at most 120 characters (like --reason); absent when empty. */
 export function ticketWaiverOf(values: Record<string, string>): string | undefined {
   return sanitiseReason(values.SN_TICKET_WAIVER ?? "") || undefined;
+}
+
+const PERF_ALLOW = /^[a-z0-9_]{1,80}:[a-z0-9_]{1,80}$/;
+
+/**
+ * SN_PERF_ALLOW (B-273), fail-closed like SN_PROTECTED: `table:field` pairs, comma-separated (any case, an inline
+ * "# comment" stripped), or nothing without the key. An entry of another form is refused, never skipped.
+ */
+export function parsePerfAllow(raw: string | undefined, file: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const pairs = raw
+    .replace(/\s+#.*$/, "")
+    .replace(/^#.*$/, "")
+    .split(",")
+    .map((pair) => pair.trim().toLowerCase());
+  if (pairs.every((pair) => PERF_ALLOW.test(pair))) return [...new Set(pairs)];
+  throw new ConfigError(
+    `${file}: SN_PERF_ALLOW must be table:field pairs separated by commas, not "${raw}"`,
+    "the user fixes the line in their own editor, or removes it",
+  );
 }
 
 export function parseEnvFile(text: string): Record<string, string> {
@@ -346,6 +370,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
   if (missing.length) throw new ConfigError(`${file} is missing ${missing.join(", ")}`);
   const ticketWaiver = ticketWaiverOf(values);
   const writes = parseWrites(values.SN_WRITES, file);
+  const perfAllow = parsePerfAllow(values.SN_PERF_ALLOW, file);
   return {
     name,
     baseUrl: normalizeBaseUrl(values.SN_INSTANCE ?? "", { customDomain: customDomainFlag(values) }),
@@ -353,6 +378,7 @@ export function loadInstance(name: string, env: Env = process.env): InstanceProf
     password: values.SN_PASSWORD ?? "",
     protected: isProtected,
     ...(ticketWaiver ? { ticketWaiver } : {}),
+    ...(perfAllow ? { perfAllow } : {}),
     dataClass,
     ...(warning ? { dataClassWarning: warning } : {}),
     role: parseRole(values.SN_ENVIRONMENT, file),
@@ -378,6 +404,7 @@ export function describeInstances(env: Env = process.env): InstanceSummary[] {
       dataClass = parseDataClass(values.SN_DATA_CLASS, file).dataClass;
       role = parseRole(values.SN_ENVIRONMENT, file);
       parseWrites(values.SN_WRITES, file);
+      parsePerfAllow(values.SN_PERF_ALLOW, file);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       values = parseEnvFile(readFileSync(file, "utf8"));
@@ -416,7 +443,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 /**
  * A value `add` writes into a profile is one plain line: a line break in it would add a key of
- * its own, such as SN_PROTECTED or the SN_TICKET_WAIVER only a person may write (B-227).
+ * its own, such as SN_PROTECTED or the SN_TICKET_WAIVER and SN_PERF_ALLOW only a person may write (B-227).
  */
 function assertPlainValue(option: string, what: string, value: string): void {
   if (CONTROL_CHARACTERS.test(value)) {
@@ -667,6 +694,7 @@ export function loadProfileFlags(
 ): {
   protected: boolean;
   ticketWaiver?: string;
+  perfAllow?: string[];
   dataClass: DataClass;
   dataClassWarning?: string;
   role: EnvironmentRole;
@@ -685,9 +713,11 @@ export function loadProfileFlags(
   const declared = parseDataClass(values.SN_DATA_CLASS, file);
   const authorisation = parseAuthRecord(values, file);
   const writes = parseWrites(values.SN_WRITES, file);
+  const perfAllow = parsePerfAllow(values.SN_PERF_ALLOW, file);
   return {
     protected: isProtected,
     ...(ticketWaiver ? { ticketWaiver } : {}),
+    ...(perfAllow ? { perfAllow } : {}),
     dataClass: declared.dataClass,
     ...(declared.warning ? { dataClassWarning: declared.warning } : {}),
     role: parseRole(values.SN_ENVIRONMENT, file),

@@ -536,7 +536,15 @@ test("escalations: PERF warnings block on a protected instance; runtime-failure 
   const unbounded =
     "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\nvar n = [];\nwhile (gr.next()) n.push(gr.getValue('number'));\nreturn n;";
   assert.equal(actionOf(judge(unbounded), "PERF-UNBOUNDED-QUERY"), "warn");
-  assert.equal(actionOf(judge(unbounded, { allowProtected: true, reason: "r" }, { protected: true }), "PERF-UNBOUNDED-QUERY"), "block");
+  const onProtected = (script, allow = []) => judge(script, { allowProtected: true, reason: "r", allow }, { protected: true });
+  assert.equal(actionOf(onProtected(unbounded), "PERF-UNBOUNDED-QUERY"), "block");
+  // B-273: the flag names the one table the read takes; a computed one, or one of two, has no flag.
+  const unlockOf = (script) => onProtected(script).findings.find((f) => f.rule === "PERF-UNBOUNDED-QUERY").unlock;
+  assert.equal(unlockOf(unbounded), "--allow PERF-UNBOUNDED-QUERY:incident");
+  assert.equal(unlockOf(unbounded.replace("'incident'", "'INCIDENT'")), "--allow PERF-UNBOUNDED-QUERY:incident");
+  assert.equal(unlockOf(unbounded.replace("'incident'", "A4S.params.t")), undefined);
+  assert.equal(unlockOf(unbounded.replace("'incident'", "A4S.params.t ? 'incident' : 'problem'")), undefined);
+  assert.equal(onProtected(unbounded, ["PERF-UNBOUNDED-QUERY:incident"]).decision, "warn");
 
   const read = "var gr = new GlideRecord('incident');\nif (gr.get(A4S.params.id)) gs.info(helper(gr));\nreturn 1;";
   assert.equal(actionOf(judge(read), "CORR-UNDEFINED-VAR"), "warn");

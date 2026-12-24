@@ -6,12 +6,13 @@
 //
 // The reason is mandatory. Tier W/X rules, DATA-SECRET-* and ES-SYNTAX are never lowered by a
 // comment: the agent writes the file and the user sees only the command line, so consent is a
-// flag, never a comment. On a protected instance no message names a flag: none unlocks anything
-// there (OD-11, B-227); nor for a rule of the never list, on any profile (B-019).
+// flag, never a comment. On a protected instance no message here names a flag: none unlocks a write
+// there (OD-11, B-227); nor for a rule of the never list, on any profile (B-019). A PERF finding that
+// blocks there is not lowered by a comment either (B-273, {@link heldSuppressions}).
 
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
 import { neverRules } from "../never/index.js";
-import { HEAVY_RULE, isSuppressible, type AppliedSuppression, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
+import { HEAVY_RULE, isSuppressible, type HeldFinding, type RuleCatalog, type RuleDef, type Suppression } from "./policy/prerun.js";
 import type { Source } from "./source.js";
 import type { Finding } from "./types.js";
 
@@ -124,10 +125,28 @@ export function parseSuppressions(
   return { suppressions, findings };
 }
 
-/** META-SUPPRESS-UNUSED (info) for every valid suppression that matched no finding. */
-export function unusedSuppressions(directives: readonly Directive[], applied: readonly AppliedSuppression[], source: Source): Finding[] {
+const matches = (d: Directive, f: HeldFinding): boolean => d.rule === f.rule && (d.line === undefined || d.line === f.line);
+
+/** META-SUPPRESS-IGNORED (warn) for every valid suppression that met a PERF finding a protected instance holds (B-273). */
+export function heldSuppressions(directives: readonly Directive[], held: readonly HeldFinding[], source: Source): Finding[] {
   return directives
-    .filter((d) => !applied.some((a) => a.rule === d.rule && (d.line === undefined || d.line === a.line)))
+    .filter((d) => held.some((h) => matches(d, h)))
+    .map((d) => ({
+      rule: "META-SUPPRESS-IGNORED",
+      action: "warn" as const,
+      resolve: "fix" as const,
+      line: d.at,
+      column: 1,
+      snippet: source.snippet(d.at),
+      message: `${d.rule} cannot be suppressed by a comment on a protected instance; it was not applied.`,
+      fix: "Make the read cheaper instead, or let the user decide on the command line.",
+    }));
+}
+
+/** META-SUPPRESS-UNUSED (info) for every valid suppression that matched no finding. */
+export function unusedSuppressions(directives: readonly Directive[], applied: readonly HeldFinding[], source: Source): Finding[] {
+  return directives
+    .filter((d) => !applied.some((a) => matches(d, a)))
     .map((d) => ({
       rule: "META-SUPPRESS-UNUSED",
       action: "info" as const,

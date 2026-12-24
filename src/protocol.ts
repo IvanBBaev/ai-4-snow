@@ -210,7 +210,7 @@ export function nonceTag(nonce: string): string {
  * A trailer's reserved tag (B-020): `attributionTrailer` ends the free text of a `run`, `probe` or
  * `story` trailer with an empty `n=`, `wrapScript` fills it with the tag of the nonce it wraps with,
  * and `withTrailer` drops it, as a script posted without the wrapper has no nonce. The free text
- * holds no `n=` of its own (`unkeyed`), so the first is the reserved one.
+ * holds no `n=` of its own (`unkeyed`), nor do B-273's fields before the tag, so the first is the reserved one.
  */
 const TAG_SLOT = / n=(?= |$)/;
 
@@ -630,6 +630,34 @@ export interface Attribution {
    * history shows the opt-in on each page.
    */
   domains?: "all";
+  /** B-273: what the analyzer's policy let through, on a run's scripts. */
+  policy?: PolicyTrail;
+}
+
+/**
+ * B-273: the rules a run was sent with although the analyzer found them, as its trailer and its journal
+ * line carry them: forced (`--force`), suppressed (an inline comment), allowed (`--allow`, with the
+ * table of a `RULE:table`) and left as warnings. Sorted, each once; an empty list is absent.
+ */
+export interface PolicyTrail {
+  forced?: string[];
+  suppressed?: string[];
+  allowed?: string[];
+  warned?: string[];
+}
+
+const POLICY_TRAIL_FIELDS = ["forced", "suppressed", "allowed", "warned"] as const;
+
+/** The policy trail of a verdict (B-273), or undefined when nothing was let through. */
+export function policyTrail(verdict: {
+  forced: readonly string[];
+  suppressed: readonly { rule: string }[];
+  allowed: readonly string[];
+  warned: readonly string[];
+}): PolicyTrail | undefined {
+  const lists = { ...verdict, suppressed: verdict.suppressed.map((s) => s.rule) };
+  const kept = POLICY_TRAIL_FIELDS.filter((field) => lists[field].length);
+  return kept.length ? Object.fromEntries(kept.map((field) => [field, [...new Set(lists[field])].sort()])) : undefined;
 }
 
 /**
@@ -658,10 +686,11 @@ export function freshAttribution(command: Attribution["command"]): Attribution {
  * B-020: the trailer of a `run`, `probe` or `story` then holds the tag `n=`, reserved empty here and
  * filled by `wrapScript` (`… ticket: <id> n=<tag> story= …`); a discover's have none, except
  * `domains=all` when it reads every domain (B-340). The free text holds no `key=` of its own
- * (`unkeyed`), so only the fields after it are the CLI's.
+ * (`unkeyed`), so only the fields after it are the CLI's. B-273: a run's `forced= suppressed=
+ * allowed= warned=`, each only when it lists a rule, stand right before `n=`, after the free text.
  */
 export function attributionTrailer(attribution: Attribution, ...detail: string[]): string {
-  const { version, command, id, reason, ticket, domains } = attribution;
+  const { version, command, id, reason, ticket, domains, policy } = attribution;
   const parts = ["// ai-4-snow", ...[version, command, id, ...detail].map(sanitiseReason)];
   const why = reason ? sanitiseReason(reason) : "";
   if (why) parts.push(`reason: ${why}`);
@@ -672,8 +701,16 @@ export function attributionTrailer(attribution: Attribution, ...detail: string[]
       ? domains === "all"
         ? ["domains=all"]
         : []
-      : ["n=", ...(command === "story" ? STORY_TRAILER_FIELDS.map((field) => `${field}=`) : [])];
+      : [...policyFields(policy), "n=", ...(command === "story" ? STORY_TRAILER_FIELDS.map((field) => `${field}=`) : [])];
   return [unkeyed(parts.join(" ")), ...fields].join(" ");
+}
+
+/** B-273: a trail's fields as the trailer carries them: `<field>=<rule>[,<rule>…]`, one token each. */
+function policyFields(policy: PolicyTrail | undefined): string[] {
+  return POLICY_TRAIL_FIELDS.flatMap((field) => {
+    const rules = (policy?.[field] ?? []).map((rule) => rule.replace(/[^\w:-]/g, "_"));
+    return rules.length ? [`${field}=${rules.join(",")}`] : [];
+  });
 }
 
 /**

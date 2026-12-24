@@ -102,7 +102,7 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               // The KB and PERF rules only add findings: they judge the record of a helper that may not be the wrapper's (FIX-141).
               readsLikely(kbRule(options.knowledge, { raw: options.raw, write: options.write, sink: kb })),
               correctnessRule({ raw: options.raw, scoped: options.scoped ?? (options.scope !== undefined && options.scope !== "global"), tracker, ...hooks }),
-              readsLikely(perfRule({ ...hooks, raw: options.raw, tracker })),
+              readsLikely(perfRule({ ...hooks, raw: options.raw, tracker, ...(options.perfAllow ? { indexed: options.perfAllow } : {}) })),
               // Outside a frame a form the analyzer does not model is X, never-blocked where the text can name a never-list target (FIX-152); in one the frame refuses it.
               ...(options.frame
                 ? [frameRule(), unmodeledRule({ raw: options.raw, files: options.files, reader, readerOnly: true })]

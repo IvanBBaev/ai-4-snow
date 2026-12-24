@@ -200,7 +200,17 @@ import type { PolicyFlags } from "./analyzer/policy/prerun.js";
 import { attemptKey, recordBlockedAttempt, resetAttempts, type Attempt } from "./analyzer/attempts.js";
 import { followUpScript, isSysId, resolveHandles, type Handles } from "./rollback-handles.js";
 import { writeFailureNext, writeUnknownNext, type RollbackHandles } from "./rollback-text.js";
-import { attributionTrailer, DEFAULT_MAX_RESULT_KB, hasReasonText, newNonce, nonceTag, sanitiseReason, type Attribution } from "./protocol.js";
+import {
+  attributionTrailer,
+  DEFAULT_MAX_RESULT_KB,
+  hasReasonText,
+  newNonce,
+  nonceTag,
+  policyTrail,
+  sanitiseReason,
+  type Attribution,
+  type PolicyTrail,
+} from "./protocol.js";
 import { productionView, smtpWriteWarning, type ProductionView } from "./production-view.js";
 import { rawProductionRefusal } from "./raw-gate.js";
 import { globalCapability, judgeProbe, recordCapabilities, voidCapability } from "./knowledge/capabilities.js";
@@ -402,7 +412,10 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
     "--ticket <id>",
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password",
   ],
-  allow: ["--allow <RULE,…>", "Allow these tier-X operations (the user approved them); never a rule of the never list"],
+  allow: [
+    "--allow <RULE,…>",
+    "Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list",
+  ],
   force: [
     "--force",
     "Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write",
@@ -1374,7 +1387,7 @@ function sameHost(stored: string): string {
 }
 
 /** `check` analyses for the named (or default) instance when there is one; it never needs a profile. */
-function checkTargetFlags(ctx: Context): { protected: boolean; ticketWaiver?: string } {
+function checkTargetFlags(ctx: Context): { protected: boolean; ticketWaiver?: string; perfAllow?: string[] } {
   const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
   if (!name) return { protected: false };
   return loadProfileFlags(name, ctx.deps.env);
@@ -2016,11 +2029,19 @@ function onlineProfile(ctx: Context): InstanceProfile | undefined {
 
 /**
  * What the trailer of every script a command posts carries (B-215, B-257): its history id,
- * --reason and --ticket; `ticket: waived` when the profile waived the ticket (B-227).
+ * --reason and --ticket; `ticket: waived` when the profile waived the ticket (B-227). `policy` is
+ * what the analyzer let through of a run (B-273).
  */
-function attributionOf(ctx: Context, profile: InstanceProfile, command: Attribution["command"], id: string): Attribution {
+function attributionOf(ctx: Context, profile: InstanceProfile, command: Attribution["command"], id: string, policy?: PolicyTrail): Attribution {
   const { ticket, waiver } = ticketOf(ctx, profile);
-  return { version: packageVersion(), command, id, reason: ctx.values.reason, ticket: ticket ?? (waiver ? "waived" : undefined) };
+  return {
+    version: packageVersion(),
+    command,
+    id,
+    reason: ctx.values.reason,
+    ticket: ticket ?? (waiver ? "waived" : undefined),
+    ...(policy ? { policy } : {}),
+  };
 }
 
 /**
@@ -2140,6 +2161,7 @@ function analysisOutput(verdict: Verdict, target: Target, script: Script): Recor
     findings: verdict.findings.map(findingMasker(script.text, script.scratch)),
     omitted: verdict.omitted,
     ...(verdict.forced.length ? { forced: verdict.forced } : {}),
+    ...(verdict.allowed.length ? { allowed: verdict.allowed } : {}),
     ...(verdict.refused.length ? { refused: verdict.refused } : {}),
     ...(verdict.suppressed.length
       ? { suppressed: verdict.suppressed.map(({ reason, ...s }) => ({ ...s, ...(script.scratch ? { reason: maskLine(reason) } : {}) })) }
@@ -2628,6 +2650,7 @@ const COMMANDS: readonly Command[] = [
             ...(name && kbClass(ctx, name).dataClass === "confidential" ? { confidential: true } : {}),
           },
           ...(knowledge ? { knowledge } : {}),
+          ...(targetFlags.perfAllow ? { perfAllow: targetFlags.perfAllow } : {}),
           ...(files ? { files: files.params } : {}),
           includeInfo: true,
           all: Boolean(ctx.values.all),
@@ -3487,6 +3510,7 @@ const COMMANDS: readonly Command[] = [
             ...(kbClass(ctx, profile.name).dataClass === "confidential" ? { confidential: true } : {}),
           },
           ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
+          ...(profile.perfAllow ? { perfAllow: profile.perfAllow } : {}),
           ...(fileParams ? { files: fileParams.params } : {}),
           includeInfo: Boolean(values.verbose),
         }),
@@ -3496,6 +3520,9 @@ const COMMANDS: readonly Command[] = [
       // judgeScript judges a table check by the same predicate (FIX-123).
       const writeMode = inWriteMode(policyFlags.write, verdict.mode);
       refuseWriteModeFlags(values, verdict);
+      // B-273: the rules the policy let through: in the trailer of every POST and in the journal line's flags.
+      const trail = policyTrail(verdict);
+      if (trail) Object.assign(flags, { policy: trail });
       // A protected instance gets the read-only wrapper, without A4S's write helpers (B-227); the dry run shows it too.
       // B-034: in write mode, before() checks the literal write targets against the never list.
       const hooks = runHooks(verdict, { maxResult: resultLimit, protected: profile.protected, write: writeMode });
@@ -3506,7 +3533,7 @@ const COMMANDS: readonly Command[] = [
       const posted = postedScript(
         script,
         POSTED_NONCE,
-        { ...options, hooks, trailer: attributionTrailer(attributionOf(ctx, profile, "run", POSTED_RUN_ID)) },
+        { ...options, hooks, trailer: attributionTrailer(attributionOf(ctx, profile, "run", POSTED_RUN_ID, trail)) },
         profile.protected,
       );
       const record = inputRecord({
@@ -3608,7 +3635,7 @@ const COMMANDS: readonly Command[] = [
       const historyWarnings: string[] = [];
       let ahead: ReturnType<typeof journalAhead> | undefined;
       const shownTarget = waiver ? { target: runTarget(ctx, profile, target, verdict, rollback, waiver) } : {};
-      const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId));
+      const trailer = attributionTrailer(attributionOf(ctx, profile, "run", runId, trail));
       // B-959: what a record that goes during the run held; the run's document never follows a lower class than this one.
       const atStart = classStateOf(ctx, profile);
       // FIX-195: the run reads the production flag after this time; live.json keeps the newest read. A clock that
@@ -3635,7 +3662,7 @@ const COMMANDS: readonly Command[] = [
             ? {
                 followUp: (first: { historyId?: string }) =>
                   isSysId(first.historyId)
-                    ? { script: followUpScript(first.historyId), trailer: attributionTrailer(attributionOf(ctx, profile, "run", runId), "rollback") }
+                    ? { script: followUpScript(first.historyId), trailer: attributionTrailer(attributionOf(ctx, profile, "run", runId, trail), "rollback") }
                     : undefined,
               }
             : {}),

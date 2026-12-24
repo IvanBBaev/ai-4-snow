@@ -165,7 +165,7 @@ return { count: A4S.count('incident', 'active=true^priority=1'), rows: rows };
 - A suppression comment is allowed only for a finding the user or the instance facts prove
   wrong, with a reason after ` -- `:
   `// ai4snow-disable-next-line RULE -- <reason>` (also `-line`, and `-file` in the first 10
-  lines). Never for tier W/X (writes, call-outs) or DATA-SECRET rules: those are ignored (`META-SUPPRESS-IGNORED`) and need the user's flag instead.
+  lines). Never for tier W/X (writes, call-outs) or DATA-SECRET rules, nor for a heavy read (`PERF-*`) a protected instance blocks: those are ignored (`META-SUPPRESS-IGNORED`) and need the user's flag instead.
 
 ## Writes
 
@@ -178,7 +178,7 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
   and `rollbackUntil` (`"unknown"` when the date could not be read). A rollback is the user's action, not a
   command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it. Say so first.
 - `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, a write on a table not named as a literal, code `WRITE-CODE`, MID queue `EXEC-REMOTE-MID`, …) only
-  when `next` names it and the user approved that operation.
+  when `next` names it and the user approved that operation. On a protected instance it unlocks only a heavy read, as the finding's `unlock` writes it (`RULE:table`): first fix the script; if the question needs that read, tell the user what it costs and let them decide with the confirmation. `SN_PERF_ALLOW` (indexed fields) is the user's to write.
 - Report the affected count; only `insert()` / `update()` return values prove a write. After
   `platformMessages.error` or `platformLog` (a business rule's error), even with `ok: true`, check
   the records. `capture: {updateSet, application}`: where metadata writes went; tell the user. Never switch the update set or application, or change a set, in a script (`WRITE-UPDATESET-SWITCH`/`-LIFECYCLE`, no flag unlocks them): the user selects the set in the instance.

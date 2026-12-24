@@ -632,7 +632,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts; its number only, never a secret, a token or a password |
 | `--no-rollback` | Refused with `--write`, exit 64 before the script is read and before any request: `--write` always records its rollback context (B-024). Without `--write` it changes nothing: a tier-X write the analyzer found without `--write` records none unless `--rollback` is given |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
-| `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run |
+| `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run; on a protected instance, where tier X is refused, only a heavy read the user approved, as `RULE:table` (`PERF-UNBOUNDED-QUERY:incident`, B-273) |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have). A script with Rhino-only syntax (`ES-RHINO-EXT`), which the analyzer cannot parse, is forced only together with `--write`, and never on a protected instance |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` the same `kb` as a run; it exits as the run would for that verdict alone (3 where the run would refuse the script for it; a read on a protected instance without the confirmation, a write without `--approve` and a write on a `--kb` build that is not the current one still exit 0) and goes through the stdout budget and `--out` as a run's document does |
@@ -1123,10 +1123,16 @@ do not stop the run; they come back in `analysis`.
   undeclared name, an empty `catch`, `===` on a GlideElement, a query in a
   loop or without `setLimit`, a scan of a large table, `getRowCount()`, `gs.sleep`). On a
   protected instance `PERF-UNBOUNDED-QUERY`, `PERF-HOT-TABLE-SCAN`, `PERF-NESTED-QUERY` and
-  `PERF-GETROWCOUNT` block (`--force` or a suppression comment still lowers them, until
-  B-273), but `PERF-HOT-TABLE-SCAN`, and `PERF-UNBOUNDED-QUERY` on a limit that bounds nothing,
+  `PERF-GETROWCOUNT` block, and neither `--force` nor a suppression comment lowers them
+  (`META-SUPPRESS-IGNORED`). Such a finding resolves as `approve` and its `unlock` names one rule and one
+  table: the person's `--allow PERF-UNBOUNDED-QUERY:incident`, in the command that confirms the run, makes
+  that rule on that table alone a warning. A read whose one table the analyzer does not know has no such
+  flag: fix the script (B-273). But `PERF-HOT-TABLE-SCAN`, and `PERF-UNBOUNDED-QUERY` on a limit that bounds nothing,
   only where the knowledge proves more than 1,000,000 rows; no build holds row counts yet (B-620),
-  so today those two warn there (B-272). On a large table a read is bounded by a literal
+  so today those two warn there (B-272). A person who knows that a custom field is indexed writes
+  `SN_PERF_ALLOW=<table>:<field>[,<table>:<field>…]` into the profile (no command or flag sets it): a filter
+  on it then counts as selective for `PERF-HOT-TABLE-SCAN` on that table, not on its parent or its children;
+  another form is a configuration error, and `doctor` shows the pairs. On a large table a read is bounded by a literal
   `setLimit(n)` of at most 10,000, or by a literal `chooseWindow(first, last)` that ends by row
   10,000 after a `setLimit` or `setNoCount()`, judged at a variable's first query, or at each one where it reads several tables: a limit in a variable bounds nothing, no limit bounds
   an aggregate or a GlideRecord's `deleteMultiple()`, and a condition that matches inside a value (`LIKE`,
@@ -1223,9 +1229,13 @@ do not stop the run; they come back in `analysis`.
   file form only in the first 10 lines), and always need a reason after ` -- `:
   `// ai4snow-disable-next-line ES-LEVEL -- engine is ES2021 here`. They never lower writes,
   `--allow` rules, secrets or syntax errors (that consent is a flag in the command the harness
-  shows); such a comment gives `META-SUPPRESS-IGNORED` naming the flag. Applied suppressions come
+  shows); such a comment gives `META-SUPPRESS-IGNORED` naming the flag, and so does one
+  for a PERF finding a protected instance blocks. Applied suppressions come
   back in `analysis.suppressed`; one without a reason, an unknown rule or an unused one is
   reported too.
+- What the policy let through is recorded on every profile (B-273): `forced=`, `suppressed=`, `allowed=`
+  and `warned=`, each with its rule IDs and only when it has one, stand before `n=` in the trailer of a
+  run's scripts, and as `flags.policy` in its history line.
 - Attempt guard: each blocked run carries `attempt` (blocked runs of the same file, or stdin, on
   that instance within 15 minutes) and `repeat: true` when the script is unchanged since the
   last block. The third blocked attempt adds `stopRetrying: true` and a `next` that starts with

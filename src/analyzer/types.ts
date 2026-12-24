@@ -100,6 +100,8 @@ export interface AnalyzeOptions {
   frame?: boolean;
   /** The text of each `--file` by its parameter's name (`A4S.params`): the never list counts it as a string of the script (FIX-064). */
   files?: Readonly<Record<string, string>>;
+  /** The profile's `SN_PERF_ALLOW` (B-273): `table:field` names a person says are indexed, for PERF-HOT-TABLE-SCAN. */
+  perfAllow?: readonly string[];
 }
 
 /** A record write's op, as the never list names it. */

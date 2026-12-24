@@ -53,6 +53,7 @@ import type { Position } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, likely, mayBeOther, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { leavesOf, ownCalls, type OwnCalls, type Place } from "./own-calls.js";
+import { ownValues } from "./own-values.js";
 import { composeRules, QUERY_BUILDING, recordTracker, unwrap, type KnowledgeHooks, type MemberUse, type RecordTracker, type RecordUse } from "./records.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
@@ -931,7 +932,7 @@ interface Reported {
 /** The CORR-* rules, as one rule of the shared walk. */
 export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule {
   const tracker = options.tracker ?? recordTracker({ doubted: true });
-  const unloaded = unloadedWriteRule(tracker);
+  const unloaded = unloadedWriteRule(tracker, options.raw === true);
   const reported = new Set<string>();
   const undefinedNames = new Set<string>();
   // Undeclared names, reported in finish: a `typeof name` guard anywhere in the script means
@@ -2815,7 +2816,7 @@ const anyWithin = (points: ReadonlyArray<{ readonly start: number }>, part: AnyN
   (points[firstFrom(points, part.start)]?.start ?? Infinity) < part.end;
 
 /** CORR-UPDATE-UNLOADED as a part of the correctness walk: what it collects, and its findings after the walk. */
-function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(ctx: FinishContext): Reported[] } {
+function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRule; findings(ctx: FinishContext): Reported[] } {
   const writes: UnloadedWrite[] = [];
   /** Possible writes on a variable that is no record by its own values: a parameter may get one. */
   const givenWrites: UnloadedWrite[] = [];
@@ -3180,6 +3181,8 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       }
       return calls;
     };
+    let ownRead: ReturnType<typeof ownValues> | undefined;
+    const isOwnValue = (expr: AnyNode, method: string): boolean => (ownRead ??= ownValues({ ...ctx, program }, raw))(expr, method);
     /** Code the analyzer sees nothing of, as far as a record given to `call` goes: not the platform's `gs` or a function that only reads, nor a method of a value it types. */
     const isUnseen = (call: AnyNode): boolean => {
       const callee = unwrap(call.type === "TaggedTemplateExpression" ? call.tag : (call as CallExpression).callee);
@@ -3191,7 +3194,10 @@ function unloadedWriteRule(tracker: RecordTracker): { rule: WalkRule; findings(c
       }
       if (callee.type !== "MemberExpression") return true;
       const method = methodName(callee, values);
-      return method === undefined || (!OWN_BUILT_INS.has(method) && values.valueOf(callee.object).some((v) => v.kind === "Unknown" || v.kind === "Class"));
+      if (method === undefined) return true;
+      if (values.valueOf(callee.object).every((v) => v.kind !== "Unknown" && v.kind !== "Class")) return false;
+      // A built-in's name is no built-in on another's object (FIX-315).
+      return !OWN_BUILT_INS.has(method) || !isOwnValue(callee.object, method);
     };
 
     /** The function whose scope declares `binding`; the program for the script body and an undeclared name. */

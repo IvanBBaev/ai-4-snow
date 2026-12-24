@@ -5588,7 +5588,7 @@ export function neverRule(
     const builtIn =
       target !== undefined &&
       ((owner !== undefined && serverGlobal(stripGlobal(owner).split(".")[0]!)?.id === "ecmascript" && !runsAnother(target, ctx)) ||
-        isOwnBuiltIn(target, ctx.ancestors, ctx, raw));
+        isOwnBuiltIn(target, ctx.ancestors, ctx, raw, known));
     let any = !known;
     if (known && !builtIn) {
       // What the receiver may hold, read so that it fails closed (review round 2); a list or an object of the script's

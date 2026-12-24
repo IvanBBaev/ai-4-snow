@@ -985,9 +985,10 @@ const MAX_HELD = 64;
  * the script's (no global, no member of the global object with `raw`) the values give lists or objects only;
  * and nothing may have put another function in the method's place: no `with`, no direct `eval`, no member of
  * the method's name, `prototype` or `__proto__` written nor an object key of these, no member written by a
- * name the analyzer cannot read, no writer of members.
+ * name the analyzer cannot read, no writer of members. Run on another value than the variable's own (`on`), the
+ * method is one of the language's only where no other code had the variable's list or object (FIX-315).
  */
-export function isOwnBuiltIn(target: AnyNode, ancestors: readonly AnyNode[], ctx: InvocationContext, raw = false): boolean {
+export function isOwnBuiltIn(target: AnyNode, ancestors: readonly AnyNode[], ctx: InvocationContext, raw = false, on?: AnyNode): boolean {
   if (target.type !== "MemberExpression") return false;
   const name = memberNameOf(target, ctx.values);
   if (name === undefined || !OWN_BUILT_INS.has(name)) return false;
@@ -996,11 +997,176 @@ export function isOwnBuiltIn(target: AnyNode, ancestors: readonly AnyNode[], ctx
     const binding = ctx.scopes.resolve(object);
     if (!binding || !SCRIPT_VARIABLES.has(binding.kind) || (raw && binding.scope === ctx.scopes.program)) return false;
     if (!ctx.values.valueOf(object).every((v) => v.kind === "Plain")) return false;
-  } else if (object.type !== "ArrayExpression" && object.type !== "ObjectExpression") return false;
+    const receiver = on && unwrap(on);
+    if (!(receiver?.type === "Identifier" && ctx.scopes.resolve(receiver) === binding) && isHandedOn(binding, ctx)) return false;
+  } else if (!isPlainLiteral(object, ctx)) return false;
   if (ancestors.some((a) => a.type === "WithStatement")) return false;
   const writes = scriptWrites(ctx);
   return !writes.withs && !writes.evals && !writes.anyUnnamed && !writes.writers && ![name, "prototype", "__proto__"].some((word) => writes.members.has(word));
 }
+
+/**
+ * True for a method of the name read off a list or an object of the script, written in place or in a variable no
+ * other code had (`on`, the variable it is run on, is judged by its own uses), or off a prototype of the language's
+ * (`Array.prototype.push`), where the script writes no member of that name (FIX-315).
+ */
+function isLanguageMethod(method: MemberExpression, name: string, ctx: InvocationContext, on: Binding, raw: boolean): boolean {
+  const { members, anyUnnamed } = scriptWrites(ctx);
+  if (members.has(name) || members.has("__proto__")) return false;
+  const object = unwrap(method.object);
+  if (isPlainLiteral(object, ctx)) return true;
+  if (object.type === "Identifier") {
+    const binding = ctx.scopes.resolve(object);
+    if (raw && binding?.scope === ctx.scopes.program) return false;
+    return (
+      binding !== undefined && ctx.values.valueOf(object).every((v) => v.kind === "Plain") && (binding === on || (!anyUnnamed && !isHandedOn(binding, ctx)))
+    );
+  }
+  if (object.type !== "MemberExpression" || memberNameOf(object, ctx.values) !== "prototype") return false;
+  const owner = globalName(unwrap(object.object), ctx.scopes);
+  return owner !== undefined && serverGlobal(stripGlobal(owner))?.id === "ecmascript";
+}
+
+/** True for a list or an object written in place whose members the analyzer all reads. */
+const isPlainLiteral = (node: AnyNode, ctx: InvocationContext): boolean =>
+  node.type === "ArrayExpression" ||
+  (node.type === "ObjectExpression" &&
+    node.properties.every((p) => p.type === "Property" && p.kind === "init" && (!p.computed || ctx.values.stringOf(p.key) !== undefined)));
+
+/** Whether other code may have had each variable's value, read once for each. */
+const handedOn = new WeakMap<Binding, boolean>();
+
+/**
+ * True where code the analyzer does not see may have had the list or the object of a variable, and so may have put a
+ * method on it: at any use but its writing in place, a member of it, a test, an operand, a text, a loop's object, and the receiver or the
+ * argument of a function of the language (FIX-315).
+ */
+function isHandedOn(binding: Binding, ctx: InvocationContext): boolean {
+  const known = handedOn.get(binding);
+  if (known !== undefined) return known;
+  const root = ctx.scopes.program.node;
+  const parents = root ? parentMap(root) : undefined;
+  const { members } = scriptWrites(ctx);
+  /** Whether a method of that name run on the value, called by `call` with `args`, keeps the value from other code. */
+  const method = (name: string | undefined, call: AnyNode, args: readonly AnyNode[]): boolean => {
+    if (name === undefined || members.has(name)) return false;
+    if (GIVES_ITSELF.has(name)) return kept(call);
+    const own = LIST_ARGUMENT.get(name);
+    return own === undefined ? OWN_BUILT_INS.has(name) : args[0] !== undefined && getsNoList(args[0], own, ctx);
+  };
+  const kept = (use: AnyNode): boolean => {
+    const parent = parents?.get(use);
+    switch (parent?.type) {
+      case "ParenthesizedExpression":
+      case "ChainExpression":
+        return kept(parent);
+      case "MemberExpression": {
+        // A key: made a string.
+        if (parent.object !== use) return true;
+        const name = memberNameOf(parent, ctx.values);
+        // What leads to the prototype is no plain read.
+        if (name === "constructor" || name === "__proto__") return false;
+        let member: AnyNode = parent;
+        let around = parents?.get(member);
+        while (around?.type === "ParenthesizedExpression" || around?.type === "ChainExpression") around = parents?.get((member = around));
+        if (around?.type === "TaggedTemplateExpression" && around.tag === member) return false;
+        return around?.type === "CallExpression" && around.callee === member ? method(name, around, around.arguments) : true;
+      }
+      case "BinaryExpression":
+      case "UnaryExpression":
+      case "TemplateLiteral":
+      case "ExpressionStatement":
+      case "IfStatement":
+      case "WhileStatement":
+      case "DoWhileStatement":
+      // As the variable of a loop it is written otherwise than in place.
+      case "ForInStatement":
+      case "ForOfStatement":
+        return true;
+      case "VariableDeclarator":
+        return parent.id === use;
+      case "AssignmentExpression":
+        return parent.left === use;
+      case "CallExpression": {
+        const callee = unwrap(parent.callee);
+        const run = callee.type === "MemberExpression" && RUNNERS.has(memberNameOf(callee, ctx.values) ?? "") ? unwrap(callee.object) : callee;
+        const name = run.type === "MemberExpression" ? memberNameOf(run, ctx.values) : undefined;
+        // `rows.push.apply(rows, more)`
+        if (run !== callee && name !== undefined && OWN_BUILT_INS.has(name)) {
+          const object = unwrap((run as MemberExpression).object);
+          if (object.type === "Identifier" && ctx.scopes.resolve(object) === binding)
+            return parent.arguments.indexOf(use as never) === 0 && method(name, parent, parent.arguments.slice(1));
+        }
+        const global = globalName(run, ctx.scopes);
+        const plain = global === undefined ? undefined : stripGlobal(global);
+        // Only the receiver of a prototype's method is not put anywhere, and a function given to `JSON.stringify` gets the object.
+        const alone = run === callee ? !(plain === "JSON.stringify" && runsOnJson(parent.arguments)) : parent.arguments.indexOf(use as never) === 0;
+        return alone && plain !== undefined && serverGlobal(plain.split(".")[0]!)?.id === "ecmascript" && KEEPS_NOTHING.test(plain);
+      }
+      default:
+        return false;
+    }
+  };
+  const made = ({ value }: Definition): boolean => {
+    const from = value && unwrap(value);
+    return from !== undefined && (from.type === "NewExpression" || isPlainLiteral(from, ctx));
+  };
+  // An operator, a text and `JSON.stringify` run a method of these names on the value.
+  const handed = CONVERTS.some((name) => members.has(name)) || !binding.definitions.every(made) || !binding.references.every(kept);
+  handedOn.set(binding, handed);
+  return handed;
+}
+/** True where `JSON.parse` or `JSON.stringify` is given a second argument that may be a function. */
+export const runsOnJson = (args: readonly AnyNode[]): boolean =>
+  args.some((arg) => arg.type === "SpreadElement") ||
+  (args[1] !== undefined && unwrap(args[1]).type !== "Literal" && unwrap(args[1]).type !== "ArrayExpression");
+export const CONVERTS: readonly string[] = ["toString", "valueOf", "toJSON"];
+/** The methods whose result is the list or the object itself. */
+const GIVES_ITSELF: ReadonlySet<string> = new Set(["reverse", "sort", "fill", "copyWithin", "valueOf"]);
+/** The list methods that give the list to the function they run, and the place of that argument. */
+const LIST_ARGUMENT: ReadonlyMap<string, number> = new Map([
+  ...["forEach", "map", "filter", "some", "every", "find", "findIndex"].map((name) => [name, 2] as const),
+  ["reduce", 3],
+  ["reduceRight", 3],
+]);
+/** The functions of the language that make a text, a number or a truth value of an element (`rows.filter(Boolean)`). */
+export const CONVERTERS: ReadonlySet<string> = new Set(["Boolean", "String", "Number", "parseInt", "parseFloat"]);
+/** Where each `arguments` of the script stands, in order. */
+const argumentsAt = new WeakMap<ScopeAnalysis, readonly number[]>();
+function usesArguments(start: number, end: number, scopes: ScopeAnalysis): boolean {
+  let at = argumentsAt.get(scopes);
+  if (!at) {
+    at = scopes.unresolved.filter((id) => id.name === "arguments").map((id) => id.start);
+    argumentsAt.set(scopes, (at = [...at].sort((a, b) => a - b)));
+  }
+  let [low, high] = [0, at.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (at[middle]! < start) low = middle + 1;
+    else high = middle;
+  }
+  return low < at.length && at[low]! < end;
+}
+/** True for a function a list method runs that does not take its argument at `index`: the script's own, written there or declared once, or a converter. */
+function getsNoList(callback: AnyNode, index: number, ctx: InvocationContext): boolean {
+  let fn: AnyNode = unwrap(callback);
+  if (fn.type === "Identifier") {
+    const binding = ctx.scopes.resolve(fn);
+    if (!binding) return CONVERTERS.has(fn.name) && !mayRebind(fn.name, ctx);
+    const [only, more] = binding.definitions;
+    // The node of a parameter's definition is the function around it.
+    const made = more ? undefined : only?.kind === "function" ? only.node : only?.kind === "init" || only?.kind === "assign" ? only.value : undefined;
+    if (!made) return false;
+    fn = unwrap(made);
+  }
+  if (!isFunction(fn)) return false;
+  const { start, end, params } = fn;
+  return params.length <= index && params.every((param) => param.type !== "RestElement") && !usesArguments(start, end, ctx.scopes);
+}
+const RUNNERS: ReadonlySet<string> = new Set(["call", "apply"]);
+/** The functions of the language that neither keep nor give back a list or an object they are given, nor run a function on it. */
+const KEEPS_NOTHING =
+  /^(?:JSON\.stringify|Object\.keys|String|Boolean|Number|Array\.isArray|(?:Array|Object)\.prototype\.(?:push|join|indexOf|toString|hasOwnProperty))$/;
 
 /** The kinds of the variables the script declares and the walk follows every write of. */
 const SCRIPT_VARIABLES: ReadonlySet<string> = new Set(["var", "let", "const"]);
@@ -1403,11 +1569,26 @@ function variableHeld(binding: Binding, ctx: InvocationContext & { readonly prog
     }
     for (const argument of argumentsFrom(args, from + at)) argument ? leaf(argument) : (state.any = true);
   };
+  /** Any of what a function is given, from `from` on. */
+  const put = (args: readonly AnyNode[], from: number, how: string | undefined): void => {
+    const list = how === "apply" ? argumentAt(args, from) : undefined;
+    const array = list && unwrap(list);
+    const given = how !== "apply" ? argumentsFrom(args, from) : array?.type === "ArrayExpression" ? argumentsFrom(array.elements, 0) : list ? [undefined] : [];
+    for (const argument of given) argument ? leaf(argument) : (state.any = true);
+  };
+  /** Other code had the list as its receiver, so a method of it may be that code's, which puts in what it likes (FIX-315). */
+  let handed = false;
+  const kept: Array<() => void> = [];
   /** A method of the list, by `name`, run with `args` (from `from` on); `how` is `call`, `apply` or `bind` where it is run so. */
   const method = (name: string | undefined, args: readonly AnyNode[], from: number, how: string | undefined): void => {
     // A filler bound puts in what a later call gives it (review round 2).
-    if (name !== undefined && FILLERS.has(name)) how === "bind" ? (state.any = true) : filled(name, args, from, how);
-    else if (name === undefined || !OWN_BUILT_INS.has(name)) state.any = true;
+    if (name !== undefined && FILLERS.has(name)) {
+      how === "bind" ? (state.any = true) : filled(name, args, from, how);
+      // The first two of `splice` are no elements.
+      const at = FILLERS.get(name)!;
+      if (at > 0) kept.push(() => put(how === "apply" ? args : args.slice(0, from + at), from, how));
+    } else if (name === undefined || !OWN_BUILT_INS.has(name)) state.any = true;
+    else kept.push(() => put(args, from, how));
   };
   const outside = (node: AnyNode): { node: AnyNode; parent: AnyNode | undefined } => {
     let child = node;
@@ -1422,7 +1603,8 @@ function variableHeld(binding: Binding, ctx: InvocationContext & { readonly prog
    * The variable given as the receiver of a function run by `call`, `apply`, `bind` or `Reflect.apply`
    * (`args` the run's, the receiver first): a method of {@link OWN_BUILT_INS} as that method; the script's
    * own function, which reaches it as `this`, or one that runs another, as any value; any other function
-   * is judged where it runs, but may put what else it is given into it (an alias of `push`).
+   * is judged where it runs, but may put what else it is given into it (an alias of `push`), as may a method
+   * of such a name read off another's object (FIX-315).
    */
   const runOn = (target: AnyNode | undefined, args: readonly AnyNode[], how: string): void => {
     const fn = target && target.type !== "SpreadElement" ? unwrap(target) : undefined;
@@ -1432,16 +1614,20 @@ function variableHeld(binding: Binding, ctx: InvocationContext & { readonly prog
       (fn.type === "MemberExpression" && (name === undefined || ARRAY_CALLBACKS.has(name))) ||
       isScriptFunction(fn, ctx.scopes) ||
       runsAnother(fn, ctx)
-    )
+    ) {
       state.any = true;
-    else if (name !== undefined && (FILLERS.has(name) || OWN_BUILT_INS.has(name))) method(name, args, 1, how);
-    else if (how === "bind" && mayBeFiller(fn, ctx)) state.any = true;
-    else {
-      const list = how === "apply" ? argumentAt(args, 1) : undefined;
-      const array = list && unwrap(list);
-      const given = how !== "apply" ? argumentsFrom(args, 1) : array?.type === "ArrayExpression" ? argumentsFrom(array.elements, 0) : list ? [undefined] : [];
-      for (const argument of given) argument ? leaf(argument) : (state.any = true);
+      return;
     }
+    if (fn.type === "MemberExpression" && name !== undefined && (FILLERS.has(name) || OWN_BUILT_INS.has(name))) {
+      // What other code's method in its place would put in is read below, or where the variable's own is run.
+      const before = kept.length;
+      method(name, args, 1, how);
+      kept.length = before;
+      if (isLanguageMethod(fn, name, ctx, binding, raw)) return;
+    }
+    handed = true;
+    if (how === "bind" && mayBeFiller(fn, ctx)) state.any = true;
+    else put(args, 1, how);
   };
   for (const reference of readsOf(binding, resolvedOf(ctx))) {
     if (state.any) break;
@@ -1542,6 +1728,7 @@ function variableHeld(binding: Binding, ctx: InvocationContext & { readonly prog
     }
     state.any = true;
   }
+  if (handed && !state.any) for (const run of kept) run();
   if (state.containers && state.reads) state.any = true;
   memo.open.delete(binding);
   const held: Held = state.any || state.records.length > MAX_HELD ? ANY_HELD : { records: state.records, any: false };

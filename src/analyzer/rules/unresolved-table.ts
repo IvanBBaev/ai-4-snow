@@ -768,8 +768,8 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       ...(tier && !(target && ownMethodsOnly(target, ctx)) ? { escape: true as const } : {}),
     };
     const raw = options.raw === true;
-    const spared = target !== undefined && isOwnBuiltIn(target, ctx.ancestors, ctx, raw);
     const known = record !== "any" && record.type !== "SpreadElement" ? record : undefined;
+    const spared = target !== undefined && isOwnBuiltIn(target, ctx.ancestors, ctx, raw, known);
     const untyped = (node: AnyNode): void =>
       add(node, {
         ...site,

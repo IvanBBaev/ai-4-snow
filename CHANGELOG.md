@@ -868,6 +868,13 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   analyzer cannot read, whatever the encoded query orders by. Add `setGroup(false)` before `query()`. A `MAX` with
   `ORDERBYDESCf` still passes (FIX-320).
 
+- `CORR-UPDATE-UNLOADED` counts a record that a function of the script gives to a method of other code between its load
+  and its write as handed out also where the method has the name of a built-in (`new Util().push(gr)`, `indexOf`,
+  `concat`); such an update passed. Put in, or searched in, a list or an object of the script's own, it still counts as
+  loaded. Test `isValidRecord()` right before the write, or write through `A4S.mustUpdate`. A record given by `.call` or `.apply`,
+  beside a list, to other code's method of such a name is now `WRITE-DML` without `--write` as under any other name. With `--raw` a list
+  or an object of the top level counts as other code's there, since any code writes the global object (FIX-315).
+
 - `PERF-HUGE-TABLE`'s time window needs a lower bound on `sys_created_on` in every alternative of the
   query (OD-75): `=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`, `RELATIVEGT` or `RELATIVEGE`. An upper bound
   alone (`<`, `<=`, `RELATIVELT`, `RELATIVELE`), which keeps every older row, `RELATIVEEE`, and bounds

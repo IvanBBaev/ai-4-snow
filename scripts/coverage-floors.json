@@ -46,6 +46,7 @@
     "src/analyzer/rules/negated-text.ts": { "lines": 95.4, "branches": 69.63 },
     "src/analyzer/rules/never.ts": { "lines": 99.25, "branches": 95.99 },
     "src/analyzer/rules/own-calls.ts": { "lines": 100, "branches": 98.06 },
+    "src/analyzer/rules/own-values.ts": { "lines": 99.72, "branches": 95.88 },
     "src/analyzer/rules/perf.ts": { "lines": 99.39, "branches": 96.75 },
     "src/analyzer/rules/points-to.ts": { "lines": 95.98, "branches": 87.32 },
     "src/analyzer/rules/property-rows.ts": { "lines": 99.08, "branches": 91.94 },

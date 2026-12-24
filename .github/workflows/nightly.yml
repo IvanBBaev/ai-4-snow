@@ -62,10 +62,11 @@ jobs:
         # 22.13.0 is the declared floor (package.json engines, src/node-guard.ts MIN_NODE; OD-25).
         node: ['22.13.0', '22.x', '24.x', '26.x']
     runs-on: ${{ matrix.os }}
-    # 50 minutes for a Windows leg, 35 for a Linux leg (CHORE-009; CHORE-007 had 40 and 25): this job runs `npm run check` (coverage and
+    # 50 minutes for a leg of either system (CHORE-014; OD-79, E19-Q8), until 20 runs of its own say otherwise; a
+    # Linux leg had 35 (CHORE-009) and took 32.7 of them on 2026-12-23. This job runs `npm run check` (coverage and
     # perf), which outlasts ci.yml's test job limits of OD-75 (CHORE-007; OD-77, E17-Q3: limits go by
     # what a leg runs).
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 50 || 35 }}
+    timeout-minutes: 50
     env: &check-env
       # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
       # read the secrets context (B-504).

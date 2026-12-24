@@ -72,7 +72,17 @@ export const CORRECTNESS_RULES: readonly RuleDef[] = [
   { id: "CORR-GET-UNCHECKED", tier: "R", suppressible: true },
   { id: "CORR-UPDATE-UNLOADED", tier: "R", suppressible: true },
   { id: "CORR-UM-ASSIGN", tier: "R", suppressible: true },
-  { id: "CORR-UM-LIMIT", tier: "R", suppressible: true },
+  // A warning outside a frame; in one the change could reach more records than its approval names (B-947).
+  {
+    id: "CORR-UM-LIMIT",
+    tier: "R",
+    suppressible: true,
+    frame: "refuse",
+    frameText: {
+      message: "In a story frame a change reaches the records its approval names and no others.",
+      fix: "Remove the limit and the bulk update: name the records of the change, and update each one.",
+    },
+  },
   { id: "CORR-UM-CLEAR", tier: "R", suppressible: true },
   { id: "CORR-NO-OUTPUT", tier: "R", suppressible: true },
   { id: "CORR-EMPTY-CATCH", tier: "R", suppressible: true },

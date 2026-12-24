@@ -791,9 +791,8 @@ do not stop the run; they come back in `analysis`.
   against a copy of the list once more before its first line (B-034): a match exits 3 with
   `failure: "precondition"`,
   `precondition.kind: "never"`, `ran: "no"`. Two rows have scope `frame`, so they apply inside a
-  story frame only: `WRITE-UNRESOLVED-TABLE` (the next item) and `NEVER-TABLEUTILS-DROP` (B-035),
-  which no place applies before B-947; outside a frame a `TableUtils` drop of a table no row lists
-  keeps its tier X (`WRITE-SCHEMA`).
+  story frame only: `WRITE-UNRESOLVED-TABLE` (the next item) and `NEVER-TABLEUTILS-DROP` (B-035);
+  outside a frame a `TableUtils` drop of a table no row lists keeps its tier X (`WRITE-SCHEMA`).
 - A write on a table the analyzer cannot resolve to a literal name is `WRITE-UNRESOLVED-TABLE`
   ([SECURITY.md](SECURITY.md#writes-on-a-table-the-analyzer-cannot-resolve), B-036), one finding
   per write beside the write's own: a `deleteRecord()` loop on
@@ -880,8 +879,12 @@ do not stop the run; they come back in `analysis`.
   analyzer resolves. No flag or comment lifts it,
   `--allow FRAME-READ-STRICT` exits 64, and `next` lists the allowed APIs. It is an accident
   guard: a string built at run time, the platform's own conversions and the instance's read-time
-  scripts are among its limits. No command opens a frame yet (B-915, B-948); without one nothing
-  changes.
+  scripts are among its limits. A second line judges every script posted in a frame, those the
+  CLI builds included ([SECURITY.md](SECURITY.md#never-in-a-story-frame), B-947): no flag or comment
+  lifts a suppression comment, `autoSysFields(false)`, a write to the MID queue, a `TableUtils`
+  drop or a write to a table named at run time there, nor `setWorkflow(false)`,
+  `setUseEngines(false)`, an insert into `syslog*` or a limited `updateMultiple()`. No command opens
+  a frame yet (B-915, B-948); without one nothing changes.
 - Reserved property: `ai4snow.policy` belongs to the instance owner, who sets it in the
   instance ([The instance policy](#the-instance-policy-ai4snowpolicy)); ai-4-snow never creates or
   edits it. The analyzer refuses a write of it on every

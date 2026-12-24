@@ -163,7 +163,7 @@
         },
         "neverList": {
           "type": "object",
-          "description": "B-019: the never list the script was judged against (src/never/never-v1.json). A row of scope `everywhere` is refused on any profile whatever the flags, in the forms the analyzer sees (SECURITY.md, Analyzer limits). A row of scope `frame` applies only inside a story frame, which no command opens yet: WRITE-UNRESOLVED-TABLE (B-036), which elsewhere --allow unlocks, and NEVER-TABLEUTILS-DROP (B-035), a call that B-947 matches. Its version goes up with every row added or changed.",
+          "description": "B-019: the never list the script was judged against (src/never/never-v1.json). A row of scope `everywhere` is refused on any profile whatever the flags, in the forms the analyzer sees (SECURITY.md, Analyzer limits). A row of scope `frame` applies only inside a story frame, which no command opens yet: WRITE-UNRESOLVED-TABLE (B-036), which elsewhere --allow unlocks, and NEVER-TABLEUTILS-DROP (B-035), a drop through TableUtils. Its version goes up with every row added or changed.",
           "properties": {
             "version": {
               "type": "integer",

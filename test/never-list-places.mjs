@@ -141,11 +141,12 @@ function assertRefused(row, verdict, script) {
 /**
  * The places that enforce the list; each item that builds one adds it here, with its checks. A
  * place with `everywhereOnly` does not enforce the rows of scope `frame`, and only a place with
- * `frameCalls: true` applies the `calls` of a row of scope `frame` (B-035), which no place does
- * before B-947.
+ * `frameCalls: true` applies the `calls` of a row of scope `frame` (B-035): the analyzer, in a frame
+ * (B-947).
  */
 const PLACES = {
   analyzer: {
+    frameCalls: true,
     refuses(row, script) {
       assertRefused(row, judge(script, {}, contextOf(row)), script);
     },
@@ -2133,6 +2134,19 @@ const CASES = {
   },
 };
 
+CASES["tableutils-drop"] = {
+  analyzer: {
+    refused: [
+      "new TableUtils('x_acme_tmp').drop('x_acme_tmp');",
+      "var t = 'x_acme_tmp';\nnew TableUtils(t).dropTableAndExtensions(t);",
+      "var tu = new global.TableUtils('x_acme_tmp');\nvar again = tu;\nagain.dropAndClean('x_acme_tmp');",
+      "var tu = new TableUtils('x_acme_tmp');\ntu['dr' + 'op']('x_acme_tmp');",
+      "TableUtils.prototype.drop.call(new TableUtils('x_acme_tmp'), 'x_acme_tmp');",
+    ],
+    neighbour: ["return new TableUtils('x_acme_tmp').tableExists();", "var list = { drop: function (n) { return n; } };\nreturn list.drop('x_acme_tmp');"],
+  },
+};
+
 CASES["unresolved-table"] = {
   analyzer: {
     refused: [
@@ -2163,9 +2177,9 @@ for (const [id, cases] of Object.entries(BEFORE_CASES)) CASES[id].before = cases
 /**
  * Whether a place applies a matcher of a row by the row's scope: a place with `everywhereOnly`
  * applies no row of scope `frame` (B-036), and the `calls` of a row of scope `frame` only a place
- * with `frameCalls: true` (B-035): the analyzer and its text scan match the calls of the rows of
- * scope `everywhere` (B-259), and B-947 builds the place in a frame. A place's `applies` names the
- * kinds it reads (B-259).
+ * with `frameCalls: true` (B-035, B-947): the analyzer. Its text scan matches the calls of the rows of
+ * scope `everywhere` (B-259); in a frame a script it judges is refused whole (B-967). A place's
+ * `applies` names the kinds it reads (B-259).
  */
 const applies = (row, matcher, place) =>
   !(place.everywhereOnly && row.scope === "frame") && !(row.scope === "frame" && matcher.calls !== undefined && place.frameCalls !== true);

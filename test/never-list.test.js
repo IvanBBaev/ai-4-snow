@@ -4,7 +4,7 @@
 // A place registers in its own item (the analyzer and its text scan here; `before()` with B-034;
 // the change set's and the frame's validators later): a row without a case for a registered place
 // that applies it fails. The `calls` of a row of scope `frame` (B-035's `TableUtils.drop*`) need
-// their cases once a place in a frame that applies them registers (B-947).
+// their cases at a place that applies them: the analyzer in a frame (B-947).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -185,16 +185,20 @@ test("every row × every registered place has a refused case and a passing neigh
     "NEVER-CONTROL control-audit × before: no refused case",
     "NEVER-CONTROL control-audit × before: no neighbour",
   ]);
-  // A place in a frame that applies every row and every kind (B-947's) needs its cases for each.
-  const inFrame = { ...PLACES, frame: { ...PLACES.analyzer, frameCalls: true } };
+  // Another place that applies every row and every kind needs its cases for each.
+  const inFrame = { ...PLACES, frame: PLACES.analyzer };
   assert.deepEqual(missingCases(NEVER_LIST, CASES, inFrame).length, 2 * NEVER_LIST.rows.flatMap((row) => row.match).length);
-  // B-035: a frame row's calls need no case at the places registered today, which do not apply them,
-  // and both at a place in a frame that does.
+  // B-035, B-947: a frame row's calls need both cases at each place that applies them, and none at the others.
   assert.ok(NEVER_LIST.rows.some((row) => row.scope === "frame" && row.match.some((matcher) => matcher.calls)));
   assert.deepEqual(
     missingCases(NEVER_LIST, CASES, inFrame).filter((line) => line.startsWith("NEVER-TABLEUTILS-DROP ")),
     ["NEVER-TABLEUTILS-DROP tableutils-drop × frame: no refused case", "NEVER-TABLEUTILS-DROP tableutils-drop × frame: no neighbour"],
   );
+  const { "tableutils-drop": _drop, ...withoutDrop } = CASES;
+  assert.deepEqual(missingCases(NEVER_LIST, withoutDrop, PLACES), [
+    "NEVER-TABLEUTILS-DROP tableutils-drop × analyzer: no refused case",
+    "NEVER-TABLEUTILS-DROP tableutils-drop × analyzer: no neighbour",
+  ]);
   assert.deepEqual(missingCases(NEVER_LIST, { ...CASES, stale: {} }, PLACES), ["stale: cases for a matcher the list does not have"]);
 });
 
@@ -262,7 +266,7 @@ test("B-035: a call pattern whose class starts with global. or ends in .prototyp
   }
 });
 
-test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets TableUtils's drops in a frame only; outside one the drop keeps its tier X, and no place applies the row until B-947", () => {
+test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets TableUtils's drops in a frame only; outside one the drop keeps its tier X, and in one the analyzer reports the row (B-947)", () => {
   const row = NEVER_LIST.rows.find((r) => r.id === "NEVER-TABLEUTILS-DROP");
   assert.deepEqual([row.scope, row.rule, row.verified, row.match.map((m) => m.id)], ["frame", "NEVER-TABLEUTILS-DROP", true, ["tableutils-drop"]]);
   const hits = (cls, method, place = { frame: true }) => {
@@ -290,8 +294,8 @@ test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets Table
     assert.deepEqual(hits(cls, method), [], `${cls}.${method}`);
   }
   assert.deepEqual(hits("TableUtils", "drop", {}), []);
-  // The analyzer and its text scan match the calls of the rows of scope everywhere (B-259): outside a
-  // frame no call class of this row is catalogued for them, and in one the place that would is B-947's.
+  // Outside a frame the analyzer and its text scan match the calls of the rows of scope everywhere (B-259):
+  // no call class of this row is catalogued for them there.
   assert.ok(!neverCallClasses().has("tableutils") && neverCallClasses({ frame: true }).has("tableutils"));
   assert.deepEqual(neverClassCallHits("TableUtils"), []);
   assert.ok(!NEVER_RULES.has(row.rule));
@@ -305,7 +309,7 @@ test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets Table
     ["block", "block", "approve", "--allow WRITE-SCHEMA", "x_acme_tmp", undefined],
   );
   assert.ok(!outside.findings.some((f) => f.rule === row.rule || f.never));
-  // In a frame today B-967's read list refuses it before any request, whatever the flags; B-947 adds the row behind it.
+  // In a frame the row is refused before any request, whatever the flags (B-947), behind B-967's read list; --allow of it is a usage error.
   const frame = { protected: false, frame: FRAME };
   for (const flags of [{}, { write: true, reason: "approved", allow: ["WRITE-SCHEMA"], force: true }]) {
     const framed = judge(p19, flags, frame);
@@ -314,7 +318,12 @@ test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets Table
       framed.findings.some((f) => f.rule === "FRAME-READ-STRICT" && f.action === "block"),
       JSON.stringify(flags),
     );
-    assert.ok(!framed.findings.some((f) => f.rule === row.rule), JSON.stringify(flags));
+    assert.deepEqual(
+      framed.findings.filter((f) => f.rule === row.rule).map((f) => [f.action, f.resolve, f.unlock, f.never]),
+      [["block", "none", undefined, true]],
+      JSON.stringify(flags),
+    );
+    assert.equal(framed.neverBlocked, true);
   }
 });
 
@@ -1422,7 +1431,7 @@ test("a comment never lowers a never rule, and its META-SUPPRESS-IGNORED names n
   assert.equal(ignored.fix, "It is on ai-4-snow's never list, which no flag unlocks: change the script instead.");
   assert.deepEqual(verdict.suppressed, []);
   assert.equal(verdict.decision, "block");
-  // WRITE-UNRESOLVED-TABLE: the user's --allow outside a frame, the never list's words inside one (B-036).
+  // WRITE-UNRESOLVED-TABLE: the user's --allow outside a frame, the frame's words inside one, which refuses the comment itself (B-036, B-947).
   const unresolved = "// ai4snow-disable-next-line WRITE-UNRESOLVED-TABLE -- approved\nnew GlideQuery(A4S.params.t).where('a', 1).deleteMultiple();";
   const fixIn = (context) => {
     const { findings, suppressed, decision } = judge(unresolved, {}, context);
@@ -1431,7 +1440,10 @@ test("a comment never lowers a never rule, and its META-SUPPRESS-IGNORED names n
   };
   assert.equal(fixIn({ protected: false }), "Only the user unlocks it, on the command line (--allow WRITE-UNRESOLVED-TABLE).");
   assert.equal(fixIn({ protected: true }), "Change the script instead.");
-  assert.equal(fixIn({ protected: false, frame: FRAME }), "It is on ai-4-snow's never list, which no flag unlocks: change the script instead.");
+  assert.equal(
+    fixIn({ protected: false, frame: FRAME }),
+    "Leave it out: no approval, flag or comment allows it in a story frame. If the change is needed, a person makes it in the instance.",
+  );
 });
 
 // ---------------------------------------------------------------------------------------

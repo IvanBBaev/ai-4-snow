@@ -9,6 +9,7 @@ import { analyzeWithComments } from "./index.js";
 import {
   decidePrerun,
   FRAME_RULE,
+  frameVersion,
   POLICY_PROPERTY_RULE,
   type AppliedSuppression,
   type Decision,
@@ -235,6 +236,8 @@ export interface NeverNextHints {
   unnamed?: "only" | "some";
   /** The script runs in a story frame, where it only reads: no hint says how to restructure a write (B-259 review round 2). */
   framed?: boolean;
+  /** The version of the never list the frame names, in words (B-947); the list's own without it. */
+  frameVersion?: string;
   /** The script did not parse: only the text scan judged it. */
   unparsed?: boolean;
   /** The analyzer failed on the script (ANALYZER-INTERNAL): only the text scan judged it. */
@@ -250,7 +253,10 @@ const UPDATE_SET_RULES: ReadonlySet<string> = new Set(["WRITE-UPDATESET-SWITCH",
 const RIGHTS_RULES: ReadonlySet<string> = new Set(["NEVER-GRANT", "NEVER-IMPERSONATE", "NEVER-DECRYPT", "NEVER-CREDENTIAL"]);
 
 /** The rows that take a call that may write nothing (B-946). */
-const CALL_RULES: ReadonlySet<string> = new Set(["NEVER-IMPERSONATE", "NEVER-DECRYPT"]);
+const CALL_RULES: ReadonlySet<string> = new Set(["NEVER-IMPERSONATE", "NEVER-DECRYPT", "WRITE-AUTOSYSFIELDS", "NEVER-TABLEUTILS-DROP"]);
+
+/** A suppression comment, which a story frame refuses (B-947): `next` names the comment, not a write. */
+const COMMENT_RULE = "META-SUPPRESS-IGNORED";
 
 /**
  * The `next` of a script the never list refuses (B-019), on every profile: it names the rules and
@@ -260,7 +266,7 @@ const CALL_RULES: ReadonlySet<string> = new Set(["NEVER-IMPERSONATE", "NEVER-DEC
  */
 export function neverNext(rules: readonly string[], hints: NeverNextHints = {}): string {
   const sorted = [...new Set(rules)].sort();
-  const others = sorted.filter((rule) => rule !== POLICY_PROPERTY_RULE);
+  const others = sorted.filter((rule) => rule !== POLICY_PROPERTY_RULE && rule !== COMMENT_RULE);
   const parts: string[] = [];
   if (sorted.includes(POLICY_PROPERTY_RULE) && hints.unnamed !== "only") {
     parts.push("Remove the write to ai4snow.policy: that property is reserved, and only the instance owner sets it, in the instance.");
@@ -277,6 +283,7 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
       `Remove the writes${others.some((rule) => CALL_RULES.has(rule)) ? " and calls" : ""} ${others.join(", ")} found${others.length < sorted.length ? " too" : ""}; if such a change is needed, a person makes it in the instance.`,
     );
   }
+  if (sorted.includes(COMMENT_RULE)) parts.push("Remove every ai4snow-disable comment: no comment lowers a finding in a story frame.");
   if (sorted.some((rule) => UPDATE_SET_RULES.has(rule))) {
     parts.push(
       "A person selects the update set and the application in the instance's UI, and completes the set there; for a separate AI account, only a person's signed selection when a story frame opens may select it (B-945, which ai-4-snow does not offer yet). No script switches them or changes a set.",
@@ -309,7 +316,7 @@ export function neverNext(rules: readonly string[], hints: NeverNextHints = {}):
     }
   }
   parts.push(
-    `${sorted.join(", ")} ${sorted.length > 1 ? "are" : "is"} on ai-4-snow's never list (version ${NEVER_LIST.version}). No flag unlocks this. Tell the user.`,
+    `${sorted.join(", ")} ${sorted.length > 1 ? "are" : "is"} on ai-4-snow's never list (${hints.frameVersion ?? `version ${NEVER_LIST.version}`}). No flag unlocks this. Tell the user.`,
   );
   return parts.join(" ");
 }
@@ -328,6 +335,8 @@ export function nextStep(
   unparsed = false,
   /** `--force` lacks only `--write` (PolicyResult.forceNeedsWrite); `raw`: the run has `--raw`, which a write refuses. */
   force: { needsWrite?: boolean; raw?: boolean } = {},
+  /** In a story frame: the never list's version it was opened with, as {@link frameVersion} words it (B-947). */
+  frame?: string,
 ): string | undefined {
   if (decision !== "block" && decision !== "protected") return undefined;
   // The never list comes first, on every profile: nothing else the agent could do sends the script.
@@ -344,6 +353,7 @@ export function nextStep(
         ...(unnamed.length > 0 ? { unnamed: unnamed.length === policy.length ? "only" : "some" } : {}),
         failed: findings.some(analyzerFailed),
         ...(runtime ? { runtime } : {}),
+        ...(frame === undefined ? {} : { frameVersion: frame }),
         ...(framed
           ? { framed }
           : {
@@ -353,11 +363,24 @@ export function nextStep(
             }),
       },
     );
+  // What a frame refuses with the rule's own text (B-947): how to write the script without it.
+  const refusedHere =
+    frame === undefined
+      ? []
+      : [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort().flatMap((rule) => {
+          const def = RULE_CATALOG.get(rule);
+          return def?.frame === "refuse" && def.frameText ? [`${rule}: ${def.frameText.fix}`] : [];
+        });
   // In a frame, FRAME-READ-STRICT's words list what the script may use (B-967), and the never list's follow.
   if (findings.some((f) => f.rule === FRAME_RULE && f.action === "block")) {
-    return frameNext({ unparsed, ...(never.length > 0 ? { never: neverWords(true) } : {}) });
+    return frameNext({
+      unparsed,
+      ...(refusedHere.length > 0 ? { refused: refusedHere.join(" ") } : {}),
+      ...(never.length > 0 ? { never: neverWords(true) } : {}),
+    });
   }
-  if (never.length > 0) return neverWords();
+  if (never.length > 0) return [...refusedHere, neverWords()].join(" ");
+  if (refusedHere.length > 0) return [...refusedHere, "No flag or comment lifts this in a story frame."].join(" ");
   if (writeRefused) return readOnlyNext(refused);
   // Counted as the agent sees them: one entry per rule, resolve and message.
   const blocks = groupFindings(findings.filter((f) => f.action === "block"));
@@ -524,7 +547,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
       ...(write ? { write: true } : {}),
       ...(knowledge ? { knowledge } : {}),
       ...(target ? { es: target.es, scope: target.scope } : {}),
-      ...(options.context.frame ? { frame: true } : {}),
+      ...(options.context.frame !== undefined ? { frame: true } : {}),
       ...(options.files ? { files: options.files } : {}),
       ...(options.perfAllow?.length ? { perfAllow: options.perfAllow } : {}),
     });
@@ -559,10 +582,11 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
-  // FRAME-READ-STRICT's next (B-967), then the refusal of a did-you-mean that stopped at its bound,
+  // FRAME-READ-STRICT's next (B-967), what the frame refuses with its own text (B-947), then the refusal of a did-you-mean that stopped at its bound,
   // which reads the name it stopped at (FIX-308; `certain` marks it until it is stripped here). A PERF
   // block comes after the others: the query it judges may change with their fixes (B-272).
   const stopped = new Set(visible.filter(isTypoBound).map((f) => f.message));
+  const refusedInFrame = (f: Finding): boolean => options.context.frame !== undefined && RULE_CATALOG.get(f.rule)?.frame === "refuse";
   const atBound = (f: Finding): boolean => f.rule === "CORR-UNDEFINED-VAR" && stopped.has(f.message);
   const grouped = groupFindings(
     visible.map(
@@ -573,16 +597,22 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
       (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
       Number(b.never === true) - Number(a.never === true) ||
       Number(b.rule === FRAME_RULE) - Number(a.rule === FRAME_RULE) ||
+      Number(refusedInFrame(b)) - Number(refusedInFrame(a)) ||
       Number(atBound(b)) - Number(atBound(a)) ||
       Number(a.action === "block" && isPerf(a)) - Number(b.action === "block" && isPerf(b)) ||
       a.line - b.line ||
       a.column - b.column,
   );
   const shown = options.all ? grouped : grouped.slice(0, MAX_SHOWN_FINDINGS);
-  const next = nextStep(policy.findings, policy.refused, policy.decision, policy.writeRefused, !analysis.parsed, {
-    needsWrite: policy.forceNeedsWrite,
-    raw: Boolean(options.raw),
-  });
+  const next = nextStep(
+    policy.findings,
+    policy.refused,
+    policy.decision,
+    policy.writeRefused,
+    !analysis.parsed,
+    { needsWrite: policy.forceNeedsWrite, raw: Boolean(options.raw) },
+    options.context.frame === undefined ? undefined : frameVersion(options.context.frame),
+  );
   // B-253: every name the knowledge flags is asserted, stale or not, forced, suppressed or not (a
   // name with capitals in write mode only, FIX-034); --raw posts no wrapper, so nothing can assert.
   const assertions = !options.raw && knowledge ? schemaAssertions(analysis.findings, inWriteMode(options.flags.write, mode)) : undefined;

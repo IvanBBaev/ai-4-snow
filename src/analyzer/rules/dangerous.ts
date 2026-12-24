@@ -68,7 +68,7 @@ export const DANGEROUS_RULES: readonly RuleDef[] = [
   { id: "EXEC-JAVA", tier: "X", suppressible: false },
   { id: "EXEC-ASYNC-JOB", tier: "X", suppressible: false },
   // Writes to the MID server's queue and agents (B-259; OD-22 Q2).
-  { id: "EXEC-REMOTE-MID", tier: "X", suppressible: false },
+  { id: "EXEC-REMOTE-MID", tier: "X", suppressible: false, frame: "never" },
   { id: "EXEC-DYNAMIC-MEMBER", tier: "X", suppressible: false },
   { id: "SEC-DECRYPT", tier: "X", suppressible: false },
   { id: "SEC-IMPERSONATE", tier: "X", suppressible: false },

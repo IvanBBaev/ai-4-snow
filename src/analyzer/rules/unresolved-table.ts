@@ -44,7 +44,8 @@
 // position gives those tables. No other rule does that, so the tier-X effects of those tables
 // (WRITE-SECURITY-TABLE, WRITE-SCHEMA, …) are reported here, at the write, under their own rule,
 // but for the tables the table rules already see written there (by a call or a tag of the member,
-// or by a run of it through `.call`, `.apply` or `Reflect.apply`). Where another call gives
+// or by a run of it through `.call`, `.apply` or `Reflect.apply`); so is WRITE-LOG-INSERT, for an
+// insert on a table of the system log (B-947). Where another call gives
 // anything else, the function may be entered in a way the analyzer does not see, or the record may
 // be another one (below), the write is WRITE-UNRESOLVED-TABLE beside them. Everything else (a
 // record a function returned, getRefRecord(), an array's element, `current`, a caught value, a
@@ -119,6 +120,7 @@ import { globalNames, valueParts } from "./global-names.js";
 import { unwrap } from "./records.js";
 import { runs } from "./runs.js";
 import { unlistedMethodOf } from "./unmodeled.js";
+import { isInsert, logInsert, logTable } from "./write.js";
 
 export const UNRESOLVED_TABLE_RULE = "WRITE-UNRESOLVED-TABLE";
 
@@ -242,6 +244,8 @@ interface Site {
    * of the record a run of it through `.call`, `.apply` or `Reflect.apply` is on. Their findings come from there.
    */
   seen?: ReadonlySet<string>;
+  /** What an insert does, in the catalogue's words: on a table of the system log it is WRITE-LOG-INSERT too (B-947). */
+  inserts?: string;
   /** The receiver's type is not known, so the value may be no record at all. */
   untyped: boolean;
   /** Counts only when one of these variables, which hold the method, is called. */
@@ -342,6 +346,12 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
     return NEVER_OPS.filter((op) => ops.has(op));
   };
 
+  /** `inserts` of a site for the insert among `matches`, if one is. */
+  const insertsOf = (matches: readonly EffectMatch[]): Pick<Site, "inserts"> => {
+    const insert = matches.find(isInsert);
+    return insert ? { inserts: insert.entry.effect } : {};
+  };
+
   /** True when an expression may be a record on a table that is not known. */
   const mayBeUnresolvedRecord = (node: AnyNode, ctx: WalkContext): boolean =>
     ctx.valueOf(node).some((v) => (v.kind === "GR" || v.kind === "GQ") && v.table === null);
@@ -374,7 +384,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       position: positionOf(member.property),
       what: typed?.receiver ? `${typed.receiver}.${name}()` : `${name}()`,
       ops: opsOf(open),
-      ...(record ? { record } : {}),
+      ...(record ? { record, ...insertsOf(open) } : {}),
       ...(called ? { seen: writtenTables(matches) } : {}),
       untyped: !typed,
     });
@@ -820,7 +830,13 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       const known = record && record.type !== "SpreadElement" ? record : undefined;
       // `.call`, `.apply` and `Reflect.apply` run it here, on that record; a bound one runs elsewhere.
       const seen = known && (isApplied || through !== "bind") ? { seen: tablesHere(known, ctx) } : {};
-      add(node, { ...site, ...(known ? { record: known } : {}), ...seen, untyped: !known || !mayBeUnresolvedRecord(known, ctx) });
+      // A method bound to a record has no `seen`: the write rules report its insert into the system log where it is
+      // taken from a record of that log, and where the bound function is called in place (B-947).
+      const outer = ctx.ancestors[ctx.ancestors.length - 3];
+      const inPlace = through === "bind" && outer?.type === "CallExpression" && outer.callee === call;
+      const direct = through === "bind" && logTable([...tablesHere(node.object, ctx), ...(known && inPlace ? tablesHere(known, ctx) : [])]) !== undefined;
+      const inserts = known && !direct ? insertsOf(matches) : {};
+      add(node, { ...site, ...(known ? { record: known } : {}), ...inserts, ...seen, untyped: !known || !mayBeUnresolvedRecord(known, ctx) });
       return;
     }
     const typed = isHelper || matches.some((match) => match.via === "class");
@@ -1443,6 +1459,12 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         const tables = seen?.size ? new Set([...found.tables].filter((table) => !seen.has(table))) : found.tables;
         for (const [rule, { table, entry, more }] of rulesOf(tables)) {
           report(ctx, rule, site, tableMessage(site.what, more > 0 ? `${table} and ${more} more such table${more > 1 ? "s" : ""}` : table, entry));
+        }
+        // As the write rules report an insert into the system log where they see its table (write.ts, B-947).
+        const log = site.inserts !== undefined && logTable(seen ?? []) === undefined ? logTable(found.tables) : undefined;
+        if (log !== undefined) {
+          const { rule, message, fix } = logInsert(`${site.what} ${site.inserts} in ${log}.`);
+          report(ctx, rule, site, message, { fix, unlock: "--write" });
         }
         return held;
       };

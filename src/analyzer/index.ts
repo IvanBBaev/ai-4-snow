@@ -79,7 +79,10 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               writeRule({ rollback: options.rollback, ...hooks }),
               dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
               // What the scripts of the script's own javascript: values write, the whole script trusts no longer (FIX-156).
-              neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge, tracker, valueScripts: valueScriptsReplace }, sink),
+              neverRule(
+                { files: options.files, raw: options.raw, frame: options.frame, knowledge: options.knowledge, tracker, valueScripts: valueScriptsReplace },
+                sink,
+              ),
               // After the never rule: a table the parameters name counts only while it trusts the parameters (FIX-159, FIX-156).
               ...unresolvedTableRules({
                 raw: options.raw,
@@ -127,7 +130,14 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
               walk(
                 parsed.program,
                 [
-                  neverRule({ files: options.files, raw: options.raw, knowledge: options.knowledge, valueScripts: valueScriptsReplace, distrust: true }),
+                  neverRule({
+                    files: options.files,
+                    raw: options.raw,
+                    frame: options.frame,
+                    knowledge: options.knowledge,
+                    valueScripts: valueScriptsReplace,
+                    distrust: true,
+                  }),
                   // As the first walk's, but trusting none of the script's data: the knowledge and --raw its values' scripts are judged with (FIX-287, FIX-273).
                   queryScriptRule({
                     ...(options.files ? { files: options.files } : {}),

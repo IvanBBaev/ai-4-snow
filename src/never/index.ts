@@ -7,8 +7,8 @@
 // loads, and an invalid file throws: nothing runs with a list it cannot read (fail closed).
 //
 // Rows of scope `everywhere` apply to every run, rows of scope `frame` only inside a story frame
-// (WRITE-UNRESOLVED-TABLE, B-036; NEVER-TABLEUTILS-DROP, B-035, a call, which no place matches in
-// a frame before B-947). Names are compared trimmed and in lower case; a pattern's trailing `*`
+// (WRITE-UNRESOLVED-TABLE, B-036; NEVER-TABLEUTILS-DROP, B-035, a call the analyzer matches in a
+// frame, B-947). Names are compared trimmed and in lower case; a pattern's trailing `*`
 // matches by prefix.
 //
 // A matcher names one kind of change (B-019; B-259 added three, FIX-154 the last): record writes on
@@ -601,6 +601,9 @@ const at = (place: NeverPlace): Matchers => (place.frame === true ? IN_FRAME : O
 export function neverRows(place: NeverPlace = {}): readonly NeverRow[] {
   return at(place).rows;
 }
+
+/** The fix of every never finding. */
+export const NEVER_FIX = "Remove this write. If the change is needed, a person makes it in the instance; ai-4-snow never sends it.";
 
 /** The rule IDs of the rows that apply to every run (scope `everywhere`): what no flag unlocks. */
 export const NEVER_RULES: ReadonlySet<string> = new Set(neverRows().map((row) => row.rule));

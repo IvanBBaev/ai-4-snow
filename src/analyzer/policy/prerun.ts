@@ -27,7 +27,7 @@
 // The policy runs on ungrouped findings, one per occurrence; grouping into `lines` is
 // done later by the output layer.
 
-import { neverRules } from "../../never/index.js";
+import { NEVER_FIX, neverRules } from "../../never/index.js";
 import { hasReasonText } from "../../reason.js";
 import type { Finding, Resolve } from "../types.js";
 
@@ -40,6 +40,15 @@ export interface RuleDef {
   tier: Tier;
   /** May be lowered by an inline suppression comment (§7.2). Tier W/X and DATA-SECRET-* never are. */
   suppressible: boolean;
+  /**
+   * The rule's place in a story frame (B-947; OD-53 I4-U20), where no approval, flag or comment
+   * unlocks a finding of it: `never`, refused like a row of the never list, with the list's version
+   * the frame was opened with; `refuse`, refused with the rule's own text ({@link frameText}).
+   * Without it, and outside a frame, the tier alone decides.
+   */
+  frame?: "never" | "refuse";
+  /** What a finding of a `refuse` rule says in a frame, after the rule's own message, and what to do instead. */
+  frameText?: { message: string; fix: string };
 }
 
 export type RuleCatalog = ReadonlyMap<string, RuleDef>;
@@ -117,7 +126,10 @@ export interface PolicyContext {
   /**
    * The script runs inside a story frame: its id and the never list's version it was opened
    * with (B-967; shared with B-947 and B-925). FRAME-READ-STRICT judges the script, and its
-   * findings hold like the never list's. No caller sets it before frames exist (B-908, B-948).
+   * findings hold like the never list's; so do those of a rule with a `frame` (B-947), a second
+   * line that also judges the scripts the CLI builds. Any value but `undefined` is a frame, also
+   * one with no id or version: a malformed frame is never read as "no frame". No caller sets it
+   * before frames exist (B-948).
    */
   frame?: { id: string; neverVersion: number };
   /**
@@ -177,7 +189,7 @@ export interface PolicyResult {
   writeRefused: boolean;
   /** A finding of the never list (B-019) blocks: nothing unlocks the script on any profile; `decision` is `block`. */
   neverBlocked: boolean;
-  /** FRAME-READ-STRICT blocks (B-967): in a frame nothing unlocks the script on any profile; `decision` is `block`. */
+  /** FRAME-READ-STRICT (B-967), or a rule a frame refuses (`frame: "refuse"`, B-947), blocks: in a frame nothing unlocks the script on any profile; `decision` is `block`. */
   frameBlocked: boolean;
   suppressed: AppliedSuppression[];
   /** What `--allow` unlocked: tier X rule IDs, and `<RULE>:<table>` on a protected instance (B-273). */
@@ -267,6 +279,15 @@ export const SECRET_REDACTION_RULE = "DATA-SECRET-FIELD";
  */
 export const FRAME_RULE = "FRAME-READ-STRICT";
 
+/** What a finding a frame puts on the never list tells the agent to do (B-947). */
+const FRAME_NEVER_FIX = "Leave it out: no approval, flag or comment allows it in a story frame. If the change is needed, a person makes it in the instance.";
+
+/** The never list's version the frame was opened with, for messages; a malformed frame has none (B-947). */
+export function frameVersion(frame: { neverVersion?: unknown } | null | undefined): string {
+  const version = frame?.neverVersion;
+  return typeof version === "number" && Number.isInteger(version) && version > 0 ? `version ${version}, the frame's` : "the frame names no version of it";
+}
+
 export function decidePrerun(input: PolicyInput): PolicyResult {
   const { flags, context } = input;
   const rules = new Map<string, RuleDef>(POLICY_RULES.map((r) => [r.id, r]));
@@ -282,11 +303,20 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // 1. Default actions come from the rules, for the context they ran in. No write runs on a
   // protected instance, so whether it could be rolled back does not matter there. A never
   // finding blocks, whatever the rule that reported it said.
-  const never = neverRules({ frame: context.frame !== undefined });
+  const inFrame = context.frame !== undefined;
+  const never = neverRules({ frame: inFrame });
+  // What a frame refuses with the rule's own text (B-947): held here, so no later step reads its tier.
+  const frameRefused = new Set<PolicyFinding>();
   let findings: PolicyFinding[] = input.findings.filter((f) => !(context.protected && f.rule === "WRITE-NO-ROLLBACK")).map((f) => ({ ...f }));
   for (const f of findings) {
-    if (never.has(f.rule)) holdNever(f);
+    const def = inFrame ? rules.get(f.rule) : undefined;
+    if (def?.frame === "never" || (inFrame && never.has(f.rule) && !neverRules().has(f.rule))) holdFrameNever(f, context.frame);
+    else if (never.has(f.rule)) holdNever(f);
     else if (f.rule === FRAME_RULE) holdFrame(f);
+    else if (def?.frame === "refuse") {
+      holdFrameRefused(f, def);
+      frameRefused.add(f);
+    }
   }
   const hasWriteTier = findings.some((f) => tierOf(f.rule) !== "R");
 
@@ -325,7 +355,9 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // --raw write refusal, which nothing would check instead (B-253).
   const suppressed: AppliedSuppression[] = [];
   const held: HeldFinding[] = [];
+  // In a story frame no comment lowers anything: suppress.ts refuses the comment itself (B-947).
   findings = findings.filter((f) => {
+    if (inFrame) return true;
     const s = input.suppressions?.find((s) => s.rule === f.rule && (s.line === undefined || s.line === f.line));
     if (s && perfHeld.has(f)) held.push({ rule: f.rule, line: f.line });
     if (!s || !isSuppressible(rules.get(f.rule), context) || f.certain || f.never || rawRefusal(f, context)) return true;
@@ -346,7 +378,7 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
       holdNever(f);
       continue;
     }
-    if (tier === "R") continue;
+    if (tier === "R" || frameRefused.has(f)) continue;
     if (context.protected) {
       f.action = "block";
       f.resolve = "none";
@@ -415,10 +447,10 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   else findings.push(...unusedFlagFindings(findings, flags, tierOf, rules, Boolean(context.unparsed)));
 
   // 7. Decide. A never finding comes first: the script never runs, on any profile; so does a
-  // FRAME-READ-STRICT one in a frame. Then a refused write: no flag and no fix of another finding
+  // FRAME-READ-STRICT one, or one a frame refuses, in a frame. Then a refused write: no flag and no fix of another finding
   // sends it. A block comes before the protected confirmation, so the user confirms the script that runs.
   const neverBlocked = findings.some((f) => f.never && f.action === "block");
-  const frameBlocked = findings.some((f) => f.rule === FRAME_RULE && f.action === "block");
+  const frameBlocked = findings.some((f) => (f.rule === FRAME_RULE || frameRefused.has(f)) && f.action === "block");
   const writeRefused = !neverBlocked && !frameBlocked && context.protected && (flags.write || refused.size > 0);
   // OD-30 (U16): no block without a finding. --write alone, refused, gets one of its own.
   if (writeRefused && refused.size === 0) findings.push(writeRefusedFinding());
@@ -464,6 +496,26 @@ function holdFrame(f: PolicyFinding): void {
   delete f.unlock;
 }
 
+/**
+ * A finding on the never list in a story frame only (B-947): a rule with `frame: "never"`, or a row of
+ * scope `frame`. Its rule wrote it for a run a flag may unlock, so the list and the frame's version are added where its message lacks them.
+ */
+function holdFrameNever(f: PolicyFinding, frame: PolicyContext["frame"]): void {
+  holdNever(f);
+  const named = `never list (version ${String(frame?.neverVersion)})`;
+  if (!f.message.includes(named))
+    f.message = `${f.message} In a story frame this is on ai-4-snow's never list (${frameVersion(frame)}), and no flag unlocks it.`;
+  // The list's own fix names no flag either, so a rule that gave it keeps it (WRITE-UNRESOLVED-TABLE).
+  if (f.fix !== NEVER_FIX) f.fix = FRAME_NEVER_FIX;
+}
+
+/** A finding a story frame refuses with the rule's own text (`frame: "refuse"`, B-947). */
+function holdFrameRefused(f: PolicyFinding, def: RuleDef): void {
+  holdFrame(f);
+  f.message = `${f.message} ${def.frameText?.message ?? "A story frame does not run it."} No flag or comment unlocks it in a frame.`;
+  f.fix = def.frameText?.fix ?? "Leave it out of a script for a story frame.";
+}
+
 function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, context: PolicyContext): string[] {
   const errors: string[] = [];
   // A reason of invisible characters or blank glyphs only is no reason (FIX-066, FIX-104): the requirement tests the cleaned text.
@@ -481,6 +533,8 @@ function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, co
       // B-273: elsewhere the finding only warns, and the entry stays the usage error it was.
       if (!context.protected) errors.push(`--allow ${id}: a rule with a table unlocks only a PERF finding on a protected instance; drop it`);
     } else if (PROTECTED_PERF_ESCALATION.has(id.split(":", 1)[0]!) && id.includes(":")) errors.push(`--allow ${id}: not a table name after the rule ID`);
+    else if (inFrame && rules.get(id)?.frame === "never") errors.push(`--allow ${id}: ${id} is on the never list in a story frame; no flag unlocks it`);
+    else if (inFrame && rules.get(id)?.frame === "refuse") errors.push(`--allow ${id}: a story frame refuses ${id} whatever the flags; no flag unlocks it`);
     else if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
   }
   return errors;

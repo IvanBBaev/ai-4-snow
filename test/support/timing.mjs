@@ -29,8 +29,9 @@ export const SLOW_RUNNER = process.platform === "win32" && Boolean(process.env.C
  * analyzer's options. Its best run on the reference machine, the owner's at a low load (FIX-138's
  * Outcome), is recorded here with that machine: the highest of its best runs on the four Node versions
  * CI tests, so that the budgets hold unscaled there on each. The factor is the workload's best on the
- * runner divided by it, clamped to [1, 2], so a runner faster than the reference keeps the budgets and
- * one slower gets at most twice them. The workload it was measured with is recorded too, acorn's
+ * runner divided by it, clamped to [1, 3], so a runner faster than the reference keeps the budgets and
+ * one slower gets at most three times them (OD-80, E20-Q3: a CI runner measured 2.96). A factor that
+ * reaches 3, or a leg over its budget below it, goes back to a decision. The workload it was measured with is recorded too, acorn's
  * version and the 1,000-line script's SHA-256: the test checks both before it calibrates, so that a
  * changed parser or script asks for a new measurement instead of moving every runner's budgets.
  */
@@ -43,7 +44,7 @@ export const COLD_REFERENCE = Object.freeze({
 });
 
 export function calibrationFactor(workloadBestMs, referenceMs = COLD_REFERENCE.workloadBestMs) {
-  return Math.min(2, Math.max(1, workloadBestMs / referenceMs));
+  return Math.min(3, Math.max(1, workloadBestMs / referenceMs));
 }
 
 /** A cold-start budget on this runner: scaled by the calibration factor; on a shared Windows CI runner at least doubled. */

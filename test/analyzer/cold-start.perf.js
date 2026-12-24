@@ -9,7 +9,7 @@
 // The budgets scale by the runner's speed (OD-75, E15-Q5): a fixed workload, a fresh child that
 // loads the vendored parser and parses the same 1 000-line script, runs before each of the
 // analyzer's runs, and each keeps its best. The factor is the workload's best over its best on the
-// reference machine (test/support/timing.mjs), clamped to [1, 2], and is printed with the timings.
+// reference machine (test/support/timing.mjs), clamped to [1, 3] (OD-80, E20-Q3), and is printed with the timings.
 // At least MIN_RUNS of each run, as a best of three runs of the short workload can be a quarter over
 // its best of eighty on the reference machine. The workload's tie to the reference and the factor's
 // arithmetic are tested on every gate (cold-calibration.test.js); each budget test checks the tie first.

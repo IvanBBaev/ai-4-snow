@@ -10,14 +10,6 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ## [Unreleased]
 
-### Added
-
-- A spilled run document keeps its masked `result` and `logs` as an object of the instance's content-addressed
-  store, named by a keyed hash of its content; the summary gains `object` and `parts`, and
-  `history show <object> --part <n>` reads one part within the stdout budget, marked untrusted. The default spill
-  file holds the masked document, also after `--allow DATA-SECRET-FIELD`; the objects belong to the spill store
-  and follow its expiry (B-242).
-
 ### Changed
 
 - `CORR-UPDATE-UNLOADED` follows a record into the script's own functions, past a helper or a second call of the write's
@@ -368,6 +360,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Added
 
+- A spilled run document keeps its masked `result` and `logs` as an object of the instance's content-addressed
+  store, named by a keyed hash of its content; the summary gains `object` and `parts`, and
+  `history show <object> --part <n>` reads one part within the stdout budget, marked untrusted. The default spill
+  file holds the masked document, also after `--allow DATA-SECRET-FIELD`; the objects belong to the spill store
+  and follow its expiry (B-242).
 - `ai-4-snow approval-key init|show` (B-913), the person's approval key for story-v1's signatures.
   `init` makes an Ed25519 key whose private half is stored only sealed: its PKCS#8 under
   AES-256-GCM with a key that scrypt derives from the passphrase (N = 2^17, r = 8, p = 1, `maxmem`

@@ -3,6 +3,7 @@
 // (`node --test --experimental-test-coverage`), then the line-coverage gate on the compiled
 // sources (build/**/*.js, one file per src/**/*.ts). Exits 1 when a test fails, when coverage is
 // below a threshold, or when a source file is loaded by no test (Node only sees loaded modules).
+// On the floor leg the ratchet holds too: 95 % lines, 85 % branches and the records per file (B-130, scripts/coverage-ratchet.mjs).
 // The analyzer's bundle is not counted, as its modules are (FIX-160, scripts/coverage-lines.mjs).
 // A run that left no coverage data fails as that, not as a threshold (CHORE-008): no data is never coverage that passed.
 // It also prints the slowest test files (FIX-209), which do not fail it.
@@ -11,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { lineCounts } from "./coverage-lines.mjs";
+import { ratchet } from "./coverage-ratchet.mjs";
 
 const OVERALL_LINES = 80;
 const FILE_LINES = { "src/protocol.ts": 90, "src/page.ts": 90, "src/runner.ts": 90, "src/config.ts": 90 };
@@ -63,7 +65,8 @@ if (times.length === 0) console.log("  no file times were recorded");
 const built = readdirSync("build", { recursive: true })
   .map((name) => `build/${String(name).split(path.sep).join("/")}`)
   .filter((name) => name.endsWith(".js"));
-const { covered, total, unloaded } = lineCounts(existsSync(LCOV) ? readFileSync(LCOV, "utf8") : "", built);
+const report = lineCounts(existsSync(LCOV) ? readFileSync(LCOV, "utf8") : "", built);
+const { covered, total, unloaded } = report;
 // The bundle's lines are not in the total, so a report that holds only them is missing data too.
 if (total.found === 0) {
   console.error(
@@ -87,5 +90,6 @@ for (const [label, counts, min] of rows) {
   console.log(`  ${value >= min ? "ok  " : "FAIL"} ${value.toFixed(2).padStart(6)} % (min ${min} %)  ${label}`);
   if (value < min) failures.push(`${label}: lines ${value.toFixed(2)} % < ${min} %`);
 }
+failures.push(...ratchet(report, { passed: run.status === 0 }));
 if (failures.length > 0) console.error(`coverage gate failed:\n  ${failures.join("\n  ")}`);
 process.exit(run.status !== 0 ? run.status || 1 : failures.length > 0 ? 1 : 0);

@@ -64,7 +64,7 @@ field is read on its own:
   alias or an entry of affects.json resolves. An entry's own name is work to file, so an analyzer
   rule of that name never resolves it (OD-54 lists CORR-UPDATE-UNLOADED, which is also a rule id).
 
-Labels (`OD-`, `R-`, `I3-U…`, `I4-Q…`, `I4-PLAT-…`, the epochs' `E1-…`…`E18-…`, the registers'
+Labels (`OD-`, `R-`, `I3-U…`, `I4-Q…`, `I4-PLAT-…`, the epochs' `E1-…`…`E19-…`, the registers'
 `KG-nn` and `PF-nn`, [OPEN-QUESTIONS.md](../OPEN-QUESTIONS.md)'s `Q-nnn` and `A-nnn`, and the senior
 review's findings `ARCH-`, `ENG-`, `AGT-`, `QA-`, `PRD-`, `SAN-` and `KNW-` with digits), the analyzer's
 rule ids (`WRITE-SECURITY-TABLE`), code spans, `[amended by …]` markers and the owner's clause

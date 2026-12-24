@@ -4129,7 +4129,8 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-51 — S1 in the v1 kinds; S0's table access and set; the step, the sitting and the budget; the `story-v1` milestone and rungs
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 4), 2026-12-13:
-  binding, and the owner may overrule any line; amended by OD-68 (E8-Q1: rung-0 is story-v1's)
+  binding, and the owner may overrule any line; amended by OD-68 (E8-Q1: rung-0 is story-v1's);
+  amended by OD-79 (E19-Q4: a `busy` refusal voids no signed card)
 - **Decision:**
   - S1's content (I4-Q1, option A with sub-option (a)): S1 uses only the v1 kinds. `config`:
     three values in an existing choice field, its label and hint, a UI policy without script
@@ -4170,7 +4171,8 @@ or an earlier entry disagrees, the entry here wins.
     the sitting and a code of its own for every card. The cards of one sitting have no target in
     common; a dependent card is shown and signed only after its predecessor is verified. The
     first refusal, failure or unknown outcome stops the apply, and the remaining signed cards
-    become `void`. A frame option "observe, then sign" is the default for the first S0.
+    become `void` [amended by OD-79 (E19-Q4)]. A frame option "observe, then sign" is the default
+    for the first S0.
   - The budget (I4-Q3, option B): 15 write runs, 50 records and 80 script POSTs
     (`sys.scripts.do` only), each enforced and rebuilt from the journal under the lease.
     Sign-ins are counted and reported, and from Gate B enforced with `signins`. Every story
@@ -6892,7 +6894,7 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-77 — Decision epoch E17: the cut converges by a rule for older gaps; the lock stays; B-513's tooling lands first; the specs' open points answered
 - **Status:** decided (the lead on the owner's instruction of 2026-12-16, decision epoch E17:
   E17-Q1…E17-Q9, with no panel convened), 2026-12-16: binding, and the owner may overrule any
-  line
+  line; amended by OD-79 (E19-Q8: the check job's and the nightly's Linux limits)
 - **Amends:** OD-68 (E8-Q7: which FIX joins the cut) and OD-73 (E13-Q5: the join rule moves once,
   by this entry; E13-Q1: the macOS limits at the cut).
 - **Decision:**
@@ -6950,8 +6952,9 @@ or an earlier entry disagrees, the entry here wins.
       of them at 15 and 25 (the lead's call of 2026-12-17, CHORE-007). Node's per-file limit becomes
       300 s, `ci.yml`'s check job 35 minutes and a Windows test leg 35, and the nightly's check job 35
       on Linux and 50 on Windows, after gates failed at random at the 180 s per-file limit (the lead's
-      call of 2026-12-17, 19:45, CHORE-009). A Linux test leg in `ci.yml` gets 25 minutes, after a gate
-      was cancelled at 15 with every test passed (the lead's call of 2026-12-18, 06:15, CHORE-012).
+      call of 2026-12-17, 19:45, CHORE-009) [amended by OD-79 (E19-Q8)]. A Linux test leg in `ci.yml`
+      gets 25 minutes, after a gate was cancelled at 15 with every test passed (the lead's call of
+      2026-12-18, 06:15, CHORE-012).
     - The candidate: about Thursday 2026-12-17 13:00 at the earliest and 17:00–20:00 in practice.
       The cut is recorded 2–3 hours later, once the owner has dispatched the full tier and the
       nightly on the candidate and re-run every macOS leg that no runner took (OD-73 E13-Q10). The
@@ -7112,6 +7115,93 @@ or an earlier entry disagrees, the entry here wins.
 - **Affects:** B-966 (the parser, the fragment, their texts and tests), B-269 and B-988 (they extend
   that parser and keep the rule).
 - **Source:** the owner's instruction in the chat of 2026-12-24; B-966's review.
+
+### OD-79 — Decision epoch E19: the never list's OAuth records and group roles; ordered aggregates; what an unresolved write voids; `discover` ends at the wrapper's refusal; CI's limits and shards
+- **Status:** decided (the lead on the owner's instruction of 2026-12-24, decision epoch E19:
+  E19-Q1…E19-Q11, with no panel convened), 2026-12-24: binding, and the owner may overrule any
+  line
+- **Amends:** OD-77 (E17-Q3: the check job's and the nightly's Linux limits) and OD-51 (I4-Q3: a
+  `busy` refusal is no "first refusal" that voids the sitting's cards).
+- **Decision:**
+  - OAuth records (E19-Q1; B-946): every insert and update of `oauth_entity` and
+    `oauth_credential*` is on the never list, whatever field it sets. Other `oauth_*` tables have the
+    rule by field. Deletes and reads keep their rules.
+  - A group's `roles` field (E19-Q2; B-946): until an observation on the PDI (B-140), a write of
+    `sys_user_group.roles` is a grant and is never sent. If the field gives its members a role, the
+    row is verified. If it gives none, or does not exist, the group leaves the row by a recorded
+    change, and the write is tier X.
+  - Ordered aggregates (E19-Q3; B-031's open question): no aggregate read once and ordered by a
+    field is exempt from the refusal, also where its first group would hold the right value.
+    `setGroup(false)` is the way past it. The encoded query's `MIN` form loses its excuse (FIX-320).
+    `MAX` is looked at again after B-139's observation with empty values present.
+  - An unresolved write in a story (E19-Q4; B-922's open point): the refusal comes before `intent`,
+    as B-922 has it, and voids every signed card of the sitting that is not applied yet, the refused
+    one too. The `void` lines are written under the lease, before it is released. A `busy` refusal
+    voids none.
+  - A record handed out between its load and its write (E19-Q5; FIX-252's limits):
+    - Handed straight to code outside the script, it is not refused; it stays a named limit, and
+      `A4S.mustUpdate` refuses an unloaded record at run time. B-261 measures such scripts, and a
+      refusal needs at most 1 % false blocks there (OD-34 Q6).
+    - A bound write stays behind `EXEC-DYNAMIC-MEMBER` and gets no item. A load in one helper and
+      the write in another stay refused, with `isValidRecord()` as the way past; FIX-316 is parked
+      until B-261's measurement.
+    - A script include's method is judged as one whatever its name is (FIX-315).
+  - The analyzer's bundler (E19-Q6; FIX-160): the WebAssembly build of one pinned bundler meets
+    E17-Q8, and its seconds a build are accepted. A version that brings an install script, a
+    dependency or a native file is not taken.
+  - The cold start (E19-Q7): OD-75 (E15-Q5)'s budgets and their scaling stay. FIX-160 lands first,
+    then FIX-317 finds what judging has gained since 2026-12-16 and brings it down with the same
+    verdicts. A budget is raised only by a decision that names what the time buys.
+  - CI's time (E19-Q8): `ci.yml`'s check job and the nightly's Linux check legs get 50 minutes now
+    (CHORE-014, in the cut). Then the coverage run goes into three shards and each test leg into two;
+    one job merges the reports and holds every threshold over all sources, a missing report fails
+    it, and `gate` stays the one check (CHORE-016). `ci.yml`'s limits come down again on 20 runs of
+    data; the nightly's 50 stays until its own runs say otherwise.
+  - A knowledge build that cannot be used (E19-Q9; FIX-255's limits): one that the instance's pointer
+    names, with no complete build to take its place, counts as unread, not as absent, so each write is
+    `WRITE-CODE` until `discover` runs again.
+    An instance without a build, and a build of another host or instance, are judged as before
+    (FIX-318, 0.9-preview, priority 1).
+  - A refusal during `discover` (E19-Q10): a refusal by the wrapper's check on any page ends it: no
+    further script, nothing published, exit 3 with its kind. A production refusal is kept for
+    `--raw` as one of `run` is. A dataset is skipped only when its own read fails. FIX-319 joins the
+    cut by E17-Q1.
+  - An unfinished coverage file (E19-Q11): a child that a test stops never costs the whole report,
+    and a gate without a report still fails (CHORE-015).
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-24: where a decision of his is needed, analyse it
+    in depth and take the decision from the analysis.
+  - E19-Q1: an OAuth client is a credential as a whole: where it sends its answers and that it
+    exists matter as much as its secret. The cost is that a person renames or deactivates one.
+  - E19-Q2: if the field grants, one `--allow` would give a role to every member of a group; if it
+    does not, the row costs a write nobody needs. Only an observation tells.
+  - E19-Q3: a right answer costs one line that is right whatever the platform does. The exemption is
+    right only if empty values sort as assumed, and for `MIN` it is known to be wrong where the field
+    is empty.
+  - E19-Q4: OD-66 (E6-Q6) voids the cards at a stop because the state is no longer the one the person
+    saw. A write whose outcome is unknown is that case, whatever script sent it; compare-and-set
+    guards the cards' own records, not what they depend on. At `busy` nothing is unknown.
+  - E19-Q5: neither the negative corpus, which writes no record, nor the eval's scripts show how
+    often developers hand a record to a helper before its write, so a refusal would be a guess
+    against OD-34 (Q6)'s bar.
+  - E19-Q6: a native bundler saves about three seconds a build and puts a binary per platform into
+    the chain that makes the safety gate, which E17-Q8 excludes.
+  - E19-Q7: judging takes about twice what it took on 2026-12-16, measured on builds timed in turn.
+    A higher budget would hide that, and the trend would break the new one within days.
+  - E19-Q8: two gates were cancelled at 35 minutes with no test failed. The slowest test file takes
+    2.5 minutes and all of them about 73, so more runners shorten a gate and split files do not.
+    Sharding the check job alone would leave the Windows legs as the slowest.
+  - E19-Q9: E17-Q1 puts a write shown as narrower than it runs into 0.9-preview at priority 1, where
+    FIX-255 was.
+  - E19-Q10: each page after the refusal is itself refused on the instance, so nothing more is read.
+    But the read that said production is lost, and `--raw` goes by a `false` that an earlier `run`
+    stored. That is FIX-211's class, the refusal of production, which is never cut.
+- **Affects:** OD-77 and OD-51 (amended); FIX-315, FIX-316, FIX-317, FIX-318, FIX-319, FIX-320,
+  CHORE-014, CHORE-015 and CHORE-016 (filed); B-139, B-140, B-261, B-906, B-914, B-916, B-922 and B-946 (their
+  specs); B-031, FIX-160, FIX-252 and FIX-255 (their open points answered, their files unchanged);
+  OPEN-QUESTIONS.md (A-012); the ROADMAP's work-item table.
+- **Source:** the owner's instruction in the chat of 2026-12-24; the epoch's analysis; the Outcomes of
+  B-031, FIX-209 and FIX-252; the reviews of B-946, B-966 and FIX-255; CI's records of 2026-12-23.
 
 ---
 

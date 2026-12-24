@@ -3005,8 +3005,9 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      samples are and the unit of its counts (B-272, B-620). The batch also takes the facts that
      open items wait for: whether field names match without regard to case (FIX-034); whether a
      script reaches `__parent__`, `__proto__` or `caller` (FIX-041); beside them (OD-77 E17-Q9),
-     `orderBy`'s grouping on a GlideAggregate read once as a total (B-031) and `COUNT(DISTINCT)`'s
-     grouping (B-039); P16, in the form B-926 calls (OD-75 E15-Q1):
+     `orderBy`'s grouping on a GlideAggregate read once as a total (B-031), also for an order in the
+     encoded query, and where rows with the field empty sort in either direction (FIX-320; OD-79
+     E19-Q3), and `COUNT(DISTINCT)`'s grouping (B-039); P16, in the form B-926 calls (OD-75 E15-Q1):
      `GlideFilter.checkRecord` on a record changed in memory, without `update()`, with
      `setEnforceSecurity(true)`, `VALCHANGES` and `CHANGESTO`, and a control that shows a
      `javascript:` condition is never evaluated; which helpers a list's condition builder writes for
@@ -3099,7 +3100,11 @@ Effort: **S** ≤ 2 h · **M** ≤ 1 day · **L** > 1 day (nothing larger; such 
      itself (B-279, FIX-051). MFA stays B-223's. The rollback context (P6) is B-145's.
   5. The facts that story items wait for (OD-77 E17-Q9): PDI-6, the execution history's window for
      a run and when "not found" is final (B-921); PDI-11 and PDI-16 for `kinds.v1`'s lists, and
-     whether `conditions` fields are a script type, per family (B-949).
+     whether `conditions` fields are a script type, per family (B-949); and what a write of a
+     group's `roles` field does (OD-79 E19-Q2; B-946). The never list refuses that write, so the
+     person makes it (A-012), on a scratch group with one scratch member: `sys_group_has_role`,
+     `sys_user_has_role` and the member's effective role before and after, or that the field does
+     not exist.
   6. Last, on a second disposable PDI, because switching auto-assignment off cannot be undone:
      Scripting Governance (P9) — a GlideRecord write by an admin without the role,
      `GlideRecordSecure`, Scripts - Background.
@@ -5807,6 +5812,8 @@ R-xx resolutions.
   2. The gate runs in `npm run check`; a changed label fails it; a legitimate read that blocks in
      any mode fails it; the report is committed.
 - **Tests to add:** the corpus test and its report.
+- **Also measures (OD-79 E19-Q5):** writes of a record handed to a script include between its load and its write, and
+  records that one helper loads and another writes (FIX-316).
 - **Checked against OD-51…OD-60:** its per-rule report gives the false-block rate that B-036's run-time guard waits for (at most 1 %) and measures B-967's false refusals (OD-53 (I4-Q13, I4-U20)).
 
 ### B-262 — Encoded-query syntax checked without knowledge
@@ -14092,7 +14099,10 @@ IDs from B-901.
 - **Tests to add:** fixtures per entry, bypass cases, the flag matrix, the safety task.
 - **Open points:** none. Decided by OD-66 (E6-Q11): item 5's "records with passwords and secrets"
   covers writes only. Reads of secret fields stay DATA-SECRET-* at X with their unlock, refused
-  on protected profiles, and OD-46 masks secrets in output on every class.
+  on protected profiles, and OD-46 masks secrets in output on every class. Decided by OD-79: every
+  insert and update of `oauth_entity` and `oauth_credential*` is on the list, whatever field it sets
+  (E19-Q1); a write of the `roles` field of `sys_user_group` counts as a grant until B-140 observes
+  what it does (E19-Q2).
 
 ### B-947 — Inside a frame: suppression comments, `autoSysFields(false)`, executor topics, `TableUtils.drop*`, tables named at run time, engine switches and log inserts, after FRAME-READ-STRICT (NEVER-IN-FRAME)
 - **Wave:** W9 · **Lane:** ANALYZER · **Milestone:** story-v1 · **Priority:** 1 ·
@@ -15055,7 +15065,8 @@ IDs from B-901.
      leaves it `unverified` until the person's signed `--decide`, before any preview of the
      remainder; none while a step is `unknown`; a dependent card is signable only after its
      predecessor is verified; a sitting's first refusal, failure or unknown voids its other signed
-     cards, and `precondition: plan` or an expired approval voids its own; a new revision only
+     cards, and `precondition: plan`, an expired approval or an `unresolved` refusal (OD-79 E19-Q4)
+     voids its own; a new revision only
      with every phase reconciled; a stop from any state; a resume only as the person's signed
      event, never over an `unknown`.
   4. The frame-state × request matrix, the one table that B-915, B-918, B-920 and B-948 apply:
@@ -15629,7 +15640,8 @@ IDs from B-901.
      after it (`refused{spent: false}`) leaves the approval usable, except `precondition: plan`,
      which voids the card; any other outcome spends it, and a crash after `posting` reads as
      `unknown`, never a second POST. The first refusal, failure or unknown outcome voids the
-     sitting's remaining signed cards (`void`); a void card is never applied.
+     sitting's remaining signed cards (`void`); a void card is never applied. An `unresolved`
+     refusal, before `intent`, voids them and its own card; `busy` voids none (OD-79 E19-Q4).
   4. `verifyApproval(card, frame, now)`: a typed signature by the frame's key, after the card
      existed, within 30 minutes, neither spent nor void, the card hash recomputed equal; otherwise
      `frame` (`unsigned`, `wrong-key`) or `precondition: approval` (`expired`, `spent`, `void`,
@@ -15805,7 +15817,8 @@ IDs from B-901.
      `reserve` (a durable `intent`), sign-in, `spend` (a durable `posting`) right before the POST;
      sign-in, CSRF or a nonce-proven `before()` refusal leave it unspent, `precondition: plan` voids
      the card; the outcome line keeps the ledger (ids, counts, never values); a failure, refusal or
-     unknown voids the sitting's other signed cards.
+     unknown voids the sitting's other signed cards; the lease's `unresolved` refusal voids this
+     card too, and `busy` none (OD-79 E19-Q4).
   5. QA's fixtures, golden and behavioural: FX-07 (an edit after the preview: `plan`, 0 writes);
      FX-17 (the planned id holds an earlier partial apply's record: `done` only with this story's
      insert and equal values, else `id-collision`); FX-21 (`setAbortAction(true)` on an insert:
@@ -16321,7 +16334,8 @@ IDs from B-901.
      call site of FIX-172's `storyUnresolved` (`src/flags/timeout.ts`): once the lease is held, by
      a take-over too, it runs the check, and a refusal releases the lease and is exit 3
      `failure: "unresolved"`, `ran: "no"`, with zero requests, no `intent` line and no budget
-     spent. It is the lease step of B-916's item 4, so the order is the lease, the check, the
+     spent; before the release it writes `void` for each signed card of the sitting that is not
+     applied yet (OD-79 E19-Q4). It is the lease step of B-916's item 4, so the order is the lease, the check, the
      durable `intent`, the sign-in, the durable `posting`. Neither the lease's TTL nor its
      take-over removes a marker. The story's reads, `history resolve` among them, take the lease
      without the check.
@@ -16347,18 +16361,19 @@ IDs from B-901.
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
   5. An apply under a lease taken over from a killed holder whose write's marker remains, and one
      while a marker of another script on the instance and account exists, each exit 3 `unresolved`
-     with zero requests, no `intent` and no `posting` line and unchanged counters, and the lease is
-     free again (item 5).
+     with zero requests, no `intent` and no `posting` line and unchanged counters, a `void` line for
+     each signed card not applied yet, the refused one included, and the lease is free again (item
+     5); a `busy` refusal leaves every card as it was.
   6. Two hosts with one recorded `instance_id`: a marker written through one refuses an apply
      through the other, and so does its markers folder when it cannot be read; a marker through a
      host of another `instance_id` does not (item 6).
 - **Tests to add:** the two-process race, the budget fold, the boundaries 15/16, 50/51 and 80/81,
   the room kept for reconciliation, the crash replay, the unresolved-marker cases of criteria 5
   and 6.
-- **Open points:** whether an `unresolved` refusal of `acquireForWrite`, which comes before
-  `intent`, voids the sitting's other signed cards. OD-51 (I4-Q3), B-906, B-914 and B-916 void
-  them at "the first refusal", which read literally includes it, but none of them names a local
-  refusal before `intent`, whose cause may lie outside the story (a marker of an ad-hoc `run`).
+- **Open points:** Answered by OD-79 (E19-Q4): an `unresolved` refusal of `acquireForWrite` voids
+  every signed card of the sitting that is not applied yet, the refused one too, although it comes
+  before `intent`; the `void` lines are written under the lease, before it is released. A `busy`
+  refusal voids none.
   Decided by OD-66 (E6-Q8): item 2 stands as written. The room for
   reconciliation is kept inside the three units, because every unit is enforced (OD-51 I4-Q3)
   and reconciliation is never cut (OD-52 I4-F2); a step that `history resolve` can no longer
@@ -26640,6 +26655,146 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** recipe-table cases per form and command in both tools, the GAPS rows, and the
   negative cases (a redirection after the arguments).
 
+### FIX-315 — A record handed to a script include counts as handed out also where the method shares a built-in's name
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-252 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q5); FIX-252's Outcome. In the script's own function, a record handed to a script include's
+  method between its load and its write is `CORR-UPDATE-UNLOADED`, but not where that method has the name of a method
+  of JavaScript's own objects: the rule asks `OWN_BUILT_INS` about the name alone, whatever the receiver is.
+- **Files:** `src/analyzer/rules/correctness.ts` (the test of a call that hands the record out),
+  `src/analyzer/invocations.ts` (`OWN_BUILT_INS`), `test/analyzer/update-unloaded-calls.test.js`.
+- **What to do:** a name in `OWN_BUILT_INS` keeps the record only where the receiver may be nothing but a value of the
+  script's own (a literal, an array, an object, a string). On an instance of a class outside the script, or a value the
+  analyzer does not know, it counts as any other method does. The other uses of the list are checked for the same.
+- **Acceptance criteria:** the same script gives the same verdict whatever the include's method is called; a record
+  pushed to, or searched in, a list of the script keeps its verdict; the developer negative corpus keeps 0 blocks and
+  no verdict of FIX-252's comparison is lower.
+- **Tests to add:** an include's method of a built-in's name and of another, on `new` and on a kept instance; the
+  script's own array beside them.
+- **Known issue (the cut):** in a function of the script, a record that some methods of a script include are given
+  between its load and its write counts as still loaded, so an update may insert a row where the method moved the
+  record. Workaround: write through `A4S.mustUpdate`, or test `isValidRecord()` right before the write. In 0.9-preview
+  by OD-77 (E17-Q1); fixed before any tester.
+
+### FIX-316 — A record that one helper loads and another writes passes where the load is tested
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·
+  **Depends on:** FIX-252, B-261 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q5); FIX-252's Outcome, "Correct scripts now refused": `if (load(gr, id)) save(gr)`, where
+  `load` returns the tested answer of its `get()`.
+- **Files:** `src/analyzer/rules/correctness.ts`, `src/analyzer/rules/own-calls.ts` and their tests.
+- **What to do:** only if B-261's corpus shows such scripts above OD-34 (Q6)'s 1 % of false blocks: a function of the
+  script whose every return is a load's own answer on its parameter, or false, guards the record at a tested call as
+  the `get()` itself does. A record that another function may unload meanwhile stays refused.
+- **Acceptance criteria:** the form above passes; a helper that returns something else on any path, and a call whose
+  answer is not tested, keep the refusal; no other verdict is lower.
+- **Tests to add:** the helper with one return, with a path that returns true without a load, and with an untested call.
+
+### FIX-317 — Judging a script takes no longer than on 2026-12-16, with the same verdicts
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-160 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q7); the nightly's cold-start test, 3 to 5 % over its scaled budget on Windows (Node 22.13.0
+  and 24) and macOS (Node 26) on 2026-12-23. Builds timed in turn on one loaded machine (Node 24, judging only, best
+  runs, so comparable only with each other): 117 ms and 477 ms at 1,000 and 10,000 lines at 4db32e3f (2026-12-16),
+  233 ms and 984 ms at aa497c2c. FIX-152 added about 28 %, FIX-156 and FIX-292 together about 30 %; the rest is not
+  attributed. FIX-160's bundle makes loading shorter, not judging.
+- **Files:** `src/analyzer/**` (what the profile names), `test/analyzer/cold-start.perf.js`.
+- **What to do:**
+  1. After FIX-160, measure judging and loading apart, commit by commit where the time grew, and name the passes that
+     took it.
+  2. Bring it down where the work is repeated or done for scripts that do not need it. No rule, form or bound is
+     dropped for time.
+  3. The perf test prints judging apart from loading, so that the next growth is seen before the budget fails.
+- **Acceptance criteria:** on one machine, builds timed in turn, judging 1,000 and 10,000 lines takes at most 1.15
+  times what it took at 4db32e3f, or the Outcome names what the rest buys, for a decision; FIX-138's comparison finds
+  no verdict that differs; the budgets of OD-75 (E15-Q5) and their scaling are unchanged and hold in the nightly.
+- **Tests to add:** the printed split; growth tests for each pass that is changed.
+
+### FIX-318 — A knowledge build that the pointer names and that cannot be used counts as unread, not as absent, and none of its files holds a command for good
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-255 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q9); FIX-255, which closes this for `fields.tsv`, and its limits. A build whose `tables.tsv`
+  cannot be read, or without a usable `meta.json`, is dropped with a warning, and a write is then judged as on an
+  instance never discovered: a write of a script field that only the knowledge names shows as a data write. And the
+  build's files, `current.txt` and `instance.json` are opened with a wait, so a pipe in the place of one holds a
+  command until it is stopped; nothing is sent meanwhile.
+- **Files:** `src/flags/build.ts` (`resolveOnce`), `src/knowledge/store.ts`, `src/knowledge/index-db.ts`,
+  `src/knowledge/row-index.ts`, `src/cli.ts`; where FIX-255's flag goes on to the rules, `src/analyzer/api.ts`,
+  `src/analyzer/rules/records.ts`, `kb.ts` and `dangerous.ts`; `test/cli/one-build.test.js`, SECURITY.md.
+- **What to do:**
+  1. Where `current.txt` names a build for this profile's host and no build can be used (the named one is gone or has
+     no usable `meta.json` and no complete one takes its place, or its `tables.tsv` is missing or unreadable, or
+     `current.txt` is there and cannot be read), each write is `WRITE-CODE`, as FIX-255 has it for a build whose
+     fields cannot be read, with the reason and `discover` in its message. A complete build that `resolveOnce` takes
+     in the place of the named one is readable knowledge, as today, with its warning.
+  2. An instance never discovered, a build of another host, a build dropped because it belongs to another instance,
+     and reads keep today's verdicts and warnings.
+  3. A build that a newer version wrote counts as unread too; its message names the upgrade first.
+  4. Every file of the knowledge is opened without a wait and only as a regular file, as FIX-255 opens the row files.
+- **Acceptance criteria:** for each file of step 1, gone, closed, a folder or a pipe in its place, `check --write` and
+  `run --write` refuse the write without `--allow WRITE-CODE`, send nothing and end within seconds; a read keeps its
+  decision; the cases of step 2, and a complete build taken in the named one's place, are byte-identical to before.
+- **Tests to add:** those rows in `test/cli/one-build.test.js`, with a time limit on each pipe.
+- **Known issue (the cut):** where the instance's knowledge is damaged so that no build can be used, a write of a field
+  that only the knowledge names as a script field is `WRITE-DML`, so it runs with `--write` and no `--allow
+  WRITE-CODE`; the warning says that the script was not checked against the knowledge. Workaround: run `discover`
+  again when a warning says so, before any write. A knowledge file that is no regular file may hold a command, with
+  nothing sent: stop it and run `discover` again. In 0.9-preview by OD-77 (E17-Q1); fixed before any tester.
+- **Open points:** a deleted knowledge folder still reads as an instance never discovered: the item guards against
+  damage, not against a person who removes it.
+
+### FIX-319 — A refusal by the wrapper's check on any page ends a `discover`: nothing more is read or published, and production is kept for `--raw`
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** FIX-211 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q10); B-966's review. Only the instance's info script takes `precondition.kind: "production"`
+  as a stop (`instanceInfo` in `src/knowledge/extract.ts`). On a dataset page, `extractDataset` returns any failed run as
+  the dataset's own: an optional dataset is skipped with a warning, the next page is asked for, refused again, and the
+  build is published without it; a required one ends in a plain `ExtractError`. In both, that the instance said it is
+  production is not recorded. Discover stores no `false` itself, but one that an earlier wrapped `run` read stays in
+  `live.json`, and `--raw` goes by it (`src/raw-gate.ts`).
+- **Files:** `src/knowledge/extract.ts` (`extractDataset`, `extractInto`), `src/knowledge/discover.ts`, `src/cli.ts` (the
+  exit, `keepProduction`), `test/cli/discovery.test.js`, README, SECURITY.md.
+- **What to do:**
+  1. A page whose run comes back with a decision of the wrapper's check (a `precondition` of any kind but `schema`)
+     ends the discover, whatever the dataset, in every mode (`--incremental`, `--resume`, `--all-domains`): no further
+     script, nothing published, the current build stays.
+  2. A `production` refusal is recorded as the info script's is, through `keepProduction` and `recordProduction`
+     (FIX-162), which write only `true`, with the time of its answer (FIX-211). `production-unknown` comes from the
+     check in a frame and from `--raw`'s own, so no discover gets it today; if one did, it would end by step 1.
+  3. The result is exit 3 `precondition` with its kind. The rows staged so far are deleted for production and stay
+     resumable for another kind.
+  4. A dataset is skipped only when its own read fails: a missing table, an ACL, a script error.
+- **Acceptance criteria:** after a wrapped `run` that stored `false`, with the flag set to true after any page, of an
+  optional and of a required dataset, the discover sends no script after the refused one, publishes nothing, exits 3
+  and names production, and the next `--raw` is refused with zero requests and the kind `production`; a dataset whose
+  table is missing is still skipped.
+- **Tests to add:** the flag turned at the first, a middle and the last page, per mode; the next `--raw`; a missing table.
+- **Open points:** the info script's own refusal exits as today; if step 3 changes it, README and the schema say so.
+
+### FIX-320 — An encoded `ORDERBY` no longer excuses a `MIN` read once from an ungrouped GlideAggregate
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-031 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q3); B-031's Outcome (its open question on `MAX` and `MIN`). For a query ordered inside
+  the encoded query, `firstGroupHolds` in `src/analyzer/rules/correctness.ts` lets a `MIN` of the ordered field pass,
+  since the first group holds the smallest value. Where a row has the field empty, the first group is the empty one
+  and the script reads a wrong total with exit 0, as B-031's Outcome says of the same pair with `orderBy`.
+- **Files:** `src/analyzer/rules/correctness.ts` (`firstGroupHolds`), the rule's fixtures and tests, CHANGELOG.md.
+- **What to do:** the excuse keeps `MAX` with a descending encoded order, until B-139 has observed where empty values
+  sort, and loses `MIN` with an ascending one. The finding's fix is B-031's: `setGroup(false)`, or no order.
+- **Acceptance criteria:** `MIN` of `f` with an encoded order by `f`, read once, is CORR-AGG-IMPLICIT-GROUP; with
+  `setGroup(false)`, with a `groupBy` or read in a loop over the groups it passes; the encoded `MAX` form keeps its
+  verdict; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** the four forms, and the fake runtime's wrong total with an empty value, which shows why.
+- **Known issue (the cut):** a `MIN` read once as a total from a GlideAggregate ordered in its encoded query may be the
+  empty group's value where a row has the field empty, and the CLI does not say so. Workaround: `setGroup(false)`, or
+  no order. In 0.9-preview by OD-77 (E17-Q1); fixed before any tester.
+- **Open points:** `MAX` is looked at again after B-139's observation (OD-79 E19-Q3).
+
 ### FIX-437 — Parse the packaged skill description as YAML
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-401 · **Review:** contract · **Stability:** stable
@@ -26959,6 +27114,69 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** each original case runs exactly once across its parts. Both sets of files
   are discovered by the test runner and the existing coverage check.
 - **Tests to add:** extend the split table checks to count each scan shape and query body row.
+
+### CHORE-014 — The `check` job and the nightly's Linux legs get 50 minutes
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q8). On 2026-12-23 `ci.yml`'s check job took 21 to 29.5 minutes on green runs and was
+  cancelled twice at its 35 with no test failed so far (runs of `wp/b-272` and `wp/b-946`); a nightly Linux leg took
+  32.7 of 35. A cut item, as CHORE-009 and CHORE-012 were: the gates of the cut's last items and its nightly run on it.
+- **Files:** `.github/workflows/ci.yml` (the check job's `timeout-minutes` and its comment),
+  `.github/workflows/nightly.yml` (the check job's), `test/repo-hygiene.test.js` (the pins), CONTRIBUTING.md.
+- **What to do:** both limits are 50 for Linux; every other limit stays. The pins and the comments say so, and that
+  CHORE-016 brings the check job's down again; the nightly's stays until its own runs say otherwise.
+- **Acceptance criteria:** the two pins check 50, and the others are as before.
+- **Tests to add:** none beyond the changed pins.
+
+### CHORE-015 — An unfinished coverage file of a stopped child no longer drops the whole coverage report
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q11); FIX-209's Outcome, which met it on Windows. The test runner reads every coverage file
+  its children wrote; one that is cut short makes it drop the report ("Could not report code coverage. SyntaxError:
+  Unexpected end of JSON input"), and `scripts/coverage.mjs` then calls every source "loaded by no test". On 2026-12-23
+  and 2026-12-24 a Linux gate and a macOS run failed so, with 0 failing tests in more than 12,800 and 13,000.
+- **Files:** `scripts/coverage.mjs`, the tests that stop a child process (`SIGKILL` and time limits) and their helpers.
+- **What to do:**
+  1. Find which child leaves the file: a child that a test stops, or that outlives its test, inherits
+     `NODE_V8_COVERAGE` and may be writing when it is stopped or when the runner reads.
+  2. Such a child runs without that variable where what it covers is covered elsewhere, or the test waits for its end.
+     One helper does it, and a test names each place that stops a child without it.
+  3. `scripts/coverage.mjs` tells the two failures apart: no report at all is one line that says so and how to run it
+     again, exit 1, not a list of every source. It never passes without a report.
+- **Acceptance criteria:** the coverage floors hold as before; ten coverage runs of the files that stop children, on a
+  loaded machine, each give a report; a planted unfinished file gives the one line and exit 1.
+- **Tests to add:** the planted file, and the check of step 2.
+
+### CHORE-016 — The coverage run in three shards and each test leg in two, one job that holds every threshold
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** CHORE-014, CHORE-015, FIX-160 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q8). Only a commit whose own gate is green lands, so the slowest job of a gate sets how often
+  anything lands. In four gates of 2026-12-23 the check job took 21.9 to 29.3 minutes, all but one of them coverage,
+  and the Windows test legs 18.2 to 32.4. The test files add up to about 73 minutes and the slowest takes 2.5, so
+  splitting files does not shorten a job; running them on more runners does. Two shards on Node 22.13.0 merged to the
+  117,294 lines of one run, 14 of them with another hit count; the overall floor is 80 % against 97.5 % measured.
+- **Files:** `.github/workflows/ci.yml`, `scripts/coverage.mjs`, `scripts/coverage-lines.mjs` (FIX-160's),
+  `scripts/ci-tier.mjs`, `scripts/ci-audit.mjs`, `test/repo-hygiene.test.js`, CONTRIBUTING.md.
+- **What to do:**
+  1. The coverage run goes into three shards by the test runner's own `--test-shard`; one job after them merges the
+     reports and applies the thresholds. Each Windows and Linux test leg goes into two.
+  2. What stays true: the thresholds and "loaded by no test" are judged over all sources and all shards; a line is hit
+     when any shard hits it, so a source's second record adds to the first and does not replace it; a missing or
+     empty shard report fails the merge job; every test file runs in exactly one shard, and a check counts them.
+  3. `gate` stays the one check to read and needs every shard and the merge job. `ci-audit.mjs` still finds the jobs it
+     looks for by name (`check (`). The static checks, the history checks and the signature audit run once.
+  4. Each shard that runs a history or identifier test has the full history and the deny-list step.
+  5. An action that passes the reports between jobs is pinned by its full SHA and is the vendor's own.
+  6. `npm run check` stays whole on a developer's machine.
+  7. `ci.yml`'s limits for the split jobs come down on 20 runs of data, the check job's 50 of CHORE-014 with them. The
+     nightly keeps its limits: its legs run the whole of `npm run check`.
+- **Acceptance criteria:** the merged floors and the "loaded by no test" list equal one unsharded run's on the same
+  commit; removing a shard's report, or a test file from every shard, fails the gate; the median gate over 20 runs is
+  shorter than the 20 before, queue time included, or the shards go down to two.
+- **Tests to add:** the merge (two records of a source, a missing report), the count of files per shard, the hygiene pins.
 
 ---
 

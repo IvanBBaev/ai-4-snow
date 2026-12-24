@@ -6253,7 +6253,7 @@ R-xx resolutions.
   rows without a new epoch, as OD-28 (Q7) splits B-219 a–d, with d on the PDI, and B-140 is
   B-219d's.
 
-### B-988 — The policy's levers: `maxSessions`, `discoverWindow`, `knowledgeChecks: off`, `code: off`, before rung-3 (POLICY-LEVERS)
+### B-988 — The policy's levers: `maxSessions`, `discoverWindow`, `knowledgeChecks: no`, `code: no`, before rung-3 (POLICY-LEVERS)
 - **Wave:** W2 · **Lane:** WRAPPER · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-269, B-270, B-289, B-616 · **Effort:** M · **Review:** security ·
   **Stability:** volatile (OD-31: the values beyond the name are volatile) ·
@@ -6272,10 +6272,11 @@ R-xx resolutions.
   and its next opening in ISO 8601; weekdays may extend the volatile format later; KNW's point for
   the spec: where the platform allows, `before()` also checks the window by the instance's clock,
   which an agent cannot fake), OD-33 (C7: the owner's switch `knowledgeChecks: off`), OD-36 (C9:
-  code on demand), OD-24 (Q15: the policy only tightens); the independent review of the E1
+  code on demand), OD-24 (Q15: the policy only tightens), OD-80 (E20-Q1: the two levers are written
+  `knowledgeChecks=no` and `code=no`; the older entries above spell them `off`); the independent review of the E1
   re-specification (no item built the levers) and its second round (`discoverWindow` is built, in
   a volatile format, which OD-64 E4-Q3 sets in place of `HH:MM-HH:MM` in UTC; `no-copy`'s own
-  refusal is B-989's; `code=off` also stops B-619's bulk code); checked against OD-30…OD-64
+  refusal is B-989's; `code=no` also stops B-619's bulk code); checked against OD-30…OD-64
 - **Files:** B-966's `src/instance-policy.ts` (B-269's grammar, extended) and its fragment in
   B-279's `policy` slot (`src/prelude/policy.ts`, `test/prelude/policy.test.js`), `src/slots.ts`
   (B-289), `src/knowledge/discover.ts` (the window) and `src/knowledge/code/fetch.ts` (B-616's
@@ -6290,10 +6291,10 @@ R-xx resolutions.
      holds the word (B-269, OD-78 E18-Q1),
      reported with the part:
      - `maxSessions=<n>`, an integer n ≥ 1, only lowers B-289's slot count (the lower applies);
-     - `knowledgeChecks=off`, the lever B-321's automatic check and B-335's `refreshAllowed` read:
+     - `knowledgeChecks=no`, the lever B-321's automatic check and B-335's `refreshAllowed` read:
        it stops every refresh the CLI starts (OD-61 E1-B-335); this item parses it and keeps it in
        the parsed policy, and B-321 and B-335 honour it;
-     - `code=off` refuses code on demand, `discover --code` (B-616) and its `--frame` form (B-634)
+     - `code=no` refuses code on demand, `discover --code` (B-616) and its `--frame` form (B-634)
        once that lands: `precondition: policy`, `reason: code`, with zero requests; and B-619's
        bulk code at `discover`: no body fetched (B-619's acceptance case);
      - `discoverWindow=HH:MM-HH:MM <zone>` (OD-64 E4-Q3): a 24-hour window in the instance
@@ -6324,7 +6325,7 @@ R-xx resolutions.
 - **Acceptance criteria:**
   1. A replay or fake-runtime case for `maxSessions`, `code` and `discoverWindow`, each tightening
      and never loosening: `maxSessions=1` leaves one slot where the profile allows two, and
-     `maxSessions=5` leaves two; `code=off` refuses `discover --code` with zero requests; on a fake
+     `maxSessions=5` leaves two; `code=no` refuses `discover --code` with zero requests; on a fake
      clock, `discoverWindow=08:00-18:00 Europe/Berlin` lets `discover` run at 12:00 local and
      refuses it at 20:00 local before its first page (`policy`/`window`, exit 3, nothing copied,
      `nextOpen` the next day's 08:00 with its offset), with the same results whatever the
@@ -6336,14 +6337,15 @@ R-xx resolutions.
      local on the spring day; on the autumn day `22:00-02:30` closes at the first 02:30 and stays
      closed through the repeated hour, and `02:30-06:00` opens at the first 02:30 and stays open
      through it; each `nextOpen` carries the offset of its instant.
-  2. `knowledgeChecks=off` has a parse and accessor test: the parsed policy that `live.json` keeps
-     gives `knowledgeChecks: off`, and nothing when the lever is absent. The "no refresh"
+  2. `knowledgeChecks=no` has a parse and accessor test: the parsed policy that `live.json` keeps
+     gives `knowledgeChecks: no`, and nothing when the lever is absent. The "no refresh"
      behaviour is B-321's acceptance criterion 2 and B-335's criterion 4.
   3. Malformed forms (`maxSessions=0`, `maxSessions=two`, `knowledgeChecks=maybe`, `code=1`,
      `discoverWindow=8-18 UTC`, `discoverWindow=24:00-02:00 UTC`,
      `discoverWindow=10:00-10:00 UTC`, a bare `discoverWindow=08:00-18:00`, an unknown zone
      `discoverWindow=08:00-18:00 Mars/Base`, an offset `discoverWindow=08:00-18:00 +02:00`) read as
-     `read-only` and refuse a frame.
+     `read-only` and refuse a frame; `knowledgeChecks=off` and `code=off` hold the word `off`, so they
+     stop every POST (OD-78 E18-Q1), and README says to write `no`.
   4. On a fake clock, `doctor` shows the policy's `window` and its `nextOpen` with the offset of
      its instant, the same whatever the process's `TZ`, and `schemas/doctor.v1.json` validates
      both.
@@ -6425,7 +6427,7 @@ R-xx resolutions.
        B-335's refresh get the same refusal when they land and start nothing; marks stay `stale`,
        and the command reports them and asks. Canary: no build after a story's write.
      - code: `discover --code`, its `--frame` form and B-619's bulk code are refused with zero
-       requests, as `code=off` refuses them (B-988); the code store is swept. Canary: no planted
+       requests, as `code=no` refuses them (B-988); the code store is swept. Canary: no planted
        code body on disk.
      - spill: a result past the stdout budget is cut there and marked `truncated`, with
        `spill: "refused: no-copy"` and no `out`, `object` or `parts`: no spill object (B-242), file
@@ -8168,7 +8170,8 @@ R-xx.
   **Stability:** volatile · **Needs owner / live instance:** no
 - **Sources:** OD-33 (C7-1: the clause for protected and `confidential` restored, opt-in, the
   owner's switch, the bounds, one flight, after the printed result; C7-2: on a contradiction only
-  `--check`), OD-20 (P4; R-11 amended), OD-31 (C13: `knowledgeChecks: off`), OD-38 (Q9); the
+  `--check`), OD-20 (P4; R-11 amended), OD-31 (C13: `knowledgeChecks`, written `no`
+  by OD-80 E20-Q1), OD-38 (Q9); the
   implementation plan's §3.1 (`src/runner.ts`, `src/bin.ts` and `src/session.ts`: after B-931, the
   queue's last holder); OD-75 (E15-Q7: never while a story frame is active on the instance)
 - **Files:** `src/knowledge/check.ts`, `src/runner.ts` (a second POST before sign-out; CORE
@@ -8180,7 +8183,7 @@ R-xx.
      its cost is measured") until B-322; tests reach the path through an injected option.
   2. Due when the last check or build is older than 24 h, or when the run reported a
      contradiction (B-327); never after a write, a failed or slow run, an unknown
-     outcome or a timeout; never while the instance policy says `knowledgeChecks: off`, the lever
+     outcome or a timeout; never while the instance policy says `knowledgeChecks=no`, the lever
      B-988 builds (OD-61 E1-B-269), parsed by B-269 and cached in `live.json`; never while a story
      frame is active on the instance (OD-75 E15-Q7).
   3. Only B-319's script, never a discover that downloads; bounded on the instance so that
@@ -8191,7 +8194,7 @@ R-xx.
 - **Acceptance criteria:**
   1. When due, the run's stdout and exit code equal those without the check, also when the check
      fails or times out; run and check stay within 8 s (fake clock).
-  2. Not due, protected, `confidential`, the policy's `knowledgeChecks: off` (B-988), after a
+  2. Not due, protected, `confidential`, the policy's `knowledgeChecks=no` (B-988), after a
      write or exit 4, with the instance held, or while a story frame is active on the instance:
      no extra POST.
 - **Tests to add:** the cases above on the fake runtime, the active frame's included.
@@ -8677,8 +8680,8 @@ R-xx.
 - **Wave:** W3 · **Lane:** KNOWLEDGE · **Milestone:** 1.0 · **Priority:** 2 ·
   **Depends on:** B-325, B-320, B-351, B-908, B-912, B-227, B-229, B-988 (protection: B-227, B-229) ·
   **Effort:** S · **Review:** security · **Stability:** stable · **Needs owner / live instance:** no
-- **Sources:** OD-61 (E1-B-335, option a: the instance policy's `knowledgeChecks: off` stops every
-  refresh the CLI starts, the refresh of a story's own write set included; the marks stay
+- **Sources:** OD-61 (E1-B-335, option a: the instance policy's `knowledgeChecks`, written `no` by OD-80
+  E20-Q1, stops every refresh the CLI starts, the refresh of a story's own write set included; the marks stay
   `stale=written` with "report and ask"; the card shows "refresh off by instance policy"; a person's
   explicit `discover --table` still asks; E1-B-269: OD-31's levers come after grammar v2's five
   keys, in B-988), OD-44 (D12: the refresh of the own write set; after a stop nothing runs without a
@@ -8706,7 +8709,7 @@ R-xx.
      runs A, "report and ask", and says why) until B-336 records `--table` at most 5 s at scale 1
      and B-323's guards are pinned: a constant flipped with a linked outcome line. After
      `story stop` nothing runs without a new approval.
-  4. The instance policy's `knowledgeChecks: off` stops every refresh the CLI starts (OD-61): a
+  4. The instance policy's `knowledgeChecks=no` stops every refresh the CLI starts (OD-61): a
      frame in mode B runs A, its marks stay `stale=written` with "report and ask", and the card
      shows "refresh off by instance policy"; a person's explicit `discover --table` or
      `--written` still asks. One predicate, `refreshAllowed(policy, origin)`, reads the lever from
@@ -8720,7 +8723,7 @@ R-xx.
   2. An unknown id exits 64; an unmarked one makes zero requests; protected exits as `discover`
      does; `confidential` asks.
   3. Mode B with the gate unmet runs as A and gives the reason; after `story stop` nothing is posted.
-  4. With an injected policy holding `knowledgeChecks: off`, mode B with its gate met runs as A:
+  4. With an injected policy holding `knowledgeChecks: no`, mode B with its gate met runs as A:
      the card shows "refresh off by instance policy", the marks stay `stale=written`, and no
      refresh is posted; an explicit `discover --written` asks as it does without the lever.
 - **Tests to add:** expansion cases, the refusals shared with `--table`, the mode switch, the
@@ -12891,9 +12894,10 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   P8 step 2 (as OD-46 amends it), OD-46 (Q3: no bulk code on `confidential` in 1.0;
   `discover --code --frame` instead, B-634) as OD-59 amends it, OD-36 (C9: code on demand never on
   protected), OD-30 (C1: protected profiles are read-only with a ticket), OD-33 (C7: no automatic
-  checks on protected), OD-31 (C13: the instance policy's lever `code: off`, B-988);
+  checks on protected), OD-31 (C13: the instance policy's lever `code`, written `no` by OD-80 E20-Q1,
+  B-988);
   OPEN-POINTS-MAP a2 (bulk on `synthetic` and `internal` stays volatile); the OPS and ENG reviews
-  of OD-21; its open points (answered); the E1 review's second round (`code=off` also stops the
+  of OD-21; its open points (answered); the E1 review's second round (`code=no` also stops the
   bulk code); checked against OD-30…OD-61
 - **Files:** `src/knowledge/discover.ts`, `code/fetch.ts`, `code/store.ts` (packs), the `discover`
   module (`--no-code`), tests, README, SECURITY.md; a SKILL change note
@@ -12906,7 +12910,7 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
   2. Never on `confidential` in 1.0, also with a record that allows code (OD-46): code there stays
      on demand, and a story's code comes through B-634. Never automatically on a protected
      profile, whatever its class (OD-61), where code on demand stays refused too (OD-36 C9). Never
-     outside `discover`, and never while the instance policy says `code=off` (B-988): no body is
+     outside `discover`, and never while the instance policy says `code=no` (B-988): no body is
      fetched.
   3. Bulk bodies go into append-only pack files (one per discover, with an index); B-615 reads both
      layouts.
@@ -12918,9 +12922,9 @@ each new item's header (0.9, 1.0, 1.x) orders the work, so 1.0 does not fall beh
      fetches no body, and `discover --code` there is refused; a failing gate record fetches none.
   2. A second `--incremental` with no code change transfers no body; an interrupted code phase
      resumes.
-  3. With the instance policy's `code=off` (B-988), a full and an `--incremental` discover on an
+  3. With the instance policy's `code=no` (B-988), a full and an `--incremental` discover on an
      unprotected `synthetic` profile with the gate passed fetch no body.
-- **Tests to add:** the class × protection matrix, with an injected gate record; the `code=off`
+- **Tests to add:** the class × protection matrix, with an injected gate record; the `code=no`
   case; canary rows for packs.
 
 ### B-620 — Row counts and indexes, from a source checked on a PDI (ROW-COUNTS)
@@ -26420,22 +26424,24 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-302 — The staging files are read and cut as a lock is, and only the specs' dataset names are taken from them
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** FIX-282 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Depends on:** FIX-282, FIX-318 · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** FIX-282's review, round 1, its draft `staging-files-trusted` (older than FIX-282; class
   other by the lead's call of 02:57, 2026-12-18: it needs write access to the data folder, and no
-  never-cut control, credential, unmasked value or mix of instances is at stake). `readCheckpoint`
-  (`src/knowledge/staging.ts`) follows links and blocks on a pipe at the checkpoint path (at a
-  discover's start, and at a class change's takeover); `trim()` opens staged files for writing through a
-  link and builds their paths from dataset names read from the checkpoint.
+  never-cut control, credential, unmasked value or mix of instances is at stake). FIX-318, on which this item depends, does a part:
+  the checkpoint is read only as a regular file and without a wait, and a resume starts over where a
+  staged file is no regular file. Left in `src/knowledge/staging.ts`: `readCheckpoint` follows a link to
+  a regular file, and so does `trim()`, which opens staged files for writing; and `trim()` builds their
+  paths from the dataset names that the checkpoint gives, so an altered checkpoint can cut a `.tsv` file
+  outside the staging folder (FIX-318's review).
 - **Files:** `src/knowledge/staging.ts`, its tests.
 - **What to do:** the checkpoint is read, and the staged files are cut, as `src/lock.ts` reads a lock:
-  no link is followed and no special file blocks; a dataset name the checkpoint gives counts only if it
-  is one of the specs' names.
-- **Acceptance criteria:** a link or a pipe at the checkpoint path and a link among the staged files are
-  refused with a message and change nothing; a checkpoint that names a dataset outside the specs builds
-  no path from it.
-- **Tests to add:** the link, the pipe, the staged link and the foreign name.
+  no link is followed; a dataset name the checkpoint gives counts only if it is one of the specs'
+  names. FIX-318's handling of a pipe stays.
+- **Acceptance criteria:** a link at the checkpoint path and a link among the staged files make the
+  resume start over with a message, and what they point to is unchanged; a checkpoint that names a dataset
+  outside the specs builds no path from it, and no file outside the staging folder is opened.
+- **Tests to add:** the link, the staged link, and the foreign name with and without a path in it.
 
 ### FIX-303 — A raise checks its knowledge lock before each removal
 - **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -26802,6 +26808,208 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   empty group's value where a row has the field empty, and the CLI does not say so. Workaround: `setGroup(false)`, or
   no order. In 0.9-preview by OD-77 (E17-Q1); fixed before any tester.
 - **Open points:** `MAX` is looked at again after B-139's observation (OD-79 E19-Q3).
+
+### FIX-321 — Judging a function that groups rows under several keys of one member no longer takes exponential time
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-292 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; measured on fff1aa2f (Node 24, a loaded machine). A function, or a loop, that collects rows under a
+  run-time key of one member of an object, and does so for several keys, is ordinary grouping code. With two such groupings
+  on the same member it is judged in under 0.1 s, with three in 7 to 10 s, and with four it was not done after 75 s. The time
+  goes into `src/analyzer/rules/unmodeled.ts`: `elementNodesOf` and the readers beside it ask each write of the member, and
+  each write asks the member again.
+- **Files:** `src/analyzer/rules/unmodeled.ts`, `test/analyzer/unmodeled-linear.test.js`, CHANGELOG.md.
+- **What to do:**
+  1. What a member and a list may hold is read once for each place, or bounded by one count for the whole script. A
+     bound that is reached fails closed, as the depth limits there do.
+  2. No form, rule or limit is dropped for time, and an answer that was cut short by depth or by a cycle is never kept
+     as the full one.
+- **Acceptance criteria:** ten groupings on one member are judged in time that grows in line with the script, on `check`
+  and on `run`; FIX-138's comparison (`test/support/verdict-compare.mjs`) finds no verdict that is lower, and names
+  each that differs; the developer negative corpus keeps 0 blocks.
+- **Tests to add:** the growth over the number of groupings, in a function and in a loop, with one member and with one
+  member each; a value that holds itself; the bound, if there is one, reached and just not reached.
+- **Known issue (the cut):** `check` and `run` may not end on a script that groups rows under several keys of one member of an
+  object. Nothing is sent meanwhile. Workaround: stop the command and keep each grouping in a variable of its own. In
+  0.9-preview by OD-77 (E17-Q1); fixed before any tester.
+- **Open points:** FIX-309's budget would end such a script with a refusal, not judge it, so it does not replace this item.
+
+### FIX-322 — On Windows, a temporary key file that cannot be removed yet no longer makes the first use of a key fail
+- **Wave:** FIX · **Lane:** DATA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** B-025, B-913 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; a Windows test leg of 2026-12-24 (Node 24, `test/keys.test.js`, "concurrent first uses create one
+  installation key and one salt"), on a branch that does not touch the file. `createSecret` in `src/keys.ts` removes its
+  temporary name in a `finally`, without a retry, and Windows refuses that with `EPERM` while another process has the
+  file open. The key file is whole by then, but the call throws. The commands that ask for a key catch it
+  (`src/cli.ts`), so there it costs a journal line its fingerprint or a large result its spill object; the test's bare
+  process ends with the error. `writeNew` in `src/approval/key-file.ts` removes its own in the same way: `approval-key init`
+  would report a failure although the key exists.
+- **Files:** `src/keys.ts` (`createSecret`, `clearTemps`, `removeEntry`), `src/approval/key-file.ts` (`writeNew`),
+  `src/lock.ts` (`retryFs`, used as it is), `test/keys.test.js`, the approval key's tests.
+- **What to do:**
+  1. Both removals go through `retryFs`, with a wait that fits a command, and one that still fails never throws and never
+     hides what the call has done.
+  2. A temporary name that stays holds the secret (0600, in the same folder). Where it is a second link of the key file, the
+     next read removes it as today, with the retry; until then that file counts as unusable, and no key is returned. Where it is a
+     file of its own (a lost race, or no hard links), the Outcome says who removes it, and `forget` and `destroySalt` still
+     leave no copy.
+  3. `linkSync` failing with `EPERM` is read as "no hard links", and the key is then written to its final name, not whole
+     at once. On Windows the link is tried again first.
+  4. The other bare removals in `src` are looked at once: one in a `catch` that would replace the first error
+     (`src/history.ts`, `src/agent-install.ts`, `src/analyzer/attempts.ts`, `src/knowledge/`: `identity.ts`,
+     `store.ts`, `row-index.ts`, `index-db.ts`, `pages/core.ts`), and `src/knowledge/staging.ts`, which has a retry for its
+     folder and none for its files. Each is changed or its reason written in the Outcome.
+- **Acceptance criteria:** with a removal that fails once, the first use of the installation key, a salt and a story key each
+  return the key that the file holds; with one that always fails, none throws, and once it works the next use returns that same
+  key and leaves no second link. `approval-key init` succeeds in both cases. Eight processes at once derive one key, on Windows too.
+- **Tests to add:** the two injected faults, for the winner and for the loser of the race; the injected `EPERM` of the link; the
+  existing race stays as it is.
+- **Known issue (the cut):** on Windows, when several commands use a profile for the first time at the same moment, one may
+  leave a fingerprint out of its journal line or not keep a large result. Workaround: run one command first.
+
+### FIX-323 — A `discover` that loses its session ends and stays resumable; it no longer publishes a build without the datasets that follow
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-319 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; FIX-319's review (round 1) and its Outcome, "Limits", which left it unfiled. `extractDataset` in
+  `src/knowledge/extract.ts` takes a page answered with a CSRF rejection (`csrf`), a sign-in page (`auth`) or no
+  script page (`unknown`) as its dataset's own failure. A session that is gone fails every later page too, so each
+  optional dataset that follows is skipped, and the discover exits 0 and publishes a build without them, with warnings, in
+  the place of a complete one. A lost connection or a timeout ends the discover, resumable.
+- **Files:** `src/knowledge/extract.ts` (`extractDataset`, `instanceInfo`), `src/knowledge/discover.ts`, `src/runner.ts` (only
+  to tell the two kinds of `unknown` apart), `schemas/discover.v1.json`, README ("Any other failure that a page is
+  answered with"), the tests of FIX-319.
+- **What to do:**
+  1. `csrf` and `auth` on any script of a discover end it, whatever the dataset, in every mode: both prove that the script
+     did not run and say nothing of the table. No further script, nothing published, the current build stays, the staged rows
+     are resumable, and `failure` is the page's own kind, with its hint.
+  2. `unknown` without a script page (an HTTP error, a gateway's page) ends it in the same way the first time. When
+     `--resume` meets it again at the same page of an optional dataset, that dataset is skipped with its warning as
+     today, so that one table that the instance cannot serve does not keep an instance without knowledge for good. The
+     checkpoint holds the page that failed.
+  3. `unknown` with a complete script page (a script that the platform cut) and a script error stay the dataset's own, as a
+     missing table does.
+  4. FIX-319's stop on a refusal by the wrapper's check is unchanged and is looked at first.
+- **Acceptance criteria:** for a session lost at the first, a middle and the last page, of an optional and a required dataset, plain,
+  `--incremental`, `--resume` and `--all-domains`: no script after it, no build published, `resumable: true`, and the resume
+  gives the rows of an undisturbed discover; an HTTP error at one table twice in a row gives a build without that
+  dataset, with its warning; a missing table is skipped as today.
+- **Tests to add:** those cases, the schema's check of each document, and the info script's own `csrf` and `auth`.
+- **Known issue (the cut):** a `discover` whose session ends midway may publish a build without some datasets, with a warning for
+  each and exit 0. Workaround: when a discover warns of a skipped dataset, run it again. In 0.9-preview by OD-77 (E17-Q1);
+  fixed before any tester.
+- **Open points:** whether the skip of step 2 needs a second `unknown` or a flag is settled with the first real case.
+
+### FIX-324 — Only an order or a group that the query's parser reads excuses an ungrouped GlideAggregate
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-320 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; FIX-320's review; confirmed on fff1aa2f. `implicitGroup` in `src/analyzer/rules/correctness.ts` goes by the text of an encoded
+  query and not by the terms that the parser reads from it, so it can take for the script's own choice a grouping that the query does
+  not make. CORR-AGG-IMPLICIT-GROUP is then missed for that record.
+- **Files:** `src/analyzer/rules/correctness.ts` (`implicitGroup`), the rule's fixtures and tests, CHANGELOG.md.
+- **What to do:** the rule goes by what `parseEncodedQuery` returns: a `groupBy` term is the script's choice, an `orderBy` term is
+  judged as after FIX-320, and other text is nothing. A query that the parser reports an error for keeps today's answer.
+- **Acceptance criteria:** an aggregate read once is CORR-AGG-IMPLICIT-GROUP whatever its conditions' values hold; a real
+  `GROUPBY` and a real `ORDERBY` keep their verdicts; the developer negative corpus keeps 0 blocks and no other
+  verdict of the comparison differs.
+- **Tests to add:** text that is no term, alone and beside a real order and a real group; a query with a parser error.
+- **Known issue (the cut):** a total read once from a GlideAggregate may be one group's value, and the CLI does not always
+  say so where the record has an encoded query. Workaround: `setGroup(false)`. In 0.9-preview by OD-77 (E17-Q1); fixed before
+  any tester.
+
+### FIX-325 — A long chain of variables, each from the one before, no longer slows the print-path check
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-321 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; FIX-315's work, which met it and put it down to CORR-UPDATE-UNLOADED; FIX-321's search for slow forms. The
+  time goes into `ownersOf` in `src/analyzer/rules/correctness.ts`, which META-WRAPPER-INTERNAL asks for each method call
+  (`definePrintPath`) and each write of a member (`printPath`); with `--raw`, which skips the first, that script takes a tenth.
+  Each time it follows the aliases again, up to `MAX_OWNER_CHAIN` (256); past that it takes the whole list of print-path owners
+  back through every step. Measured on Node 24, a loaded machine:
+  - Variables that default to the one before (`var b = a || []`), each used in a function: 0.6 s for 400, 1.7 s for 800, 4.3 s
+    for 1,600 and 10.7 s for 3,200, against 0.1 s for 1,600 without a chain.
+  - Variables that default to a member of the one before (`var b = a.r || {}`), each with a member written: 0.2 to 0.3 s for 256 and
+    15 to 16 s for 512 (33 s in FIX-321's run), as each step also makes the owners' names longer.
+  - Pairs of variables, each from both of the pair before, with members written: 3.5 s for 512 pairs and 8.8 s for 1,024.
+- **Files:** `src/analyzer/rules/correctness.ts` (`ownersOf`, `definePrintPath`, `printPath`), a growth test.
+- **What to do:** a variable's owners are read once for the script, as a set, and a name that can be no print-path member any
+  more is dropped. The chain's limit answers as today: past it every print-path owner (FIX-026). An answer cut short by a cycle or
+  by the limit is not kept for another start.
+- **Acceptance criteria:** the three forms are judged in time linear in the chain's length up to 2,048 variables; no verdict of FIX-138's
+  comparison is lower, and the chain just inside and just past the limit keeps its verdict.
+- **Tests to add:** the growth of the three forms; the limit from both sides; a cycle of two variables.
+- **Known issue (the cut):** `check` and `run` take seconds on a script with hundreds of variables that each start from the one before.
+  Nothing is sent meanwhile. Workaround: give each variable its own start value.
+- **Open points:** FIX-309's budget covers the worst case with a refusal and does not make this path faster, so both stay.
+
+### FIX-326 — A query built through a chain of the script's own functions is read in linear time
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-156 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; FIX-321's search for slow forms. `readStrings` in `src/analyzer/rules/query-script.ts` reads what a function
+  of the script returns at each call afresh. Where each function of a chain calls two of the step before, that doubles with
+  each step: a query text through 16 such pairs is judged in under 0.3 s, through 20 in 2 to 4 s, through 24 in 18 to 27 s, and
+  through 28 it was not done after 75 s (Node 24, a loaded machine).
+- **Files:** `src/analyzer/rules/query-script.ts` (`readStrings`, `stringsOf`, `alt`), a growth test, CHANGELOG.md.
+- **What to do:** what a function gives for the same arguments and depth is read once, as FIX-321 keeps the class rule's answers:
+  one that stands on a value still being read is not kept as whole. No limit is dropped, and a limit reached fails closed as today.
+- **Acceptance criteria:** 64 pairs are judged in time linear in the pairs; no verdict of FIX-138's comparison is lower; the
+  developer negative corpus keeps 0 blocks.
+- **Tests to add:** the growth over the pairs; two functions that call each other; a chain that ends in a run-time part.
+- **Known issue (the cut):** `check` and `run` may not end on a script that builds a query through a long chain of its own functions, each
+  calling several others. Nothing is sent meanwhile. Workaround: stop the command and build the text in one function.
+- **Open points:** FIX-309's budget would end such a script with a refusal, not judge it, so both stay.
+
+### FIX-327 — A text that the analyzer folds has a bound, so a script cannot exhaust its memory
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; FIX-321's search for slow forms. A text put together with `+` from known parts is folded whole, without a bound, and
+  the union of a variable's values (`describeValue` in `src/analyzer/values.ts`) copies it. A short script whose texts double at each step
+  so needs memory that doubles too. Measured with `check` on Node 24: 26 doublings pass at about 1.4 GB; at 29 the engine
+  refuses the length, and the script is refused (`ANALYZER-INTERNAL`, exit 3, no flag sends it); at 40 the process runs out of
+  memory and is ended by the engine (exit 134) with no document on stdout. `run` judges a script before its first
+  request and its journal line, so nothing is sent and nothing is recorded: the failure is closed, but an agent gets no answer to go by.
+- **Files:** `src/analyzer/values.ts`, the places that join texts, `src/analyzer/rules/never.ts` (its scan of the script's texts), a memory
+  test, CHANGELOG.md.
+- **What to do:** a folded text has one bound, above the longest text a script can hold as a literal and below what a check can
+  scan; `value-growth.ts` has such a bound already (`MAX_GROWTH_TEXT`). Past it the value is a text that the analyzer cannot read, and
+  each rule judges it as one built at run time. The start of a text that is cut is never taken for the whole.
+- **Acceptance criteria:** 64 doublings end within a second and 300 MB with a document and an exit of the table, by `check` and by
+  `run`; a listed name put together from parts is still found; no verdict of FIX-138's comparison is lower.
+- **Tests to add:** the doublings in a process of its own with a small heap; a text just inside and just past the bound; a
+  text past it that reaches a query, a property's name and a table's name.
+- **Known issue (the cut):** `check` and `run` may end without a document (exit 134) on a script that joins a text with itself many times
+  over. Nothing is sent. Workaround: build such a text in a loop.
+
+### FIX-328 — A pipe in the place of a file of the data or config folder no longer holds a command
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-318 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80; FIX-318's work. FIX-318, on which this item depends, opens every file of the knowledge without a wait and only as a regular
+  file. Of the other files that a command reads by name, the attempt guard's state, the record of failed sign-ins, the profiles and
+  doctor's CA file are opened with one, so a pipe in the place of one holds the command until it is stopped. The spill objects,
+  `stores.ts`'s files and the installed ones are asked first whether they are regular files, so there only a change between the
+  question and the open is left. Confirmed for the attempt guard's state (a `run` whose script is refused) and for a profile (`check -i`).
+  Nothing is sent meanwhile.
+- **Files:** `src/analyzer/attempts.ts` (`state/attempts.json`), `src/session.ts` (the record of failed sign-ins),
+  `src/store/cas.ts` (spill objects), `src/config.ts` (the profiles, the default instance's name), `src/stores.ts`, `src/doctor.ts` (the CA file, the sign-in record, the installed skill files),
+  `src/agent-install.ts` (the installed files); FIX-318's `src/knowledge/regular.ts`, moved to `src/fs/`.
+- **What to do:**
+  1. Each of these reads goes through `readRegular`. What is no regular file counts there as a file that cannot be read does
+     today: the guard's state starts over, a spill object is gone, doctor reports it.
+  2. A profile that is no regular file is a config error that names the file (exit 64), before any request.
+  3. A test lists the reads by name that are left in `src`, each with its reason (files of the package itself), so that a new
+     one is seen.
+- **Acceptance criteria:** with a pipe in the place of each file, every command that reads it ends within seconds, with the answer for
+  an unreadable file, and sends nothing it would not send for that; regular files are read as before, byte for byte.
+- **Tests to add:** a pipe for each file, first in a process of its own with a time limit, as FIX-318's; the list of step 3.
+- **Known issue (the cut):** a command may wait for good where its attempt state, its sign-in record, a profile or the CA file was replaced by a pipe. Nothing is
+  sent meanwhile. Workaround: stop it and remove the pipe.
+- **Open points:** some password managers offer a `.env` file as a pipe. Today such a profile works while its writer answers; step 2 ends that.
+  If a user needs it, a profile gets a read with a time limit instead.
 
 ### FIX-437 — Parse the packaged skill description as YAML
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -27185,6 +27393,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   commit; removing a shard's report, or a test file from every shard, fails the gate; the median gate over 20 runs is
   shorter than the 20 before, queue time included, or the shards go down to two.
 - **Tests to add:** the merge (two records of a source, a missing report), the count of files per shard, the hygiene pins.
+
+### CHORE-017 — The cold-start budgets scale by a runner's speed up to three times
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-138 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-80 (E20-Q3), which amends OD-75 (E15-Q5). In nightly run 51646139578 (2026-12-24, on 222748eb, which holds FIX-317) one of the
+  seven Ubuntu and Windows legs failed, Ubuntu with Node 22.x: 518.8 ms of 500 at 1,000 lines and 2,131.5 ms of 2,000 at 10,000. Its
+  workload's best was 39.4 to 39.5 ms against the reference's 13.3, a factor of 2.96, which the clamp cut to 2.
+- **Files:** `test/support/timing.mjs` (`calibrationFactor` and the comment on `COLD_REFERENCE`),
+  `test/analyzer/cold-start.perf.js` (its comment), `test/analyzer/cold-calibration.test.js`, CONTRIBUTING.md (the rows of
+  `npm run test:perf` and of the analyzer's quality gates).
+- **What to do:** the factor is clamped to [1, 3]. The budgets, the reference and the Windows doubling stay. The comments and
+  CONTRIBUTING.md say so, and that a factor of 3 reached, or a leg over its budget below 3, goes back to a decision.
+- **Acceptance criteria:** a workload of 39.4 ms gives 2.96, and budgets of about 740 and 2,960 ms; one of three times the reference or more
+  gives 3; one at or under the reference gives 1; Windows CI has at least 2; the next nightly's cold-start test prints its factors.
+- **Tests to add:** those values in `cold-calibration.test.js`.
 
 ---
 

@@ -13,7 +13,7 @@ rule, 2026-12-14).
 ## Waiting for a decision
 
 No question waits for the owner's decision: OD-75, OD-76 and OD-77 (decision epochs E15 to E17,
-2026-12-16), OD-78 and OD-79 (decision epochs E18 and E19, 2026-12-24) answered them. Q-017, Q-025 and Q-026 wait for an observation on the PDI, not for a
+2026-12-16), OD-78, OD-79 and OD-80 (decision epochs E18 to E20, 2026-12-24) answered them. Q-017, Q-025 and Q-026 wait for an observation on the PDI, not for a
 decision.
 
 | ID | Question | Source | Options | Who decides | Needed by | Status |
@@ -93,7 +93,7 @@ blocked item.
 | Q-018 | Does the loss of an oversized journal line's `flags` and `analysis` stand? | OD-75 (E15-Q2), option (b): FIX-059's view is scrub version 3's rewrite in the cut, on `main` since cfa3ce49; what a build between be969a01 and cfa3ce49 rewrote, and what `history` never showed, are known issues of the cut (B-513) | 2026-12-16 |
 | Q-020 | Which bounds count as PERF-HUGE-TABLE's time window? | OD-75 (E15-Q3), option (b): a window needs a lower bound on `sys_created_on` in every alternative; FIX-128 joins the cut | 2026-12-16 |
 | Q-021 | May a fingerprint of local text be keyed for an instance that may not be the one the run reached? | OD-75 (E15-Q4), option (b), at read time: a run with a stale identity records it, and its fingerprints and those of a line older than its binding read `unknown`; no byte on disk changes; FIX-161 (story-v1) builds it before B-964 | 2026-12-16 |
-| Q-022 | How does the analyzer meet SAN-25's cold-start budget on CI's slowest shared runners? | OD-75 (E15-Q5), option (c): the budgets scale by the runner's measured speed, clamped to [1, 2] and printed, and SAN-25's figures hold on the reference machine; FIX-138 does it and closes; the bundle is FIX-160 (0.9-preview); the compile cache is not adopted | 2026-12-16 |
+| Q-022 | How does the analyzer meet SAN-25's cold-start budget on CI's slowest shared runners? | OD-75 (E15-Q5), option (c): the budgets scale by the runner's measured speed, clamped to [1, 2] (to [1, 3] by OD-80, E20-Q3) and printed, and SAN-25's figures hold on the reference machine; FIX-138 does it and closes; the bundle is FIX-160 (0.9-preview); the compile cache is not adopted | 2026-12-16 |
 | Q-024 | Until B-932 and B-261 land, may a write to a table the script computes pass with `--allow`? A table built by `join`, decoded from character codes or read from data was B-036's WRITE-UNRESOLVED-TABLE, unlocked by `--allow` on a profile that is not protected, so a never-list table reached that way was written there. | OD-75 (E15-Q6), option (b): a write whose table the parameters do not name is refused whatever the allow, on every profile; FIX-159 joins the cut; the run-time guard stays as OD-53 planned it | 2026-12-16 |
 | Q-027 | May an allow-all eval run start on an account that holds ai-4-snow profiles? (B-418's question) | OD-77 (E17-Q6): no; the run is refused and no flag lifts it; only a profile's presence is checked, and none is read; allow-all runs go on a profile-free account, in a container or in CI | 2026-12-16 |
 | Q-028 | Does the never list refuse every insert and update of `oauth_entity` and `oauth_credential*`, or only one that sets a secret? (B-946) | OD-79 (E19-Q1), option (a): every insert and update, whatever field it sets; the other `oauth_*` tables have the rule by field; deletes and reads keep their rules | 2026-12-24 |

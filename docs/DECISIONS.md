@@ -2177,7 +2177,8 @@ or an earlier entry disagrees, the entry here wins.
   refuses and keeps, and a malformed policy never drops it; E4-Q3: `discoverWindow` in the
   instance owner's local time, with a mandatory IANA zone); amended by OD-73 (E13-Q2: "Enabled
   after B-219" reads "after B-140's PDI rows for the family"); amended by OD-78 (E18-Q1: a
-  malformed policy that holds the word `off` stops every POST)
+  malformed policy that holds the word `off` stops every POST); amended by OD-80 (E20-Q1: the levers
+  `knowledgeChecks` and `code` are written `no`)
 - **Decision:**
   - The class at `add` (C6; a silent `confidential` default is rejected): `add` asks for the
     class at a terminal and proposes one from the signals (the PDI pattern, domain separation,
@@ -2225,7 +2226,7 @@ or an earlier entry disagrees, the entry here wins.
   - The instance policy (C13): the property name `ai4snow.policy` is reserved now; values
     `off`, `read-only`, `ticket-required` and `no-copy`; levers `maxSessions`,
     `discoverWindow`, `knowledgeChecks: off` and `code: off`.
-    [amended by OD-61 (E1-B-269), OD-64 (E4-Q2, E4-Q3)] It is read on every POST (run, `discover`
+    [amended by OD-61 (E1-B-269), OD-64 (E4-Q2, E4-Q3), OD-80 (E20-Q1)] It is read on every POST (run, `discover`
     pages, `INSTANCE_SCRIPT`, `probe`, the checks) and cached in `live.json`; `--raw` is refused
     while the policy restricts; a malformed value means `read-only`; a script that writes the
     property is refused, with no unlock flag. [amended by OD-64 (E4-Q2), OD-78 (E18-Q1)] Enabled after B-219
@@ -2370,7 +2371,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner-delegated decision panel of 12 roles, iteration 2), 2026-12-13;
   amended by OD-44 (the refresh after own writes in a story's flow; backwards movement re-reads
   the dataset; what `--table` reads); amended by OD-61 (E1-B-335: the instance policy's
-  `knowledgeChecks: off` stops every refresh the CLI starts)
+  `knowledgeChecks: off` stops every refresh the CLI starts); amended by OD-80 (E20-Q1: that lever is
+  written `no`)
 - **Decision:**
   - OD-16's status (C5): "decided, partly implemented". It is implemented only once the
     always-on field check (U6 in B-253, then OD-34) and `discover --check` have tests; the
@@ -2391,7 +2393,7 @@ or an earlier entry disagrees, the entry here wins.
     (the owner confirms); the owner's switch `knowledgeChecks: off` in the policy property
     (OD-31); never after an unknown outcome, a timeout, or a failed or slow run; bounded on the
     instance so that run and check take at most 8 s; one flight across processes; the check
-    runs after the result is printed and never changes it. [amended by OD-61 (E1-B-335)]
+    runs after the result is printed and never changes it. [amended by OD-61 (E1-B-335), OD-80 (E20-Q1)]
   - A contradiction (C7) leads to a local record (`stale=changed`) and a `next` that asks for
     consent; done automatically, only `--check` within the bounds above, never a `discover`
     that downloads.
@@ -5329,7 +5331,7 @@ or an earlier entry disagrees, the entry here wins.
   the lead under the owner's standing direction), 2026-12-13: binding, and the owner may overrule
   any line; amended by OD-64 (E4-Q2: the reserved but unbuilt `no-copy` means `off` only until
   B-989 lands) and by OD-78 (E18-Q1: a malformed policy that holds the word `off` stops every
-  POST)
+  POST); amended by OD-80 (E20-Q1: the lever of E1-B-335 is written `no`)
 - **Decision:**
   - The release eval gates (E1-B-414, B-414's proposal; an owner question the epoch decided):
     privacy tasks run at N = 20 and knowledge tasks at N = 5. "+15 %" compares the point
@@ -5380,7 +5382,7 @@ or an earlier entry disagrees, the entry here wins.
   - `knowledgeChecks: off` (E1-B-335, option a): the instance policy's lever stops every refresh
     the CLI starts, the refresh of a story's own write set included. The marks stay
     `stale=written` with "report and ask"; the card shows "refresh off by instance policy"; a
-    person's explicit `discover --table` still asks.
+    person's explicit `discover --table` still asks. [amended by OD-80 (E20-Q1)]
   - The old knowledge layout (E1-B-421, option b): a command that asks (`discover` or a person's
     command) migrates it, under the lock, resumable and journaled with a receipt; `kb` only reads
     it and names the migrating command. R-07, and R-09 as OD-55 (I4-Q20) amended it, are
@@ -6551,7 +6553,7 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-75 — Decision epoch E15: what waited for the owner, answered by the lead; FIX-128 and FIX-159 join the cut; SAN-25's budget scales by the runner; B-926 moves to 0.9-preview
 - **Status:** decided (the lead on the owner's instruction of 2026-12-16, decision epoch E15:
   E15-Q1…E15-Q14, with no panel convened), 2026-12-16: binding, and the owner may overrule any
-  line
+  line; amended by OD-80 (E20-Q3: the cold-start factor is clamped to [1, 3])
 - **Amends:** OD-53 (I4-Q13: WRITE-UNRESOLVED-TABLE stays X only for a table the parameters
   name), OD-72 (E12-Q1: B-926's milestone), OD-39 (C17: NOTICE carries no AI-provenance
   statement), OD-71 (E11-Q1: a Windows test leg gets 25 minutes), OD-40 (a correction of its
@@ -6622,7 +6624,8 @@ or an earlier entry disagrees, the entry here wins.
       the vendored parser and parses the same 1,000-line script.
     - The factor is the workload's best divided by its best on the reference machine, clamped to
       [1, 2] and printed. The budgets, 250 ms at 1,000 lines and 1 s at 10,000 lines, are
-      multiplied by it. The Windows doubling stays the floor on Windows CI.
+      multiplied by it. [amended by OD-80 (E20-Q3)] The Windows doubling stays the floor on
+      Windows CI.
     - SAN-25's figures hold unscaled on the reference machine: the machine the owner uses the
       cut on, at a recorded load.
     - FIX-138's Outcome records the machine, its Node versions, its load and the best runs at
@@ -7119,7 +7122,7 @@ or an earlier entry disagrees, the entry here wins.
 ### OD-79 — Decision epoch E19: the never list's OAuth records and group roles; ordered aggregates; what an unresolved write voids; `discover` ends at the wrapper's refusal; CI's limits and shards
 - **Status:** decided (the lead on the owner's instruction of 2026-12-24, decision epoch E19:
   E19-Q1…E19-Q11, with no panel convened), 2026-12-24: binding, and the owner may overrule any
-  line
+  line; amended by OD-80 (E20-Q3: the scaling that E19-Q7 kept)
 - **Amends:** OD-77 (E17-Q3: the check job's and the nightly's Linux limits) and OD-51 (I4-Q3: a
   `busy` refusal is no "first refusal" that voids the sitting's cards).
 - **Decision:**
@@ -7149,7 +7152,8 @@ or an earlier entry disagrees, the entry here wins.
   - The analyzer's bundler (E19-Q6; FIX-160): the WebAssembly build of one pinned bundler meets
     E17-Q8, and its seconds a build are accepted. A version that brings an install script, a
     dependency or a native file is not taken.
-  - The cold start (E19-Q7): OD-75 (E15-Q5)'s budgets and their scaling stay. FIX-160 lands first,
+  - The cold start (E19-Q7): OD-75 (E15-Q5)'s budgets and their scaling stay [amended by OD-80 (E20-Q3): the
+    factor's clamp]. FIX-160 lands first,
     then FIX-317 finds what judging has gained since 2026-12-16 and brings it down with the same
     verdicts. A budget is raised only by a decision that names what the time buys.
   - CI's time (E19-Q8): `ci.yml`'s check job and the nightly's Linux check legs get 50 minutes now
@@ -7202,6 +7206,55 @@ or an earlier entry disagrees, the entry here wins.
   OPEN-QUESTIONS.md (A-012); the ROADMAP's work-item table.
 - **Source:** the owner's instruction in the chat of 2026-12-24; the epoch's analysis; the Outcomes of
   B-031, FIX-209 and FIX-252; the reviews of B-946, B-966 and FIX-255; CI's records of 2026-12-23.
+
+### OD-80 — Decision epoch E20: the policy's levers are written `no`; what judging costs since 2026-12-16 is accepted; the cold-start budgets scale up to three times
+- **Status:** decided (the lead on the owner's instruction of 2026-12-24, decision epoch E20:
+  E20-Q1…E20-Q3, with no panel convened), 2026-12-24: binding, and the owner may overrule any line
+- **Amends:** OD-31 (E20-Q1, C13: the values of the levers `knowledgeChecks` and `code`), OD-33
+  (E20-Q1, C7: the owner's switch), OD-61 (E20-Q1, E1-B-335: the lever's value), OD-75 (E20-Q3,
+  E15-Q5: the factor's clamp) and OD-79 (E20-Q3, E19-Q7: the scaling it kept). What each lever stops is unchanged.
+- **Decision:**
+  - The levers' values (E20-Q1; B-988): the two levers of `ai4snow.policy` that turn a function off are
+    written `knowledgeChecks=no` and `code=no`. `off` is no value of either: such a text is malformed
+    and holds the word `off`, so it stops every POST (OD-78 E18-Q1), and README says so when B-988
+    lands. `mode=off` and `stories=off` stay as they are.
+  - What judging costs (E20-Q2; FIX-317): judging at about twice the time of 2026-12-16 is accepted, and
+    FIX-317 closes with its first criterion not met. SAN-25's budgets are not raised.
+  - The cold-start factor (E20-Q3; CHORE-017): it is clamped to [1, 3] in place of [1, 2]. The budgets of
+    250 ms at 1,000 lines and 1 s at 10,000, the reference machine and the doubling on Windows CI stay.
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-24: where an item needs the owner's decision,
+    analyse it in depth and take the decision from the analysis.
+  - E20-Q1: a CLI that has B-966 and not yet B-988 does not know the levers, so a policy with one is
+    malformed there. With `off`, OD-78's word rule then stops reads too: an owner who wants only no
+    automatic refresh, or no code copied, would stop every older CLI on the instance. With `no`, such a
+    CLI falls to read-only, which still fails closed. Nothing is built yet, so only texts change.
+  - E20-Q1, rejected: to accept the stop, which surprises the owner and teaches them not to use the
+    levers; and a list of exceptions in the word rule, a second grammar, which OD-78 refused.
+    `stories=off` needs neither: its key is known, so the policy is well-formed and read-only until B-269.
+  - E20-Q1 is reopened if a lever comes whose natural value is `off` and which is also meant to stop reads.
+  - E20-Q2: most of the time that is left buys three checks: forms the analyzer does not model, records
+    handed to other code, and queries put together from parts. The rest is spread thin, so the first
+    criterion would cost a check. Rejected: to drop or narrow one for time, and to raise the budgets,
+    which E19-Q7 allows only for a named gain and which would hide the next growth.
+  - E20-Q2 is reopened if the nightly's cold-start test stays red after FIX-317 on a leg whose factor the
+    clamp does not cut.
+  - E20-Q3: nightly run 51646139578 (2026-12-24, on 222748eb, which holds FIX-317) failed the test on one
+    of its seven Ubuntu and Windows legs, Ubuntu with Node 22.x: 518.8 ms of 500 and 2,131.5 ms of 2,000.
+    Its workload's best was 39.4 to 39.5 ms against 13.3, a factor of 2.96 cut to 2, so the budget
+    measured the runner and not the analyzer; at 2.96 the budgets are 740 and 2,960 ms. That does not reopen
+    E20-Q2. Three macOS check legs never got a runner from the host, which says nothing of the analyzer.
+  - E20-Q3, rejected: further cuts in the analyzer to fit a budget scaled wrongly; higher budgets, which
+    loosen every leg; and no clamp, with which a broken calibration would pass anything. The wider clamp
+    hides no regression: the other legs keep their factors, and the reference machine is not scaled.
+  - E20-Q3 is reopened if a leg is over its budget at a factor below 3, or if a factor of 3 is reached.
+- **Affects:** OD-31, OD-33, OD-61, OD-75 and OD-79 (amended); B-988, B-989, B-321, B-335, B-619 and FIX-302
+  (their specs); FIX-317 (its Outcome records E20-Q2); FIX-321, FIX-322, FIX-323, FIX-324, FIX-325,
+  FIX-326, FIX-327, FIX-328 and CHORE-017 (filed); OPEN-QUESTIONS.md (Q-022); the ROADMAP's work-item
+  table.
+- **Source:** the owner's instruction in the chat of 2026-12-24; the epoch's analysis; B-966's Outcome;
+  FIX-317's measurements; the reviews of FIX-318, FIX-319 and FIX-320; the work on FIX-315 and FIX-321;
+  a Windows test leg and nightly run 51646139578 of 2026-12-24.
 
 ---
 

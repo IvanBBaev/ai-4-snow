@@ -1,0 +1,480 @@
+{
+  "$comment": [
+    "kinds.v1 (B-949): which kind of change a record write is, read by src/kinds/index.ts; story-v1 section 3 names the kinds and their stages.",
+    "tables: an exact name beats a pattern (a trailing `*`), a longer pattern a shorter one; `sys_*` is the catch-all. A table on no row is `data` only by the live facts of the frame's application, else `unknown`. The never list's tables have no row here: kindOf reads them from src/never, and a table on both is refused at load.",
+    "about: the field that names the table a record is about, which must be the application's own: a customer's table that no row names. owners: the fields that name the record it belongs to, which must be the application's own too, or none. scriptFields: always read as script, whatever type the read gives. runFlags: on makes the record `code`. inactive: the flag that must be off, else the kind is `executors`.",
+    "scriptTypes and plainTypes: a field type on neither list makes the operation `unknown`. password types come from the never list.",
+    "verified: false marks a row no live instance has confirmed (B-140: PDI-11, PDI-13b, PDI-16); every row is so today. A source that says `proposal` has no document behind it in this repository."
+  ],
+  "v": 1,
+  "kinds": [
+    { "kind": "data", "stage": "v1", "reversibility": ["R1", "R2"], "verified": false, "source": "OD-51 (I4-Q1); BACKLOG B-949, step 1" },
+    { "kind": "config", "stage": "v1", "reversibility": ["R2"], "verified": false, "source": "OD-51 (I4-Q1); BACKLOG B-949, step 1: R2 until PDI-13b" },
+    {
+      "kind": "schema:add-field",
+      "stage": "s2",
+      "reversibility": [],
+      "verified": false,
+      "source": "OD-51 (I4-Q1); its reversal is not rehearsed, so no reversibility is claimed"
+    },
+    {
+      "kind": "logic",
+      "stage": "s2",
+      "reversibility": [],
+      "verified": false,
+      "source": "OD-51 (I4-Q1); its reversal is not rehearsed, so no reversibility is claimed"
+    },
+    {
+      "kind": "tests",
+      "stage": "s2",
+      "reversibility": [],
+      "verified": false,
+      "source": "OD-51 (I4-Q1); its reversal is not rehearsed, so no reversibility is claimed"
+    },
+    { "kind": "code", "stage": "code-1", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); OD-35: no reversibility claimed before CODE-1" },
+    { "kind": "schema", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "security-config", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "baseline", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "data-to-promote", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "integration", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "executors", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "exercise-scoped", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "tests:run", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" },
+    { "kind": "raw", "stage": "off", "reversibility": [], "verified": false, "source": "OD-51 (I4-Q1); no decision gives its reversibility" }
+  ],
+  "tables": [
+    { "table": "sys_choice", "kind": "config", "about": "name", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_documentation", "kind": "config", "about": "name", "verified": false, "source": "BACKLOG B-949, step 1" },
+    {
+      "table": "sys_ui_policy",
+      "kind": "config",
+      "about": "table",
+      "scriptFields": ["script_true", "script_false"],
+      "runFlags": ["run_scripts"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1"
+    },
+    {
+      "table": "sys_ui_policy_action",
+      "kind": "config",
+      "about": "table",
+      "owners": ["ui_policy"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the owner field from src/knowledge/extract.ts"
+    },
+    { "table": "sys_properties", "kind": "config", "verified": false, "source": "BACKLOG B-949, step 1" },
+    {
+      "table": "sys_script",
+      "kind": "logic",
+      "about": "collection",
+      "scriptFields": ["script", "condition"],
+      "runFlags": ["advanced"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the field condition read as script is this item's proposal"
+    },
+    {
+      "table": "sys_data_policy2",
+      "kind": "logic",
+      "about": "model_table",
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the table's name from src/knowledge/extract.ts"
+    },
+    {
+      "table": "sys_data_policy_rule",
+      "kind": "logic",
+      "about": "table",
+      "owners": ["sys_data_policy"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the table's name from src/knowledge/extract.ts; the owner field is this item's proposal"
+    },
+    {
+      "table": "sys_data_policy*",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): no other data policy table is described"
+    },
+    {
+      "table": "sysevent_email_action",
+      "kind": "logic",
+      "about": "collection",
+      "scriptFields": ["advanced_condition", "message", "message_html", "message_text"],
+      "inactive": "active",
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the fields' names are this item's proposal"
+    },
+    { "table": "sys_atf_test", "kind": "tests", "verified": false, "source": "BACKLOG B-949, step 1" },
+    {
+      "table": "sys_atf_step",
+      "kind": "tests",
+      "owners": ["test"],
+      "scriptFields": ["inputs"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the fields' names are this item's proposal"
+    },
+    {
+      "table": "sys_atf_test_suite",
+      "kind": "tests",
+      "owners": ["parent"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1; the owner field is this item's proposal"
+    },
+    {
+      "table": "sys_atf_test_suite_test",
+      "kind": "tests",
+      "owners": ["test_suite", "test"],
+      "verified": false,
+      "source": "BACKLOG B-949, step 1 (a suite's test rows); the table's and the fields' names are this item's proposal"
+    },
+    { "table": "sys_script*", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_ui_action", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_ui_script", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_ui_page", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_ui_macro", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_processor", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_ws_operation", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sys_transform_script", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sp_widget", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sp_angular_provider", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sp_header_footer", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "sysevent_script_action", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "catalog_script_client", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "catalog_ui_policy*", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    { "table": "expert_script_client", "kind": "code", "verified": false, "source": "src/analyzer/data/code-tables.json" },
+    {
+      "table": "sys_ui_policy*",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): no other UI policy table is described"
+    },
+    { "table": "sys_db_object", "kind": "schema", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_dictionary", "kind": "schema", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_schema_attribute", "kind": "schema", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_security_acl*", "kind": "security-config", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_user_role*", "kind": "security-config", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_user", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_user_group", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_plugins", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_scope*", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_app_*", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "oauth_*", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_auth_scope*", "kind": "security-config", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_rest_message*", "kind": "integration", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_ws_*", "kind": "integration", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "ecc_queue", "kind": "integration", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "ecc_agent*", "kind": "integration", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sysauto*", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_trigger", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_hub_*", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_flow_context", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "wf_workflow*", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "wf_history", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sysevent", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    { "table": "sys_email", "kind": "executors", "verified": false, "source": "this item's proposal (PDI-11, PDI-16)" },
+    {
+      "table": "task",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "incident",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "problem",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "change_request",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "change_task",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "sc_request",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "sc_req_item",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "sc_task",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "sysapproval_approver",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "kb_knowledge",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "cmn_location",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "cmn_department",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "core_company",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "cmdb_ci*",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "cmdb_rel_ci",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    {
+      "table": "alm_*",
+      "kind": "baseline",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table is not the application's own (OD-51 I4-Q1)"
+    },
+    { "table": "sys_ui_section", "kind": "unknown", "reason": "outside-v1", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_ui_element", "kind": "unknown", "reason": "outside-v1", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_ui_list*", "kind": "unknown", "reason": "outside-v1", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_ui_related_list*", "kind": "unknown", "reason": "outside-v1", "verified": false, "source": "BACKLOG B-949, step 1" },
+    { "table": "sys_ui_*", "kind": "unknown", "reason": "unlisted", "verified": false, "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1" },
+    {
+      "table": "sys_metadata",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    { "table": "sys_report", "kind": "unknown", "reason": "unlisted", "verified": false, "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1" },
+    {
+      "table": "sysevent_register",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sc_cat_item*",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "item_option_new",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_user_preference",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_attachment",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_attachment_doc",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_journal_field",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_upgrade_history_log",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_physical_table_stats",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): in no kind of v1"
+    },
+    {
+      "table": "sys_*",
+      "kind": "unknown",
+      "reason": "unlisted",
+      "verified": false,
+      "source": "this item's proposal (PDI-11, PDI-16): a platform table no other row names"
+    }
+  ],
+  "scriptTypes": [
+    { "type": "script", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "script_client", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "script_plain", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "script_server", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "email_script", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "html_script", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "html_template", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "xml", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "condition_string", "verified": false, "source": "OD-35 (C11); OD-51 (I4-U10)" },
+    { "type": "conditions", "verified": false, "source": "this item's proposal: read as script until B-140 observes it (OD-77 E17-Q9)" }
+  ],
+  "plainTypes": [
+    { "type": "string", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "integer", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "longint", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "decimal", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "float", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "boolean", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "choice", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "reference", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "glide_list", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "glide_date", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "glide_date_time", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "glide_time", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "glide_duration", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "due_date", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "currency", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "price", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "percent_complete", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "phone_number", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "email", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "url", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "table_name", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "field_name", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "document_id", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "domain_id", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "domain_path", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "guid", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "sys_class_name", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "translated_field", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "translated_text", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "user_roles", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "journal", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "journal_input", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" },
+    { "type": "journal_list", "verified": false, "source": "this item's proposal; no document in the repository lists the plain types (B-140)" }
+  ],
+  "addField": {
+    "fields": ["name", "element", "column_label", "internal_type", "max_length", "reference"],
+    "types": ["string", "integer", "decimal", "boolean", "choice", "reference", "glide_date", "glide_date_time", "glide_duration"],
+    "verified": false,
+    "source": "this item's proposal (PDI-11, PDI-16): additive, so no default, calculation or attribute"
+  },
+  "property": {
+    "types": ["string", "integer", "boolean", "choicelist"],
+    "fields": ["name", "type", "value", "description", "choices", "is_private", "read_roles", "write_roles", "sys_scope"],
+    "securityWords": [
+      "access",
+      "acl",
+      "admin",
+      "auth",
+      "cert",
+      "credential",
+      "crypt",
+      "cors",
+      "csrf",
+      "csp",
+      "debug",
+      "elevat",
+      "guest",
+      "host",
+      "impersonat",
+      "jwt",
+      "key",
+      "login",
+      "mfa",
+      "oauth",
+      "passw",
+      "permission",
+      "privilege",
+      "role",
+      "saml",
+      "sandbox",
+      "script",
+      "secret",
+      "secur",
+      "session",
+      "sign",
+      "sso",
+      "token",
+      "trust",
+      "url",
+      "user",
+      "whitelist",
+      "allowlist",
+      "allowpublic",
+      "anonym",
+      "blacklist",
+      "blocklist",
+      "bypass",
+      "captcha",
+      "denylist",
+      "escapehtml",
+      "firewall",
+      "htmlescape",
+      "ipfilter",
+      "kerberos",
+      "ldap",
+      "passcode",
+      "passphrase",
+      "pincode",
+      "pwd",
+      "sanitis",
+      "sanitiz",
+      "sslverify",
+      "twofactor",
+      "verifyssl",
+      "xframe",
+      "xss"
+    ],
+    "securitySegments": ["hsts", "otp", "pass", "pin", "pki", "ssl", "tls", "totp"],
+    "securityFields": ["is_private", "read_roles", "write_roles"],
+    "verified": false,
+    "source": "this item's proposal (PDI-11, PDI-16): which properties count as security"
+  }
+}

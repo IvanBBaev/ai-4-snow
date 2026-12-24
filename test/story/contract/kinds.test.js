@@ -5,7 +5,7 @@ import { contract } from "../fakes/contract.js";
 contract({
   module: "kinds",
   item: "B-949",
-  todo: true,
+  todo: false,
   real,
   fake,
   cases: {

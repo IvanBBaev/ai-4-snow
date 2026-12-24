@@ -640,7 +640,7 @@ const CONSENTS = ["write", "allow", "force", "comment"];
 
 const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
 
-// Every row in the context it applies in; a frame row's calls wait for a place in a frame (B-947, B-035).
+// Every row in the context it applies in; a frame row's calls too, which the analyzer applies in a frame (B-947, B-035).
 for (const row of NEVER_LIST.rows) {
   for (const matcher of row.match) {
     if (!applies(row, matcher, PLACES.analyzer)) continue;

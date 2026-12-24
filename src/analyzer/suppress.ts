@@ -9,6 +9,7 @@
 // flag, never a comment. On a protected instance no message here names a flag: none unlocks a write
 // there (OD-11, B-227); nor for a rule of the never list, on any profile (B-019). A PERF finding that
 // blocks there is not lowered by a comment either (B-273, {@link heldSuppressions}).
+// In a story frame no comment of this form is read at all: each one refuses the script (B-947).
 
 import type { Comment } from "../../vendor/acorn/acorn.mjs";
 import { neverRules } from "../never/index.js";
@@ -19,7 +20,8 @@ import type { Finding } from "./types.js";
 export const SUPPRESS_RULES: readonly RuleDef[] = [
   { id: "META-SUPPRESS-NO-REASON", tier: "R", suppressible: false },
   { id: "META-SUPPRESS-UNKNOWN", tier: "R", suppressible: false },
-  { id: "META-SUPPRESS-IGNORED", tier: "R", suppressible: false },
+  // In a story frame the comment itself is refused, whatever it names (B-947; OD-53 I4-U20).
+  { id: "META-SUPPRESS-IGNORED", tier: "R", suppressible: false, frame: "never" },
   { id: "META-SUPPRESS-UNUSED", tier: "R", suppressible: false },
 ];
 
@@ -47,7 +49,7 @@ export function parseSuppressions(
   context: { protected?: boolean; frame?: boolean } = {},
 ): ParsedSuppressions {
   const isProtected = Boolean(context.protected);
-  const neverHere = neverRules({ frame: context.frame });
+  const neverHere = neverRules();
   const suppressions: Directive[] = [];
   const findings: Finding[] = [];
   for (const comment of comments) {
@@ -68,6 +70,10 @@ export function parseSuppressions(
         ...(fix ? { fix } : {}),
       });
     };
+    if (context.frame) {
+      meta("META-SUPPRESS-IGNORED", "block", `An ai4snow-disable-${kind} comment: no comment lowers a finding in a story frame, and none was applied.`);
+      continue;
+    }
     const body = (match[2] ?? "").replace(/\*\/\s*$/, "");
     const separator = body.indexOf(" -- ");
     const ids = (separator === -1 ? body : body.slice(0, separator)).split(/[\s,]+/).filter(Boolean);

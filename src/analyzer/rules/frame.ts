@@ -280,15 +280,17 @@ export function frameListWords(): string {
 
 /**
  * The `next` of a script FRAME-READ-STRICT refuses: what the list allows and how to rewrite the
- * script; `never` is the never list's own `next` when one of its rows blocks too.
+ * script; `refused` is what the frame refuses with a rule's own text (B-947), `never` the never list's
+ * own `next` when one of its rows blocks too.
  */
-export function frameNext(hints: { unparsed?: boolean; never?: string } = {}): string {
+export function frameNext(hints: { unparsed?: boolean; refused?: string; never?: string } = {}): string {
   const parts: string[] = [];
   if (hints.unparsed) parts.push("The script does not parse, so the analyzer cannot check what it uses: fix the syntax first.");
   parts.push(
     `In a story frame a script only reads, with what FRAME-READ-STRICT's list (version ${FRAME_LIST.version}) allows: ${frameListWords()}.`,
     "Rewrite it: read with these and literal queries (each table, field, operator, value and encoded query a string, number or boolean literal, and no javascript: in any string), return the result instead of printing it, and let the CLI write through the change set.",
   );
+  if (hints.refused) parts.push(hints.refused);
   if (hints.never) parts.push(hints.never);
   parts.push("No flag or comment lifts this.");
   return parts.join(" ");

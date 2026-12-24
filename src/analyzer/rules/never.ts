@@ -142,6 +142,7 @@ import {
   isNeverTextSearchField,
   isRecordMatcher,
   neverCallClasses,
+  NEVER_FIX,
   neverCallHit,
   neverClassCallHits,
   neverClassWordHit,
@@ -166,6 +167,7 @@ import {
   neverRecordTablesNamedIn,
   neverRecordTableHits,
   neverRows,
+  neverRules,
   neverSpelledRecordTableHits,
   neverSpelledTableHits,
   neverTableHits,
@@ -190,8 +192,13 @@ import { ELEMENT_CALLBACKS } from "./points-to.js";
 import { REFERENCE_METHODS, REFERENCE_OPS, ReferenceWrites } from "./reference-writes.js";
 import { preferenceRows, propertyRows, type PreferenceRows, type PropertyRows } from "./property-rows.js";
 
-/** The never list's rules, for the policy's rule catalogue: tier X, never lowered by a comment. */
-export const NEVER_RULE_DEFS: readonly RuleDef[] = [...NEVER_RULES].map((id) => ({ id, tier: "X" as const, suppressible: false }));
+/**
+ * The never list's rules, for the policy's rule catalogue: tier X, never lowered by a comment. The
+ * frame's rows too (B-947), but WRITE-UNRESOLVED-TABLE, which unresolved-table.ts defines.
+ */
+export const NEVER_RULE_DEFS: readonly RuleDef[] = [...new Set([...NEVER_RULES, ...neverRules({ frame: true })])]
+  .filter((id) => id !== "WRITE-UNRESOLVED-TABLE")
+  .map((id) => ({ id, tier: "X" as const, suppressible: false }));
 
 // ---------------------------------------------------------------------------------------
 // Ops and wording, shared with the fallback scan
@@ -245,16 +252,16 @@ const ROW_WHAT: Readonly<Record<string, string>> = {
   "NEVER-IMPERSONATE": "the user the session acts as",
   "NEVER-DECRYPT": "the clear text of an encrypted value",
   "NEVER-CREDENTIAL": "a password, a secret or a credential record",
+  "NEVER-TABLEUTILS-DROP": "a table or a column of the instance",
 };
 
 const rowWhat = (rule: string): string => ROW_WHAT[rule] ?? "a change ai-4-snow never sends";
 /** What the row of a never rule guards, in words, for another rule's never findings (FIX-152). */
 export const neverRowWhat = rowWhat;
 
-const LISTED = `it is on ai-4-snow's never list (version ${NEVER_LIST.version}), and no flag unlocks it`;
+export { NEVER_FIX };
 
-/** The fix of every never finding. */
-export const NEVER_FIX = "Remove this write. If the change is needed, a person makes it in the instance; ai-4-snow never sends it.";
+const LISTED = `it is on ai-4-snow's never list (version ${NEVER_LIST.version}), and no flag unlocks it`;
 
 /** The fix of a finding of the update set's rows (B-259): only a person selects the set and the application, in the instance. */
 export const NEVER_UPDATE_SET_FIX =
@@ -654,6 +661,7 @@ const CALL_DOES: Readonly<Record<string, string>> = {
   "WRITE-UPDATESET-LIFECYCLE": "acts on an update set (creates, completes, commits, backs out, retrieves, previews, merges or moves one, or loads updates)",
   "NEVER-IMPERSONATE": "makes the session act as another user",
   "NEVER-DECRYPT": "returns the clear text of an encrypted value",
+  "NEVER-TABLEUTILS-DROP": "drops a table or a column of the instance, which nothing brings back",
 };
 
 const callDoes = (rule: string): string => CALL_DOES[rule] ?? `changes ${rowWhat(rule)}`;
@@ -1013,6 +1021,8 @@ function templateText(node: TaggedTemplateExpression): string | undefined {
 
 /** The classes the call matchers name: counted as catalogued, and looked for when a receiver is untyped. */
 const NEVER_CALL_CLASSES = neverCallClasses();
+/** In a story frame, with those of the frame's rows (B-947). */
+const FRAME_CALL_CLASSES = neverCallClasses({ frame: true });
 
 /** The namespaces of the namespace matchers (B-946). */
 const NAMESPACES: ReadonlySet<string> = new Set(NEVER_LIST.rows.flatMap((row) => row.match.filter(isNamespaceMatcher).flatMap((m) => m.namespaces)));
@@ -1819,7 +1829,8 @@ export interface ValueScriptWrites {
 }
 
 /**
- * The never list's rows that apply outside a frame, as one rule of the shared walk. `raw`: the
+ * The never list's rows as one rule of the shared walk: those of scope `everywhere`, and in a story
+ * frame (`frame`) the calls of the frame's rows too (B-947). `raw`: the
  * script is sent without the wrapper (`--raw`), which refuses nothing at run time (FIX-112).
  * `around`: the script's text around the code judged, when that code is the script of a
  * `javascript:` value of the script (FIX-113), which runs with no wrapper around it either.
@@ -1831,7 +1842,7 @@ export interface ValueScriptWrites {
  * `raw`; for a value's script, which runs inside the run, unless the run is `--raw`'s.
  */
 export function neverRule(
-  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge"> & {
+  options: Pick<AnalyzeOptions, "files" | "raw" | "knowledge" | "frame"> & {
     around?: string;
     trust?: () => DataTrust;
     tracker?: RecordTracker;
@@ -1855,6 +1866,9 @@ export function neverRule(
   const files = Object.values(options.files ?? {});
   /** The instance's table hierarchy as the run's knowledge holds it, for the MFA row's tables (FIX-287); none without it. */
   const place: NeverPlace = neverKnowledgePlace(options.knowledge?.schema, options.knowledge?.stale !== undefined);
+  /** Where the call matchers are read: the frame's calls count in a story frame only. The frame's row of tables is unresolved-table.ts's. */
+  const callPlace: NeverPlace = options.frame ? { frame: true } : {};
+  const callClasses = options.frame ? FRAME_CALL_CLASSES : NEVER_CALL_CLASSES;
   /** The fields set through references, and the methods that write the referenced records (B-946 review round 1). */
   const references = new ReferenceWrites(place);
   const isFieldRecord = (v: AbstractValue): boolean => isFieldRecordAt(v, place);
@@ -3673,20 +3687,20 @@ export function neverRule(
     const { classes, untyped } = receiverClasses(object, ctx);
     if (method === undefined) {
       for (const cls of classes) {
-        for (const hit of neverClassCallHits(cls)) {
+        for (const hit of neverClassCallHits(cls, callPlace)) {
           report(ctx, hit.row.rule, neverCallMessage(site.what, hit, "a method the analyzer cannot name, of that class"), site.position, "medium");
         }
       }
       return;
     }
     for (const cls of classes) {
-      const hit = neverCallHit(cls, method);
+      const hit = neverCallHit(cls, method, callPlace);
       if (hit) report(ctx, hit.row.rule, neverCallMessage(site.what, hit), site.position);
     }
     if (!untyped) return;
-    const any = neverCallHit(undefined, method);
+    const any = neverCallHit(undefined, method, callPlace);
     if (any) report(ctx, any.row.rule, neverCallMessage(site.what, any), site.position);
-    if ([...NEVER_CALL_CLASSES].some((cls) => isNamedCall(neverCallHit(cls, method)))) untypedCalls.push({ ...site, method });
+    if ([...callClasses].some((cls) => isNamedCall(neverCallHit(cls, method, callPlace)))) untypedCalls.push({ ...site, method });
   };
 
   /** Whether `key` is a for-in loop's key: every write of it is such a loop's head (FIX-112). */
@@ -5607,7 +5621,7 @@ export function neverRule(
    */
   const thisCallOnClass = (ctx: WalkContext, target: AnyNode, thisArg: AnyNode | undefined, site: Site): void => {
     if (!thisArg || thisArg.type === "SpreadElement") return;
-    const named = receiverClasses(thisArg, ctx).classes.filter((cls) => neverClassCallHits(cls).length > 0);
+    const named = receiverClasses(thisArg, ctx).classes.filter((cls) => neverClassCallHits(cls, callPlace).length > 0);
     if (named.length === 0) return;
     if (isScriptFunction(target, ctx.scopes)) return;
     if (target.type === "MemberExpression") {
@@ -5619,7 +5633,7 @@ export function neverRule(
     }
     const how = `a function the analyzer cannot follow, run with ${sourceName(thisArg) || "such an object"} as this`;
     for (const cls of named) {
-      for (const hit of neverClassCallHits(cls)) report(ctx, hit.row.rule, neverCallMessage(site.what, hit, how), site.position, "medium");
+      for (const hit of neverClassCallHits(cls, callPlace)) report(ctx, hit.row.rule, neverCallMessage(site.what, hit, how), site.position, "medium");
     }
   };
 
@@ -7826,10 +7840,10 @@ export function neverRule(
       if (untypedCalls.length > 0) {
         const words = new Set(identifiers);
         for (const text of stringValues(ctx)) for (const word of text.toLowerCase().match(/[a-z0-9_$]+/g) ?? []) words.add(word);
-        const named = [...NEVER_CALL_CLASSES].filter((cls) => words.has(cls.split(".").pop()!));
+        const named = [...callClasses].filter((cls) => words.has(cls.split(".").pop()!));
         for (const site of untypedCalls) {
           for (const cls of named) {
-            const hit = neverCallHit(cls, site.method);
+            const hit = neverCallHit(cls, site.method, callPlace);
             if (!hit || !isNamedCall(hit)) continue;
             report(
               ctx,
@@ -7853,7 +7867,7 @@ export function neverRule(
         for (const text of stringValues(ctx)) for (const word of text.toLowerCase().match(/[a-z0-9_$]+/g) ?? []) words.add(word);
         const named = new Map<string, { hit: NeverHit<NeverCallMatcher>; word: string }>();
         for (const word of words) {
-          const hit = neverCallHit(undefined, word);
+          const hit = neverCallHit(undefined, word, callPlace);
           if (hit && !named.has(hit.matcher.id)) named.set(hit.matcher.id, { hit, word });
         }
         for (const site of unnamedMembers) {
@@ -7873,7 +7887,7 @@ export function neverRule(
           const why = site.forIn
             ? "by a for-in loop's key, which may name any method of what the loop reads"
             : "by a name the analyzer cannot read, on a --raw run, which has no wrapper to refuse it";
-          for (const hit of neverEveryReceiverCallHits()) {
+          for (const hit of neverEveryReceiverCallHits(callPlace)) {
             if (!named.has(hit.matcher.id)) report(ctx, hit.row.rule, neverCallMessage(site.what, hit, why), site.position, "medium");
           }
         }
@@ -7907,7 +7921,7 @@ export function neverRule(
             if (!METHOD_NAME.test(name)) continue;
             const hits = new Map<string, NeverHit<NeverCallMatcher>>();
             for (const cls of [undefined, ...classes]) {
-              const hit = neverCallHit(cls, name);
+              const hit = neverCallHit(cls, name, callPlace);
               if (hit && !hits.has(hit.matcher.id)) hits.set(hit.matcher.id, hit);
             }
             const what = `${sourceName(unwrap(callee)) || "a function"}(…) given '${name}'`;

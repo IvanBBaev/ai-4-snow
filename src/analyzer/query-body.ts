@@ -59,7 +59,6 @@ import {
   type NeverHit,
   type NeverMatcher,
   type NeverPlace,
-  type NeverRow,
 } from "../never/index.js";
 import { countAround, lookupGlobal, methodsNamed } from "./api.js";
 import { keywordMatches, queryScriptVerdict, MAX_QUERY_SCRIPTS, type QueryBody, type QueryPiece } from "./encoded-query.js";
@@ -722,6 +721,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
             ...(options.files ? { files: options.files } : {}),
             ...(options.script !== undefined ? { around: options.script } : {}),
             ...(options.knowledge ? { knowledge: options.knowledge } : {}),
+            ...(options.frame ? { frame: true } : {}),
             raw: true,
             // It runs inside the run, after the wrapper's before() when there is one (FIX-273).
             before: options.raw !== true,
@@ -994,7 +994,6 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         };
         for (const row of neverRows(place)) {
           for (const matcher of row.match) {
-            if (!applies({ row, matcher })) continue;
             const pattern = isTableMatcher(matcher)
               ? matcher.tables.find((p) => spellsPattern(tables, p))
               : isPropertyMatcher(matcher)
@@ -1072,28 +1071,21 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
   };
 }
 
-/** The never-list targets that known texts name as whole words: tables, properties, preferences, a class's calls, a method of every receiver, a class word (FIX-156). */
-/**
- * Whether a place applies a hit: the `calls` of the rows of scope `everywhere` only, as the never rule matches calls
- * (never-v1.json: NEVER-TABLEUTILS-DROP, a call, matches in no frame before B-947). FIX-156 review round 10: read in a
- * story frame, a value's known text that named its class gave a finding no rule registers, and the verdict threw.
- */
-const applies = ({ row, matcher }: { row: NeverRow; matcher: NeverMatcher }): boolean => !isCallMatcher(matcher) || row.scope === "everywhere";
-
+/** The never-list targets that known texts name as whole words: tables, properties, preferences, a class's calls, a method of every receiver, a class word (FIX-156); in a story frame the frame's calls too (B-947). */
 function namedHits(texts: readonly string[], place: NeverPlace): Array<NeverHit<NeverMatcher>> {
   const named = neverNamesIn(texts, place);
   const hits: Array<NeverHit<NeverMatcher>> = [
     ...named.tables,
     ...named.properties,
     ...named.preferences,
-    ...named.calls.filter(applies),
+    ...named.calls,
     // A table of a control's named records, and such a record's name (FIX-273 beside FIX-156): text built at run time
     // may complete a write that chooses one of those records by a key it holds then.
     ...neverRecordTablesNamedIn(texts, place),
     ...neverRecordMentions(texts, place),
   ];
   for (const word of new Set(texts.flatMap((text) => text.match(WORD) ?? []))) {
-    const call = neverCallHit(undefined, word);
+    const call = neverCallHit(undefined, word, place);
     if (call) hits.push(call);
     const cls = neverClassWordHit(word, place);
     if (cls) hits.push(cls);

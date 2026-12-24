@@ -30,8 +30,32 @@ import { namespaceHits } from "./namespaces.js";
 export const WRITE_TIER_RULES: readonly RuleDef[] = [
   { id: "WRITE-DML", tier: "W", suppressible: false },
   { id: "WRITE-BULK", tier: "W", suppressible: false },
-  { id: "WRITE-NO-WORKFLOW", tier: "W", suppressible: false },
-  { id: "WRITE-AUTOSYSFIELDS", tier: "W", suppressible: false },
+  // Not offered in a frame of v1: what the switch still lets run is the PDI fact P4 (B-938), and a later version may name it per step (B-947).
+  {
+    id: "WRITE-NO-WORKFLOW",
+    tier: "W",
+    suppressible: false,
+    frame: "refuse",
+    frameText: {
+      message:
+        "In a story frame setWorkflow(false) and setUseEngines(false) are not offered: which rules, engines and audit records they leave out is not " +
+        "measured yet (the PDI fact P4), so no approval could say what the step would do.",
+      fix: "Remove the call: let the instance's rules and engines run on the write.",
+    },
+  },
+  // It hides who changed a record and when: never in a frame (OD-53 I4-U3).
+  { id: "WRITE-AUTOSYSFIELDS", tier: "W", suppressible: false, frame: "never" },
+  // A script's own row in the system log (OD-53 I4-Q13), beside its WRITE-DML: gs.info writes the log itself.
+  {
+    id: "WRITE-LOG-INSERT",
+    tier: "W",
+    suppressible: false,
+    frame: "refuse",
+    frameText: {
+      message: "In a story frame no script writes its own row in the system log, which would read as a line the instance wrote.",
+      fix: "Remove the insert: a script in a frame answers with what it returns.",
+    },
+  },
   { id: "WRITE-UPDATESET", tier: "W", suppressible: false },
   { id: "WRITE-PREFERENCE", tier: "W", suppressible: false },
   { id: "SIDE-EVENT", tier: "W", suppressible: false },
@@ -48,6 +72,26 @@ const EFFECT_RULES: ReadonlySet<string> = new Set(WRITE_TIER_RULES.filter((r) =>
 
 /** Rules whose finding names the record binding, for WRITE-UNVERIFIED-FILTER and the KB rules. */
 const RECORD_WRITE_RULES: ReadonlySet<string> = new Set(["WRITE-DML", "WRITE-BULK"]);
+
+/** The catalogued methods that insert a record: on a table of the system log, WRITE-LOG-INSERT (B-947). `A4S.mustInsert(gr)` is matched as `gr.insert()` (api.ts). */
+const INSERT_METHODS: ReadonlySet<string> = new Set(["insert", "insertWithReferences", "insertOrUpdate"]);
+const LOG_INSERT_FIX = "Use gs.info(…), gs.warn(…) or gs.error(…): they write the system log with the source the instance gives them.";
+
+/** True for a catalogued method that inserts a record. */
+export const isInsert = (match: EffectMatch): boolean => match.entry.kind === "method" && INSERT_METHODS.has(match.entry.method);
+
+/** The first table of the system log among `tables`, any of which an insert may be on. */
+export function logTable(tables: Iterable<string | null>): string | undefined {
+  for (const table of tables) if (table !== null && matchesTable("syslog*", table.trim())) return table;
+  return undefined;
+}
+
+/** The finding for an insert into the system log; `what` is the sentence that names the write and its table. */
+export const logInsert = (what: string): { rule: string; message: string; fix: string } => ({
+  rule: "WRITE-LOG-INSERT",
+  message: `${what} That is a row of the script's own in the system log.`,
+  fix: LOG_INSERT_FIX,
+});
 
 export interface WriteRuleOptions {
   /** The run records rollback (`--write` unless `--no-rollback`, or `--rollback`): WRITE-NO-ROLLBACK is not reported. */
@@ -132,7 +176,7 @@ interface Site {
   receiver?: AnyNode;
 }
 
-type Reported = Pick<PolicyFinding, "rule" | "message" | "binding">;
+type Reported = Pick<PolicyFinding, "rule" | "message" | "binding" | "fix">;
 
 /** The tier-W safety rules plus WRITE-NO-ROLLBACK, as one rule of the shared walk. */
 export function writeRule(options: WriteRuleOptions = {}): WalkRule {
@@ -155,6 +199,7 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
       unlock: "--write",
     };
     if (finding.binding !== undefined) out.binding = finding.binding;
+    if (finding.fix !== undefined) out.fix = finding.fix;
     ctx.report(out);
   };
 
@@ -184,6 +229,8 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
       if (rule === null || !EFFECT_RULES.has(rule)) continue;
       const binding = RECORD_WRITE_RULES.has(rule) && site.receiver ? recordBindingKey(site.receiver, ctx.scopes) : undefined;
       report(ctx, site, { rule, message: message ? message(match) : effectMessage(match, site, tables), binding });
+      const log = isInsert(match) ? logTable(tables) : undefined;
+      if (log !== undefined) report(ctx, site, logInsert(message ? message(match) : effectMessage(match, site, [log])));
     }
 
     if (written.length > 0) {

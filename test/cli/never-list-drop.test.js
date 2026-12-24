@@ -1,5 +1,5 @@
 // B-035 (OD-53 I4-U4; OD-42 D6) at the CLI: TableUtils's drops are WRITE-SCHEMA, tier X. Their
-// never-list row has scope `frame`, which no place applies before B-947, so outside a frame a drop
+// never-list row has scope `frame` (applied in a story frame, B-947), so outside a frame a drop
 // keeps its tier: blocked without its allow, refused on a protected profile under every flag, its
 // dry run with --allow-protected included, and nothing is sent. Every form is judged under every
 // flag by test/analyzer/bypass.test.js; here each form runs end to end, and p19 on every path.

@@ -2026,9 +2026,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * list's or a text's literal, a variable every write of which is one, `arguments`, or what a list's or a text's method
    * gives of one. Any other value's member of that name may hold anything.
    */
+  const lengthOwners = new Map<AnyNode, Array<Asked<boolean> | undefined>>();
   const lengthOwner = (node: AnyNode, ctx: Readers, depth: number): boolean => {
     const at = unwrap(node);
-    if (depth > MAX_DATA_STEPS) return false;
+    return depth <= MAX_DATA_STEPS && askedOnce(lengthOwners, at, depth, () => lengthOwnerFresh(at, ctx, depth));
+  };
+  const lengthOwnerFresh = (at: AnyNode, ctx: Readers, depth: number): boolean => {
     if (at.type === "ArrayExpression" || at.type === "TemplateLiteral" || (at.type === "Literal" && typeof at.value === "string")) return true;
     if (at.type === "Identifier") {
       const binding = insideWith(at) ? undefined : ctx.scopes.resolve(at);
@@ -2855,16 +2858,22 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * The messages of the language's errors a value may be (FIX-292): each `new Error(text)` it is made by (or a call of
    * the constructor), through a variable's writes and a caught value's throws; undefined where it may be another value.
    */
-  const errorMessages = (node: AnyNode, ctx: Readers, depth = 0): SpelledName[] | undefined => {
+  const errorMessages = (node: AnyNode, ctx: Readers): SpelledName[] | undefined =>
+    errorsMade(node, ctx, 0)?.map(({ arguments: [first] }) =>
+      first === undefined ? EMPTY_TEXT : first.type === "SpreadElement" ? tell() : readOf(first, ctx),
+    );
+  /** The calls that make the errors a value may be, each once (errorMessages). */
+  const errorsMemo = new Map<AnyNode, Array<Asked<Array<NewExpression | CallExpression> | undefined> | undefined>>();
+  const errorsMade = (node: AnyNode, ctx: Readers, depth: number): Array<NewExpression | CallExpression> | undefined => {
     if (depth > MAX_DATA_STEPS) return undefined;
     const at = unwrap(node);
-    if ((at.type === "NewExpression" || at.type === "CallExpression") && everyPath(unwrap(at.callee), ctx, (path) => ERROR_CONSTRUCTORS.has(path))) {
-      const [first] = at.arguments;
-      return [first === undefined ? EMPTY_TEXT : first.type === "SpreadElement" ? tell() : readOf(first, ctx)];
-    }
+    return askedOnce(errorsMemo, at, depth, () => errorsFresh(at, ctx, depth));
+  };
+  const errorsFresh = (at: AnyNode, ctx: Readers, depth: number): Array<NewExpression | CallExpression> | undefined => {
+    if ((at.type === "NewExpression" || at.type === "CallExpression") && everyPath(unwrap(at.callee), ctx, (path) => ERROR_CONSTRUCTORS.has(path))) return [at];
     const binding = at.type === "Identifier" && !insideWith(at) ? ctx.scopes.resolve(at) : undefined;
     if (!binding || binding.definitions.length === 0) return undefined;
-    const out: SpelledName[] = [];
+    const out = new Set<NewExpression | CallExpression>();
     for (const d of binding.definitions) {
       const values =
         (d.kind === "init" || d.kind === "assign") && d.value && (d.operator ?? "=") === "="
@@ -2877,12 +2886,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
             : undefined;
       if (!values) return undefined;
       for (const value of values) {
-        const inner = errorMessages(value, ctx, depth + 1);
+        const inner = errorsMade(value, ctx, depth + 1);
         if (!inner) return undefined;
-        out.push(...inner);
+        for (const made of inner) out.add(made);
       }
     }
-    return out;
+    return [...out];
   };
   /** The steps from a pattern to a name in it: an array pattern's index, an object pattern's key; undefined past a rest, a default or a computed key. */
   const patternPath = (pattern: AnyNode, target: Identifier): Array<number | string> | undefined => {
@@ -3144,13 +3153,17 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * other way: code the reader does not follow may call it.
    */
   type CallSite = { call: CallExpression | NewExpression; offset: number; apply: boolean; bound: readonly AnyNode[] };
-  const callSites = new Map<AnyNode, { calls: CallSite[]; escaped: boolean }>();
-  const callSitesOf = (fn: AnyNode, ctx: Readers): { calls: CallSite[]; escaped: boolean } => {
+  type CallSites = { calls: CallSite[]; escaped: boolean };
+  const callSites = new Map<AnyNode, CallSites>();
+  const callSitesOf = (fn: AnyNode, ctx: Readers): CallSites => {
     const known = callSites.get(fn);
-    if (known) return known;
-    const parents = parentsOf(ctx.program);
-    const out = { calls: [] as CallSite[], escaped: false };
+    if (known) return takenNow(known, ({ calls, escaped }) => `${calls.length},${escaped}`);
+    const out: CallSites = { calls: [], escaped: false };
     callSites.set(fn, out);
+    return whileOpen(out, () => callSitesFresh(fn, out, ctx));
+  };
+  const callSitesFresh = (fn: AnyNode, out: CallSites, ctx: Readers): CallSites => {
+    const parents = parentsOf(ctx.program);
     const outer = (node: AnyNode): [AnyNode, AnyNode | undefined] => {
       let child = node;
       let parent = parents.get(node);
@@ -3299,6 +3312,94 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     return out;
   };
   /**
+   * The questions whose readers call themselves on several parts (FIX-321): a list's elements (elementsOfLeaf), a
+   * callee's functions (functionsOf), a held method (heldMethodOf), the errors a value may be (errorsMade),
+   * whether its `length` is a number (lengthOwner) and its methods the language's (languageReceiver). A member written from itself
+   * (`o.r = o.r || {}`, n times) asks each of its n values, and each value asks the member again: read afresh, that is
+   * n to the power of the steps followed. So each is answered once for its node and its depth, which its bound counts
+   * (MAX_FUNCTION_STEPS, MAX_DATA_STEPS): an answer never depends on the way the question was reached, and a cycle ends
+   * at the bound, unfollowed, as before.
+   *
+   * An answer may stand on a reading that is not whole yet (the objects of a value that are being read, a variable's
+   * functions). Such an answer is not kept as the question's: it is kept with what it took (`took`), each reading as it
+   * was then, and given again only while each is still the same; one that has grown since makes the question read again.
+   *
+   * No script is known whose verdict shows five of the guards below: `pass(known.took)`, an answer that is `lost` not
+   * kept, `lost` handed to the outer question, `loses()` in keyRead, and the "it grew" check. They stay as the side
+   * that reads again.
+   */
+  type Took = Map<object, { was: unknown; now: () => unknown }>;
+  type Asked<T> = { answer: T; took: Took | undefined };
+  /** What each question being answered took of readings not whole yet, innermost last; `lost` where one cannot be compared. */
+  const asking: Array<{ took: Took | undefined; lost: boolean }> = [];
+  /** The question being answered took a reading that is not whole: `now` gives its state, for a later one to compare. */
+  const takes = (reading: object, now: () => unknown): void => {
+    const top = asking[asking.length - 1];
+    if (top) takeInto(top, reading, now(), now);
+  };
+  /** The question being answered took a reading that is not whole and has no state to compare: its answer is not kept. */
+  const loses = (): void => {
+    const top = asking[asking.length - 1];
+    if (top) top.lost = true;
+  };
+  /** The memos' answers that are being read: another reader may take one before it is whole. */
+  const openAnswers = new Set<object>();
+  const whileOpen = <T>(answer: object, read: () => T): T => {
+    openAnswers.add(answer);
+    try {
+      return read();
+    } finally {
+      openAnswers.delete(answer);
+    }
+  };
+  /** A memo's answer, taken as it is now where it is still being read: `state` tells whether it has grown since. */
+  const takenNow = <T extends object>(answer: T, state: (answer: T) => string): T => {
+    if (openAnswers.has(answer)) takes(answer, () => state(answer));
+    return answer;
+  };
+  const takeInto = (top: { took: Took | undefined; lost: boolean }, reading: object, was: unknown, now: () => unknown): void => {
+    const before = (top.took ??= new Map()).get(reading);
+    if (!before) top.took.set(reading, { was, now });
+    // It grew while the question was answered: no one state of it gives this answer.
+    else if (before.was !== was) top.lost = true;
+  };
+  const askedOnce = <K, T>(memo: Map<K, Array<Asked<T> | undefined>>, key: K, depth: number, read: () => T): T => {
+    let answers = memo.get(key);
+    if (!answers) memo.set(key, (answers = []));
+    const outer = asking[asking.length - 1];
+    const pass = (took: Took | undefined): void => {
+      if (outer && took) for (const [reading, { was, now }] of took) takeInto(outer, reading, was, now);
+    };
+    const known = answers[depth];
+    if (known && (!known.took || [...known.took.values()].every(({ was, now }) => was === now()))) {
+      pass(known.took);
+      return known.answer;
+    }
+    const self: (typeof asking)[number] = { took: undefined, lost: false };
+    asking.push(self);
+    let answer: T;
+    try {
+      answer = read();
+    } finally {
+      asking.pop();
+    }
+    if (self.lost && outer) outer.lost = true;
+    if (!self.lost) answers[depth] = { answer, took: self.took };
+    pass(self.took);
+    return answer;
+  };
+  /** A list of nodes as one key: the same nodes in the same order give the same one. */
+  const nodeNumbers = new Map<AnyNode, number>();
+  const nodesKey = (nodes: readonly AnyNode[]): string => {
+    let key = "";
+    for (const node of nodes) {
+      let number = nodeNumbers.get(node);
+      if (number === undefined) nodeNumbers.set(node, (number = nodeNumbers.size));
+      key += `${number},`;
+    }
+    return key;
+  };
+  /**
    * The script's own functions a callee may be (FIX-152 round 8, the lead's ruling (A); review round 8: each route to
    * the script's own code below is read as a direct call is): a function where it stands, a declared one by its name, a
    * variable's whose writes give one, an own object's method by its name, a class's static method, an own
@@ -3318,18 +3419,34 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   type Functions = { fns: AnyNode[]; other: boolean; unfollowed: boolean; missing?: boolean };
   /** Whether a callee may be a function the reader cannot tell, a missing member's included (see Functions). */
   const untold = (own: Functions): boolean => own.other || own.missing === true;
+  const functionsMemo = new Map<AnyNode, Array<Asked<Functions> | undefined>>();
   const functionsOf = (callee: AnyNode, ctx: Readers, depth = 0): Functions => {
+    if (depth > MAX_FUNCTION_STEPS) return { fns: [], other: false, unfollowed: true };
+    const at = unwrap(callee);
+    return askedOnce(functionsMemo, at, depth, () => functionsFresh(at, ctx, depth));
+  };
+  /** Adds the functions another part of a callee may be, each once. */
+  const addFunctions = (into: Functions, from: Functions): void => {
+    for (const fn of from.fns) if (!into.fns.includes(fn)) into.fns.push(fn);
+    into.other ||= from.other;
+    into.unfollowed ||= from.unfollowed;
+    if (from.missing) into.missing = true;
+  };
+  /** The functions any of the nodes may be (functionsOf), read once for the same nodes. */
+  const functionsOfAllMemo = new Map<string, Array<Asked<Functions> | undefined>>();
+  const functionsOfAll = (nodes: readonly AnyNode[], ctx: Readers, depth: number): Functions =>
+    askedOnce(functionsOfAllMemo, nodesKey(nodes), depth, () => {
+      const out: Functions = { fns: [], other: false, unfollowed: false };
+      for (const node of new Set(nodes)) addFunctions(out, functionsOf(node, ctx, depth));
+      return out;
+    });
+  const functionsFresh = (callee: AnyNode, ctx: Readers, depth: number): Functions => {
     const out: Functions = { fns: [], other: false, unfollowed: false };
-    const leaves = candidatesOf(unwrap(callee));
-    if (leaves === undefined || depth > MAX_FUNCTION_STEPS) return { fns: [], other: false, unfollowed: true };
-    const add = (inner: Functions): void => {
-      out.fns.push(...inner.fns);
-      out.other ||= inner.other;
-      out.unfollowed ||= inner.unfollowed;
-      if (inner.missing) out.missing = true;
-    };
+    const leaves = candidatesOf(callee);
+    if (leaves === undefined) return { fns: [], other: false, unfollowed: true };
+    const add = (inner: Functions): void => addFunctions(out, inner);
     for (const leaf of leaves) {
-      if (isFunction(leaf)) out.fns.push(leaf);
+      if (isFunction(leaf)) add({ fns: [leaf], other: false, unfollowed: false });
       else if (leaf.type === "Identifier") {
         const binding = ctx.scopes.resolve(leaf);
         if (insideWith(leaf)) out.other = true;
@@ -3348,13 +3465,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const out: Functions = { fns: [], other: false, unfollowed: false };
     if (nameOf(leaf, ctx) === undefined && !leaf.computed) return { ...out, other: true };
     const members = memberNodesOf(leaf, ctx, depth + 1);
-    for (const value of members.nodes) {
-      const inner = functionsOf(value, ctx, depth + 1);
-      out.fns.push(...inner.fns);
-      out.other ||= inner.other;
-      out.unfollowed ||= inner.unfollowed;
-      if (inner.missing) out.missing = true;
-    }
+    addFunctions(out, functionsOfAll(members.nodes, ctx, depth + 1));
     out.other ||= members.other;
     out.unfollowed ||= members.unfollowed;
     // A member no object of the script's holds: the language's (a prototype's), or code's the reader does not see; one
@@ -3372,26 +3483,14 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (method === "bind") return functionsOf((callee as MemberExpression).object, ctx, depth + 1);
     const own = functionsOf(method === "call" || method === "apply" ? (callee as MemberExpression).object : callee, ctx, depth + 1);
     const out: Functions = { fns: [], other: own.other, unfollowed: own.unfollowed, missing: own.missing };
-    for (const fn of own.fns) {
-      const inner = returnedFunctions(fn, ctx, depth + 1);
-      out.fns.push(...inner.fns);
-      out.other ||= inner.other;
-      out.unfollowed ||= inner.unfollowed;
-      if (inner.missing) out.missing = true;
-    }
+    for (const fn of own.fns) addFunctions(out, returnedFunctions(fn, ctx, depth + 1));
     return out;
   };
   /** The functions the script's own function returns: each `return`'s; none of an async function or a generator (their values are objects). */
   const returnedFunctions = (fn: AnyNode, ctx: Readers, depth: number): Functions => {
     const out: Functions = { fns: [], other: false, unfollowed: false };
     if (!isFunction(fn) || fn.async || fn.generator) return out;
-    const add = (value: AnyNode): void => {
-      const inner = functionsOf(value, ctx, depth + 1);
-      out.fns.push(...inner.fns);
-      out.other ||= inner.other;
-      out.unfollowed ||= inner.unfollowed;
-      if (inner.missing) out.missing = true;
-    };
+    const add = (value: AnyNode): void => addFunctions(out, functionsOf(value, ctx, depth + 1));
     if (fn.type === "ArrowFunctionExpression" && fn.expression) {
       add(fn.body);
       return out;
@@ -3420,12 +3519,7 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (!fn || !isFunction(fn)) return { ...out, other: true };
     const index = fn.params.findIndex((param) => param === definition.target || (param.type === "AssignmentPattern" && param.left === definition.target));
     if (index < 0) return { ...out, other: true };
-    const add = (inner: Functions): void => {
-      out.fns.push(...inner.fns);
-      out.other ||= inner.other;
-      out.unfollowed ||= inner.unfollowed;
-      if (inner.missing) out.missing = true;
-    };
+    const add = (inner: Functions): void => addFunctions(out, inner);
     const param = fn.params[index]!;
     if (param.type === "AssignmentPattern") add(functionsOf(param.right, ctx, depth + 1));
     const holder = callbackHolder(fn, ctx);
@@ -3469,17 +3563,18 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const bindingFunctionsMemo = new Map<Binding, Functions | null>();
   const bindingFunctions = (binding: Binding, ctx: Readers, depth: number): Functions => {
     const known = bindingFunctionsMemo.get(binding);
-    if (known === null) return { fns: [], other: false, unfollowed: false };
+    if (known === null) {
+      takes(binding, () => bindingFunctionsMemo.get(binding) === null);
+      return { fns: [], other: false, unfollowed: false };
+    }
     if (known) return known;
     bindingFunctionsMemo.set(binding, null);
     const out: Functions = { fns: [], other: false, unfollowed: false };
     for (const d of binding.definitions) {
-      if (d.kind === "function" && isFunction(d.node)) out.fns.push(d.node);
+      if (d.kind === "function" && isFunction(d.node)) addFunctions(out, { fns: [d.node], other: false, unfollowed: false });
       else if ((d.kind === "init" || d.kind === "assign") && d.value) {
-        const inner = functionsOf(d.value, ctx, depth + 1);
-        out.fns.push(...inner.fns);
-        out.other ||= inner.other;
-        out.unfollowed ||= inner.unfollowed;
+        const { fns, other, unfollowed } = functionsOf(d.value, ctx, depth + 1);
+        addFunctions(out, { fns, other, unfollowed });
       } else out.other = true;
     }
     bindingFunctionsMemo.set(binding, out);
@@ -3490,12 +3585,21 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * members written later (`o.m = …`); `unknown` where a member's name is not known, a write gives no literal, or a use
    * hands the object on (code may write one). Read once for each variable.
    */
-  const memberValuesMemo = new Map<Binding, { byName: Map<string, AnyNode[]>; unknown: boolean }>();
-  const memberValues = (binding: Binding, ctx: Readers): { byName: Map<string, AnyNode[]>; unknown: boolean } => {
+  const memberValuesMemo = new Map<Binding, Members>();
+  /** What an object's members read so far are (takenNow). */
+  const membersState = ({ byName, unknown }: Members): string => {
+    let values = 0;
+    for (const nodes of byName.values()) values += nodes.length;
+    return `${values},${unknown}`;
+  };
+  const memberValues = (binding: Binding, ctx: Readers): Members => {
     const known = memberValuesMemo.get(binding);
-    if (known) return known;
-    const out = { byName: new Map<string, AnyNode[]>(), unknown: false };
+    if (known) return takenNow(known, membersState);
+    const out: Members = { byName: new Map(), unknown: false };
     memberValuesMemo.set(binding, out);
+    return whileOpen(out, () => memberValuesFresh(binding, out, ctx));
+  };
+  const memberValuesFresh = (binding: Binding, out: Members, ctx: Readers): Members => {
     const keep = (name: string, value: AnyNode): void => {
       const list = out.byName.get(name);
       if (list) list.push(value);
@@ -3566,9 +3670,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const instanceMemo = new Map<AnyNode, Members>();
   const instanceOf = (made: NewExpression, ctx: Readers): Members => {
     const known = instanceMemo.get(made);
-    if (known) return known;
+    if (known) return takenNow(known, membersState);
     const out: Members = { byName: new Map(), unknown: false };
     instanceMemo.set(made, out);
+    return whileOpen(out, () => instanceFresh(made, out, ctx));
+  };
+  const instanceFresh = (made: NewExpression, out: Members, ctx: Readers): Members => {
     const ctors = constructorsOf(made.callee, ctx);
     out.unknown = ctors.other;
     for (const ctor of ctors.nodes) {
@@ -3596,9 +3703,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const constructorMemo = new Map<AnyNode, Members>();
   const constructorMembers = (ctor: AnyNode, ctx: Readers, depth = 0): Members => {
     const known = constructorMemo.get(ctor);
-    if (known) return known;
+    if (known) return takenNow(known, membersState);
     const out: Members = { byName: new Map(), unknown: false };
     constructorMemo.set(ctor, out);
+    return whileOpen(out, () => constructorFresh(ctor, out, ctx, depth));
+  };
+  const constructorFresh = (ctor: AnyNode, out: Members, ctx: Readers, depth: number): Members => {
     const keep = (name: string | undefined, value: AnyNode | null | undefined): void => {
       if (name === undefined) out.unknown = true;
       else if (value) out.byName.set(name, [...(out.byName.get(name) ?? []), value]);
@@ -4147,9 +4257,14 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * script's own function every return of which does, the same one each time; undefined for any other value, or where
    * the reader does not know every value (code it does not see may write one), past MAX_DATA_STEPS steps too.
    */
+  const heldMethods = new Map<AnyNode, Array<Asked<string | undefined> | undefined>>();
   const heldMethodOf = (node: AnyNode, ctx: Readers, depth = 0): string | undefined => {
     if (depth > MAX_DATA_STEPS) return undefined;
-    const leaves = candidatesOf(unwrap(node));
+    const at = unwrap(node);
+    return askedOnce(heldMethods, at, depth, () => heldMethodFresh(at, ctx, depth));
+  };
+  const heldMethodFresh = (node: AnyNode, ctx: Readers, depth: number): string | undefined => {
+    const leaves = candidatesOf(node);
     if (leaves === undefined) return undefined;
     let method: string | undefined;
     const take = (one: string | undefined): boolean => {
@@ -5095,6 +5210,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const at = unwrap(node);
     const now = listsNow.get(at);
     if (now !== undefined) {
+      // Where it is no list in the end, a reader that took it for one asks again (takes).
+      takes(at, () => listsNow.has(at) || Boolean(lists.get(at)));
       if (now !== null) return now;
       const filling = { any: { kind: "choice" as const, of: [] as SpelledName[] } };
       listsNow.set(at, filling);
@@ -5604,9 +5721,16 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    */
   type Sources = { nodes: AnyNode[]; holders: Binding[]; other: boolean; unfollowed: boolean };
   const noSources = (): Sources => ({ nodes: [], holders: [], other: false, unfollowed: false });
+  const addEach = <T>(into: T[], from: readonly T[]): void => {
+    for (const one of from) {
+      // Full: nothing more is added (FIX-321: a full list is not searched for each of the n parts of a value).
+      if (into.length >= MAX_ITEMS) return;
+      if (!into.includes(one)) into.push(one);
+    }
+  };
   const addSources = (into: Sources, from: Sources): void => {
-    for (const node of from.nodes) if (!into.nodes.includes(node) && into.nodes.length < MAX_ITEMS) into.nodes.push(node);
-    for (const holder of from.holders) if (!into.holders.includes(holder) && into.holders.length < MAX_ITEMS) into.holders.push(holder);
+    addEach(into.nodes, from.nodes);
+    addEach(into.holders, from.holders);
     into.other ||= from.other;
     into.unfollowed ||= from.unfollowed || from.nodes.length + into.nodes.length > MAX_ITEMS;
   };
@@ -5617,10 +5741,13 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
   const objectSourcesOf = (node: AnyNode, ctx: Readers, depth = 0): Sources => {
     const at = unwrap(node);
     const known = sourcesMemo.get(at);
-    if (known) return known;
+    if (known) return takenNow(known, ({ nodes, holders, other, unfollowed }) => `${nodes.length},${holders.length},${other},${unfollowed}`);
     const out = noSources();
     // Read again while it is read: what it holds so far (its other routes give the rest).
     sourcesMemo.set(at, out);
+    return whileOpen(out, () => sourcesFresh(at, out, ctx, depth));
+  };
+  const sourcesFresh = (at: AnyNode, out: Sources, ctx: Readers, depth: number): Sources => {
     const leaves = candidatesOf(at);
     if (leaves === undefined || depth > MAX_FUNCTION_STEPS) {
       out.unfollowed = true;
@@ -5872,8 +5999,14 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    */
   const memberNodesOf = (member: MemberExpression, ctx: Readers, depth: number): Sources => {
     if (listOf(member.object, ctx) && member.computed) return elementNodesOf(member.object, ctx, depth + 1);
-    const key = member.computed ? textsOf(readOf(member.property, ctx)) : nameOf(member, ctx) === undefined ? undefined : [nameOf(member, ctx)!];
+    const key = member.computed ? textsOf(keyRead(member.property, ctx)) : nameOf(member, ctx) === undefined ? undefined : [nameOf(member, ctx)!];
     return membersOf(member.object, key, ctx, depth);
+  };
+  /** A member's name by its value: one still being read, or past the reader's bound where it is asked, may read otherwise later (loses). */
+  const keyRead = (property: AnyNode, ctx: Readers): SpelledName => {
+    const name = readOf(property, ctx);
+    if (name === UNREAD_NAME || inProgress(name)) loses();
+    return name;
   };
   const membersOf = (object: AnyNode, key: readonly string[] | undefined, ctx: Readers, depth: number): Sources => {
     const out = noSources();
@@ -6131,14 +6264,30 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     const out = noSources();
     const leaves = candidatesOf(unwrap(node));
     if (depth > MAX_FUNCTION_STEPS || leaves === undefined) return { ...out, unfollowed: true };
-    for (const leaf of leaves) addSources(out, elementsOfLeaf(leaf, ctx, depth));
+    for (const leaf of leaves) {
+      // A variable's elements are the same at each of its uses: n writes from itself (`rows = rows.concat(x)`) ask them once, not n times.
+      const binding = leaf.type === "Identifier" && !insideWith(leaf) ? ctx.scopes.resolve(leaf) : undefined;
+      addSources(
+        out,
+        askedOnce(elementsMemo, binding ?? leaf, depth, () => elementsOfLeaf(leaf, ctx, depth)),
+      );
+    }
     return out;
   };
+  const elementsMemo = new Map<AnyNode | Binding, Array<Asked<Sources> | undefined>>();
+  /** The elements of every one of the nodes (elementNodesOf), read once for the same nodes. */
+  const elementsOfAllMemo = new Map<string, Array<Asked<Sources> | undefined>>();
+  const elementsOfAll = (nodes: readonly AnyNode[], ctx: Readers, depth: number): Sources =>
+    askedOnce(elementsOfAllMemo, nodesKey(nodes), depth, () => {
+      const out = noSources();
+      for (const node of nodes) addSources(out, elementNodesOf(node, ctx, depth));
+      return out;
+    });
   const elementsOfLeaf = (at: AnyNode, ctx: Readers, depth: number): Sources => {
     const out = noSources();
     if (at.type === "MemberExpression") {
       const members = memberNodesOf(at, ctx, depth + 1);
-      for (const member of members.nodes) addSources(out, elementNodesOf(member, ctx, depth + 1));
+      addSources(out, elementsOfAll(members.nodes, ctx, depth + 1));
       out.other ||= members.other;
       out.unfollowed ||= members.unfollowed;
       return out;
@@ -7013,9 +7162,12 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
    * `Set` (a literal, a `new` of one, a variable every write of which is one, what the language makes of one), a number,
    * or a prototype of the language's. Another value's method of a list's or a text's name may be any code's.
    */
+  const languageReceivers = new Map<AnyNode, Array<Asked<boolean> | undefined>>();
   const languageReceiver = (node: AnyNode, ctx: Readers, depth = 0): boolean => {
     const at = unwrap(node);
-    if (depth > MAX_DATA_STEPS) return false;
+    return depth <= MAX_DATA_STEPS && askedOnce(languageReceivers, at, depth, () => languageReceiverFresh(at, ctx, depth));
+  };
+  const languageReceiverFresh = (at: AnyNode, ctx: Readers, depth: number): boolean => {
     if (builtinOwner(at, ctx) || lengthOwner(at, ctx, depth)) return true;
     if (at.type === "BinaryExpression" || (at.type === "Literal" && typeof at.value === "number")) return true;
     if (at.type === "NewExpression") return everyPath(unwrap(at.callee), ctx, (path) => /^(?:Map|Set|Array|String)$/.test(path));

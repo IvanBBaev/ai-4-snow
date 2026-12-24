@@ -894,6 +894,12 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   what the page shows, where `<` shows as `&lt;`, and ends in its `kb grep` pointer, so the page keeps
   within its token cap. A script include, flow or integration page over its cap is shown as built and
   not cached, as a table card or a diagram over its cap is (FIX-003).
+- `check` and `run` judge a script that groups its records into one object (`o.r = o.r || {};` with a list for each
+  value, repeated for several fields) in time about linear in the repeats, with the same verdict. Two such repeats took
+  0.1 s, three 7 s and four over a minute. The same holds for a member written through `?:`, `&&`, `concat` or the
+  script's own function, for members written from each other, for a list variable written from itself
+  (`rows = rows.concat(x)`, a spread or a `slice`), and for lists, errors and functions kept in a chain of variables or
+  members (FIX-321).
 - A discover that meets the knowledge lock of an asking command's purge of replaced builds, or of a
   change of the data class (a raise, or the `class` command), no longer says another discover is
   running: it waits up to 5 s, then exits 2 `busy` with a message that names the holder, says that

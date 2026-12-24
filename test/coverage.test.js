@@ -19,13 +19,24 @@ const source = (unused) =>
 /**
  * Runs the script in a project of the four sources that have a floor of their own, `other`, and the analyzer's bundle (FIX-160), the
  * only one that loads page.js; `blank`: the sources whose lines the report loses; `removed`: it loses the
- * whole file; `extra`: lines added to its test.
+ * whole file; `extra`: lines added to its test; `floor`: the running Node is the floor, so on Linux the ratchet (B-130) holds in CI,
+ * with a record of 100 % for `other` alone.
  */
-function gate({ unused = {}, blank, removed = false, extra = "" } = {}) {
+function gate({ unused = {}, blank, removed = false, extra = "", floor = false } = {}) {
   const cwd = tempDir("ai4snow-coverage-");
   for (const dir of ["build", "scripts", "test/support"]) mkdirSync(path.join(cwd, dir), { recursive: true });
-  writeFileSync(path.join(cwd, "package.json"), '{ "type": "module" }\n');
-  for (const file of ["coverage.mjs", "coverage-lines.mjs", "test-file-times.mjs"]) cpSync(path.join(root, "scripts", file), path.join(cwd, "scripts", file));
+  writeFileSync(
+    path.join(cwd, "package.json"),
+    `{ "type": "module", "engines": { "node": ">=${floor ? process.versions.node.replace(/\.\d+$/, "") : "0.0"}" } }\n`,
+  );
+  if (floor) {
+    mkdirSync(path.join(cwd, "docs/review-records"), { recursive: true });
+    cpSync(path.join(root, "docs/review-records/review-paths.txt"), path.join(cwd, "docs/review-records/review-paths.txt"));
+    const floors = { node: process.versions.node, date: "2026-12-24", files: { "src/other.ts": { lines: 100, branches: 100 } } };
+    writeFileSync(path.join(cwd, "scripts/coverage-floors.json"), JSON.stringify(floors));
+  }
+  for (const file of ["coverage.mjs", "coverage-lines.mjs", "coverage-ratchet.mjs", "review-gate.mjs", "test-file-times.mjs"])
+    cpSync(path.join(root, "scripts", file), path.join(cwd, "scripts", file));
   writeFileSync(path.join(cwd, "test/support/no-network.mjs"), "");
   if (blank || removed) {
     // The runner's own process loads this reporter, so its exit is after the report is written; a test may run before the file exists.
@@ -63,7 +74,7 @@ test("all", () => {
   // A run of its own, not a part of the test run and the coverage around it. NODE_V8_COVERAGE must be gone from this process
   // (no-child-coverage.mjs): Node hands it on even to an explicit environment, and the damaged file would then reach the outer run.
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/coverage.mjs"], { cwd, env, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/coverage.mjs"], { cwd, env: { ...env, CI: floor ? "true" : "" }, encoding: "utf8" });
   return { status, stdout, stderr };
 }
 
@@ -130,6 +141,21 @@ test("CHORE-008: a file with a floor of its own that has no line in the report f
   assert.match(stderr, /coverage gate failed:\n {2}src\/page\.ts: no coverage data\n$/);
   assert.doesNotMatch(stderr, MISSING);
 });
+
+test(
+  "B-130: on the floor leg the gate fails on the ratchet's failures, and a run with a failed test leaves no data for records",
+  { skip: process.platform !== "linux" },
+  () => {
+    const passed = gate({ floor: true, unused: { other: 2 } });
+    assert.equal(passed.status, 1, passed.stdout + passed.stderr);
+    assert.match(passed.stderr, /src\/other\.ts: lines \d+(?:\.\d+)? % is more than 1 below its record 100 %/);
+    assert.match(passed.stdout, /^coverage-measured: \{/m);
+    const failed = gate({ floor: true, extra: 'throw new Error("fails");' });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stdout, /measured over src\//);
+    assert.doesNotMatch(failed.stdout, /coverage-measured/);
+  },
+);
 
 test("CHORE-008: every test file that runs eval drivers starts its processes without coverage", () => {
   const read = (file) => readFileSync(path.join(root, "test", file), "utf8");

@@ -95,13 +95,14 @@ src/knowledge/{store,index-db,staging}.ts                              contract
 src/knowledge/row-index.ts                                             contract
 # The only ways `run` and `probe` reach the runner, with the single flight around a POST (B-233, B-023)
 src/flags/timeout.ts                                                   contract
-# OD-38 (C16): doctor, incremental discover, the goldens, the skill and the coverage floors (B-130)
+# OD-38 (C16): doctor, incremental discover, the goldens, the skill, the coverage floors and the scripts that hold them (B-130)
 src/doctor.ts                                                          contract
 src/doctor/**                                                          contract
 src/knowledge/incremental.ts                                           contract
 test/golden/**                                                         contract
 skills/**                                                              contract
 scripts/coverage-floors.json                                           contract
+scripts/coverage{.mjs,-lines.mjs,-ratchet.mjs}                         contract
 # Every generator of a posted script: the wrapper (src/protocol.ts) and discover's scripts
 # (src/knowledge/extract.ts) are above; the read of a run's rollback handles, with the
 # retention it assumes for a property the instance does not set (B-028), and the prelude's slots (B-279)

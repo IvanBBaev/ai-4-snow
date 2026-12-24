@@ -8,6 +8,7 @@ import {
   markersFor,
   newNonce,
   nonceTag,
+  policyTrail,
   parseOutput,
   hasReasonText,
   sanitiseReason,
@@ -484,6 +485,25 @@ test("B-020: a nonce's tag is the first 16 hex digits of SHA-256 over a fixed pr
   const tags = new Set(Array.from({ length: 200 }, () => nonceTag(newNonce())));
   assert.equal(tags.size, 200);
   for (const tag of tags) assert.match(tag, /^[0-9a-f]{16}$/);
+});
+
+test("B-273: the policy trail stands right before n=, sorted, each rule once, and only the lists that name one", () => {
+  const verdict = {
+    forced: ["ES-LEVEL"],
+    suppressed: [{ rule: "PERF-B" }, { rule: "PERF-A" }, { rule: "PERF-B" }],
+    allowed: ["PERF-A:x_t"],
+    warned: ["B", "A"],
+  };
+  const policy = policyTrail(verdict);
+  assert.deepEqual(policy, { forced: ["ES-LEVEL"], suppressed: ["PERF-A", "PERF-B"], allowed: ["PERF-A:x_t"], warned: ["A", "B"] });
+  const text = "// ai-4-snow 1.2.3 run r1 ticket: CHG1 forced=ES-LEVEL suppressed=PERF-A,PERF-B allowed=PERF-A:x_t warned=A,B n=";
+  const trailer = attributionTrailer({ ...RUN, ticket: "CHG1", policy });
+  assert.equal(trailer, text);
+  assert.ok(wrapScript("return 1;", NONCE, {}, trailer).includes(`\n${text}${TAG}\n`));
+  const none = { forced: [], suppressed: [], allowed: [], warned: [] };
+  assert.equal(policyTrail(none), undefined);
+  assert.deepEqual(policyTrail({ ...none, warned: ["A"] }), { warned: ["A"] });
+  assert.equal(attributionTrailer({ ...RUN, policy: { warned: ["A n=1\nB"] } }), "// ai-4-snow 1.2.3 run r1 warned=A_n_1_B n=");
 });
 
 test("B-020: a run's, a probe's and a story's trailer reserve n=, which wrapScript fills with the tag of its nonce right before the suffix; a discover's has none, and --raw drops it", () => {

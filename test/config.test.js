@@ -12,6 +12,7 @@ import {
   loadProfileFlags,
   normalizeBaseUrl,
   parseEnvFile,
+  parsePerfAllow,
   parseProtected,
   parseWrites,
   resolveInstanceName,
@@ -203,6 +204,44 @@ test("SN_WRITES is fail-closed: story-only only, inline comments stripped, missi
     assert.throws(() => loadInstance("pdi"), ConfigError, lines);
     assert.throws(() => loadProfileFlags("pdi"), ConfigError, lines);
     assert.match(describeInstances()[0].problem, /SN_WRITES/, lines);
+  }
+});
+
+test("SN_PERF_ALLOW is fail-closed: table:field pairs only, any letter case, inline comments stripped, missing means no value (B-273)", () => {
+  assert.equal(parsePerfAllow(undefined, "f"), undefined);
+  for (const [raw, pairs] of [
+    ["incident:u_ref", ["incident:u_ref"]],
+    [" Incident:U_Ref , task:u_b,incident:u_ref # indexed by us", ["incident:u_ref", "task:u_b"]],
+  ]) {
+    assert.deepEqual(parsePerfAllow(raw, "f"), pairs, raw);
+  }
+  for (const bad of [
+    "",
+    "incident",
+    "incident:",
+    ":u_ref",
+    "incident:u_ref,",
+    "incident:a:b",
+    "incident.u_ref",
+    "incident:*",
+    "incident:u ref",
+    "# incident:u_ref",
+  ])
+    assert.throws(
+      () => parsePerfAllow(bad, "/p/dev.env"),
+      (error) => error instanceof ConfigError && error.message.startsWith("/p/dev.env: SN_PERF_ALLOW must be table:field pairs"),
+      bad,
+    );
+  const file = addInstance("idx", "dev1", "admin", false);
+  const body = `${readFileSync(file, "utf8").replace(/^SN_PASSWORD=.*$/m, "")}\nSN_PASSWORD=secret\n`;
+  writeFileSync(file, body);
+  for (const load of [loadInstance, loadProfileFlags]) assert.equal(load("idx").perfAllow, undefined);
+  writeFileSync(file, `${body}SN_PERF_ALLOW=incident:u_ref\n`);
+  for (const load of [loadInstance, loadProfileFlags]) assert.deepEqual(load("idx").perfAllow, ["incident:u_ref"]);
+  for (const lines of ["SN_PERF_ALLOW=\n", "SN_PERF_ALLOW=incident\n", "SN_PERF_ALLOW=incident:a\nSN_PERF_ALLOW=incident:b\n"]) {
+    writeFileSync(file, `${body}${lines}`);
+    for (const load of [loadInstance, loadProfileFlags]) assert.throws(() => load("idx"), ConfigError, lines);
+    assert.match(describeInstances()[0].problem, /SN_PERF_ALLOW/, lines);
   }
 });
 

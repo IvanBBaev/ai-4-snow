@@ -39,6 +39,7 @@ import {
   parseDataClass,
   parseProtected,
   parseRole,
+  parsePerfAllow,
   parseWrites,
   pathsFor,
   permissionWarnings,
@@ -948,12 +949,14 @@ export function profileCheck(
   let isProtected: boolean;
   let state: ClassState;
   let writes: ProfileWrites | undefined;
+  let perfAllow: string[] | undefined;
   try {
     values = readInstanceFile(file);
     isProtected = parseProtected(values.SN_PROTECTED, file);
     const { dataClass } = parseDataClass(values.SN_DATA_CLASS, file);
     const authorisation = parseAuthRecord(values, file);
     writes = parseWrites(values.SN_WRITES, file);
+    perfAllow = parsePerfAllow(values.SN_PERF_ALLOW, file);
     const declared = { name, dataClass, role: parseRole(values.SN_ENVIRONMENT, file), protected: isProtected };
     state = classState({ ...declared, ...(authorisation ? { authorisation } : {}) }, home, now);
   } catch (error) {
@@ -972,7 +975,7 @@ export function profileCheck(
   }
   const missing = ["SN_USER", "SN_PASSWORD"].filter((key) => !values[key]);
   const protection = values.SN_PROTECTED === undefined ? "protected (SN_PROTECTED missing: protected by default)" : isProtected ? "protected" : "not protected";
-  // The waiver a person wrote into the profile (B-227) is always shown.
+  // The waiver (B-227) and the indexed fields (B-273) a person wrote into the profile are always shown.
   const waiver = ticketWaiverOf(values);
   const { dataClass, role } = state;
   const byDefault = values.SN_DATA_CLASS === undefined && dataClass === "confidential" ? " (SN_DATA_CLASS missing: confidential by default)" : "";
@@ -988,7 +991,7 @@ export function profileCheck(
   };
   const known = { host, ...(writes ? { writes } : {}) };
   const record = authorisation ? `, ${authorisationText(authorisation)}` : "";
-  const detail = `${host}, ${protection}, ${classed}${writes ? `, writes ${writes}` : ""}${record}${waiver ? `, ticket waived: ${waiver}` : ""}, credentials from the instance file`;
+  const detail = `${host}, ${protection}, ${classed}${writes ? `, writes ${writes}` : ""}${record}${waiver ? `, ticket waived: ${waiver}` : ""}${perfAllow ? `, indexed by SN_PERF_ALLOW: ${perfAllow.join(", ")}` : ""}, credentials from the instance file`;
   if (missing.length) {
     return {
       check: fail(

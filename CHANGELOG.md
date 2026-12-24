@@ -12,6 +12,11 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 ### Changed
 
+- On a protected instance `--force` and a suppression comment no longer lower the PERF findings that block there
+  (`META-SUPPRESS-IGNORED`): they resolve as `approve`, and only the person's `--allow <RULE>:<table>` in the command
+  that confirms the run unlocks one rule on one table. `SN_PERF_ALLOW=<table>:<field>` in a profile names custom fields
+  a person says are indexed. On every profile a run's trailer and history line name the rules it was `forced`,
+  `suppressed`, `allowed` or `warned` past (B-273).
 - `CORR-UPDATE-UNLOADED` follows a record into the script's own functions, past a helper or a second call of the write's
   function that unloads it, through an alias kept from an earlier loop turn and, with `--allow EXEC-DYNAMIC-MEMBER`,
   through a method by an unreadable name and a bound method; in a script that does not parse an unused `next()` is no

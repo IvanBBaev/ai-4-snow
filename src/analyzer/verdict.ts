@@ -34,7 +34,7 @@ import { UNRESOLVED_TABLE_RULE, UNRESOLVED_TABLE_RULES } from "./rules/unresolve
 import { UNMODELED_RULES } from "./rules/unmodeled.js";
 import { WRITE_TIER_RULES } from "./rules/write.js";
 import { QUERY_BODY_FIX, QUERY_RUNTIME_FIX, QUERY_SCAN_FIX, QUERY_TEXT_FIX, QUERY_UNFOLLOWED_FIX, isValueGlobalsFix } from "./query-body.js";
-import { parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
+import { heldSuppressions, parseSuppressions, SUPPRESS_RULES, unusedSuppressions } from "./suppress.js";
 import type { Analysis, EsLevel, Finding, WriteTargets } from "./types.js";
 import { quoteInstance } from "../untrusted.js";
 
@@ -146,6 +146,10 @@ export interface Verdict {
   /** Findings not shown (beyond the first 10). */
   omitted: number;
   forced: string[];
+  /** What `--allow` unlocked: tier X rule IDs, and `<RULE>:<table>` on a protected instance (B-273). */
+  allowed: string[];
+  /** Rule IDs of the warnings neither `--force` nor `--allow` made (B-273); hidden findings count too. */
+  warned: string[];
   refused: string[];
   /** The protected instance is read-only and the script (or `--write`) would write: no flag unlocks it (OD-11, B-227). */
   writeRefused?: true;
@@ -198,6 +202,8 @@ export interface JudgeOptions {
   target?: { es: EsLevel; scope: string };
   /** The text of each `--file` by its parameter's name, for the never list (FIX-064). */
   files?: Readonly<Record<string, string>>;
+  /** B-273: the `table:field` pairs of the profile's SN_PERF_ALLOW, custom fields a person says are indexed. */
+  perfAllow?: readonly string[];
 }
 
 export function scriptHash(script: string): string {
@@ -396,6 +402,14 @@ export function nextStep(
     const others = flags.filter((flag) => !flag.startsWith("--allow ")).sort();
     const unlock = [...others, ...(allowed.length ? [`--allow ${allowed.join(",")}`] : [])];
     const reason = others.includes("--write") || allowed.length ? ' --reason "<why>"' : "";
+    // B-273: only a protected instance has a PERF finding a flag unlocks, and nothing else is unlocked there.
+    if (approve.length > 0 && approve.every(isPerf)) {
+      parts.push(
+        `${fix.length ? "The other PERF finding(s) are" : "This is"} a heavy read on a protected instance: make it cheaper as each fix says and run again. ` +
+          `If it cannot be, show the user the script and what it reads; only if they accept the load, the run they confirm also needs ${unlock.join(" ")}${reason}.`,
+      );
+      return parts.join(" ");
+    }
     const what = approve.length ? "This script writes data or calls out. Show it to the user" : "Show the script to the user";
     const noRaw = force.raw && needsWrite && others.includes("--write") ? ", without --raw" : "";
     parts.push(`${what}; only if they approve, rerun with ${unlock.join(" ")}${reason}${noRaw}.`);
@@ -512,6 +526,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
       ...(target ? { es: target.es, scope: target.scope } : {}),
       ...(options.context.frame ? { frame: true } : {}),
       ...(options.files ? { files: options.files } : {}),
+      ...(options.perfAllow?.length ? { perfAllow: options.perfAllow } : {}),
     });
   const first = analyse(options.flags.write);
   // FIX-123: a check that a table exists exempts a table the knowledge lacks on a run in read mode
@@ -538,7 +553,9 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     },
     suppressions: inline.suppressions,
   });
-  policy.findings.push(...unusedSuppressions(inline.suppressions, policy.suppressed, source));
+  const ignored = heldSuppressions(inline.suppressions, policy.held, source);
+  policy.findings.push(...ignored, ...unusedSuppressions(inline.suppressions, [...policy.suppressed, ...policy.held], source));
+  const warned = [...new Set([...policy.warned, ...ignored.map((f) => f.rule)])];
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");
   // Blocks first, the never list's first among them (B-019), so the cap of 10 never hides one;
@@ -548,7 +565,9 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   const stopped = new Set(visible.filter(isTypoBound).map((f) => f.message));
   const atBound = (f: Finding): boolean => f.rule === "CORR-UNDEFINED-VAR" && stopped.has(f.message);
   const grouped = groupFindings(
-    visible.map(({ binding: _binding, schemaRef: _schemaRef, certain: _certain, writtenValue: _writtenValue, unproven: _unproven, ...finding }) => finding),
+    visible.map(
+      ({ binding: _binding, schemaRef: _schemaRef, certain: _certain, writtenValue: _writtenValue, unproven: _unproven, sole: _sole, ...finding }) => finding,
+    ),
   ).sort(
     (a, b) =>
       (ACTION_ORDER[a.action] ?? 3) - (ACTION_ORDER[b.action] ?? 3) ||
@@ -582,6 +601,8 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     findings: shown,
     omitted: grouped.length - shown.length,
     forced: policy.forced,
+    allowed: policy.allowed,
+    warned,
     refused: policy.refused,
     ...(policy.writeRefused ? { writeRefused: true as const } : {}),
     ...(policy.neverBlocked ? { neverBlocked: true as const } : {}),

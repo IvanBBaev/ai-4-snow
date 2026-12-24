@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { KB_RULES } from "../../build/analyzer/rules/kb.js";
+import { judgeScript } from "../../build/analyzer/verdict.js";
 
 const RULES = new Map(
   [
@@ -83,7 +84,7 @@ const INSTANCES = {
 };
 // Columns follow FLAG_SETS: none, write, allow, write+allow, force, write+allow+force.
 // A protected instance is read-only (OD-11, B-227): --write and every W/X finding are refused; a
-// block comes before the confirmation. Its PERF escalation stays forceable until PERF-PRECISION (OD-30).
+// block comes before the confirmation. --force lowers no PERF escalation there (B-273).
 const MATRIX = {
   open: {
     R: ["warn", "warn", "warn", "warn", "warn", "warn"],
@@ -91,12 +92,12 @@ const MATRIX = {
     X: ["block", "block", "pass", "pass", "block", "pass"],
   },
   protected: {
-    R: ["block", "protected", "block", "protected", "warn", "protected"],
+    R: ["block", "protected", "block", "protected", "block", "protected"],
     W: ["protected", "protected", "protected", "protected", "protected", "protected"],
     X: ["protected", "protected", "protected", "protected", "protected", "protected"],
   },
   "protected, no --allow-protected": {
-    R: ["block", "protected", "block", "protected", "protected", "protected"],
+    R: ["block", "protected", "block", "protected", "block", "protected"],
     W: ["protected", "protected", "protected", "protected", "protected", "protected"],
     X: ["protected", "protected", "protected", "protected", "protected", "protected"],
   },
@@ -552,15 +553,203 @@ test("suppressions never lower tier W/X, DATA-SECRET-*, ES-SYNTAX or non-suppres
   assert.equal(r.decision, "block");
 });
 
-test("a suppression applies after escalation, so a protected PERF block can be suppressed", () => {
-  const f = finding("PERF-UNBOUNDED-QUERY");
-  const r = decide({
-    findings: [f],
-    flags: { allowProtected: true, reason: "r" },
+// --- B-273: PERF findings a protected instance escalates ---------------------------------
+
+const PERF = "PERF-UNBOUNDED-QUERY";
+const onProtected = (findings, flags = {}, rest = {}) =>
+  decide({ findings, flags: { allowProtected: true, reason: "r", ...flags }, context: { protected: true }, ...rest });
+
+test("B-273: a protected PERF block resolves as approve and names --allow RULE:table; without its one table only a fix resolves it", () => {
+  const known = byRule(onProtected([finding(PERF, { sole: "incident" })]), PERF);
+  assert.deepEqual([known.action, known.resolve, known.unlock], ["block", "approve", `--allow ${PERF}:incident`]);
+  for (const extra of [{}, { sole: "in cident" }, { sole: "incident,task" }]) {
+    const unknown = byRule(onProtected([finding(PERF, extra)]), PERF);
+    assert.deepEqual([unknown.action, unknown.resolve, unknown.unlock], ["block", "fix", undefined], JSON.stringify(extra));
+  }
+});
+
+test("B-273: neither --force nor a comment lowers a protected PERF block, whatever its table; elsewhere the comment does", () => {
+  for (const extra of [{}, { sole: "incident" }]) {
+    const f = finding(PERF, extra);
+    const suppressions = [{ rule: f.rule, line: f.line, reason: "40 rows" }];
+    for (const force of [false, true]) {
+      const r = onProtected([f], { force }, { suppressions });
+      assert.deepEqual(
+        [r.decision, r.suppressed, r.held, r.forced, r.allowed, r.warned, r.forceNeedsWrite],
+        ["block", [], [{ rule: PERF, line: f.line }], [], [], [], false],
+      );
+    }
+    const open = decide({ findings: [f], suppressions });
+    assert.deepEqual([open.decision, open.held, open.suppressed.length], ["pass", [], 1]);
+  }
+});
+
+test("B-273: a comment on another rule or line meets no held finding", () => {
+  const f = finding(PERF, { sole: "incident" });
+  for (const s of [
+    { rule: PERF, line: f.line + 1, reason: "x" },
+    { rule: "ES-LEVEL", reason: "x" },
+  ]) {
+    assert.deepEqual(onProtected([f], {}, { suppressions: [s] }).held, []);
+  }
+});
+
+test("B-273: --allow RULE:table unlocks that rule on that table, in any letter case, and leaves a warning", () => {
+  for (const entry of [`${PERF}:incident`, `${PERF}:INCIDENT`]) {
+    const r = onProtected([finding(PERF, { sole: "incident" })], { allow: [entry] });
+    assert.equal(r.decision, "warn", entry);
+    assert.deepEqual([r.allowed, r.warned, r.forced], [[`${PERF}:incident`], [], []]);
+    assert.deepEqual(rulesOf(r), [PERF], "no META-UNUSED-ALLOW");
+  }
+});
+
+test("B-273: --allow for another table, another rule, or no table unlocks nothing and says so", () => {
+  const cases = [
+    [`${PERF}:task`, /no blocking finding of that rule is on that table alone/],
+    ["PERF-GETROWCOUNT:incident", /no blocking finding of that rule is on that table alone/],
+    [PERF, /unlocked for one table, as <RULE>:<table>/],
+  ];
+  for (const [entry, message] of cases) {
+    const r = onProtected([finding(PERF, { sole: "incident" })], { allow: [entry] });
+    assert.deepEqual([r.decision, r.allowed], ["block", []], entry);
+    assert.match(byRule(r, "META-UNUSED-ALLOW").message, message, entry);
+  }
+  const computed = onProtected([finding(PERF)], { allow: [`${PERF}:incident`, `${PERF}:undefined`] });
+  assert.deepEqual([computed.decision, computed.allowed], ["block", []], "a table the analyzer does not know");
+  const two = onProtected([finding(PERF, { sole: "incident" }), finding(PERF, { sole: "task" })], { allow: [`${PERF}:incident`] });
+  assert.deepEqual([two.decision, two.allowed], ["block", [`${PERF}:incident`]], "one of two tables");
+});
+
+test("B-273: --allow RULE:table takes only an escalated PERF rule and a table name, and only on a protected instance", () => {
+  const usage = (entry, context) =>
+    decide({ findings: [finding(PERF, { sole: "incident" })], flags: { allow: [entry], allowProtected: true, reason: "r" }, context }).usage;
+  for (const context of [{ protected: true }, { protected: false }]) {
+    for (const entry of [`${PERF}:`, `${PERF}:a b`, `${PERF}:a:b`, `${PERF}:*`])
+      assert.match(usage(entry, context).join(), /not a table name after the rule ID/, entry);
+    for (const entry of ["PERF-GR-IN-LOOP:incident", "WRITE-DML:incident", "SEC-IMPERSONATE:incident"])
+      assert.match(usage(entry, context).join(), /unknown rule ID/, entry);
+  }
+  assert.match(usage(`${PERF}:incident`, { protected: false }).join(), /only a PERF finding on a protected instance/);
+  assert.deepEqual(usage(`${PERF}:incident`, { protected: true }), []);
+});
+
+test("B-273: --allow RULE:table is no confirmation, and unlocks no write on a protected instance", () => {
+  const allow = [`${PERF}:incident`];
+  const f = finding(PERF, { sole: "incident" });
+  assert.equal(onProtected([f], { allow, allowProtected: false }).decision, "protected");
+  const write = onProtected([f, finding("WRITE-DML")], { allow, write: true });
+  assert.deepEqual([write.decision, write.refused], ["protected", ["WRITE-DML"]]);
+});
+
+test("B-273: an unproven scan stays a warning a comment lowers on a protected instance", () => {
+  const f = finding(PERF, { sole: "incident", unproven: true });
+  const r = onProtected([f]);
+  assert.deepEqual([r.decision, r.warned, byRule(r, PERF).unlock], ["warn", [PERF], undefined]);
+  assert.equal(onProtected([f], {}, { suppressions: [{ rule: PERF, line: f.line, reason: "x" }] }).decision, "pass");
+});
+
+/** Knowledge in which every table has 5,000,000 rows, so that a scan of one is proven. */
+const PROVEN = {
+  build: "b",
+  schema: {
+    hasTable: () => true,
+    table: (name) => ({ name, label: name, parent: "", scope: "global" }),
+    tableNames: () => [],
+    ancestors: () => [],
+    descendants: () => [],
+    fields: () => [],
+    field: (table, field) => ({ table, field, type: "string", label: field, reference: "" }),
+    definedBelow: () => [],
+    choices: () => [],
+    describe: () => "knowledge built 2026-01-01",
+    rowCount: () => 5_000_000,
+  },
+};
+const judgeProven = (script, ...allow) =>
+  judgeScript(script, {
+    flags: { ...DEFAULTS, allow, allowProtected: true, reason: "r" },
     context: { protected: true },
-    suppressions: [{ rule: f.rule, line: f.line, reason: "40 rows" }],
+    knowledge: PROVEN,
+    all: true,
   });
-  assert.equal(r.decision, "pass");
+
+/** Judges `script` on a protected instance with `--allow` of each rule for `table`; every finding of theirs must block, with no flag named. */
+const staysBlocked = (script, table, ...rules) => {
+  const verdict = judgeProven(script, ...rules.map((rule) => `${rule}:${table}`));
+  // "protected" where another rule refuses the script as well.
+  assert.ok(["block", "protected"].includes(verdict.decision), script);
+  assert.deepEqual(verdict.allowed, [], script);
+  const found = verdict.findings.filter((f) => f.rule.startsWith("PERF-")).map((f) => `${f.rule}:${f.action}:${f.resolve}:${f.unlock}`);
+  assert.deepEqual(
+    found.sort(),
+    rules.map((rule) => `${rule}:block:fix:undefined`),
+    script,
+  );
+};
+const NESTED = (read) => `for(var i=0;i<99;i++){for(var j=0;j<99;j++){${read}}}return 1;`;
+
+test("B-273: --allow RULE:table lets the read of that one table run, on a proven row count", () => {
+  const cases = [
+    ["return A4S.count('task','u_z=1');", "PERF-HOT-TABLE-SCAN:task"],
+    ["return new GlideQuery('task').where('u_z',1).count();", "PERF-HOT-TABLE-SCAN:task"],
+    ["var b=new GlideRecord('incident');b.setLimit(3);" + NESTED("b.query();"), "PERF-NESTED-QUERY:incident"],
+  ];
+  for (const [script, allow] of cases) {
+    assert.equal(judgeProven(script).decision, "block", script);
+    const verdict = judgeProven(script, allow);
+    assert.deepEqual([verdict.decision, verdict.allowed], ["warn", [allow]], script);
+  }
+});
+
+test("B-273: a read that can take one of two tables stays blocked with --allow of either", () => {
+  const cases = [
+    ["return A4S.count(A4S.params.x?'task':'incident','u_z=1');", "PERF-HOT-TABLE-SCAN"],
+    ["var q=new GlideQuery('task');if(A4S.params.x)q=new GlideQuery('incident');return q.where('u_z',1).count();", "PERF-HOT-TABLE-SCAN"],
+    ["var b=new GlideRecord('incident');b.setLimit(3);" + NESTED("b.query();b=new GlideRecord('task');b.setLimit(2);"), "PERF-NESTED-QUERY"],
+  ];
+  for (const [script, rule] of cases) for (const table of ["task", "incident"]) staysBlocked(script, table, rule);
+});
+
+test("B-273: a record that may be another one than its helper's table names stays blocked with --allow of that table", () => {
+  const replaced = "var h=A4S;h.table=function(){return new GlideRecord('incident');};var gr=h.table('task');";
+  const scan = "gr.addQuery('u_z','1');gr.query();var n=[];while(gr.next())n.push(1);gr.getRowCount();return n;";
+  staysBlocked(replaced + scan, "task", "PERF-GETROWCOUNT", "PERF-HOT-TABLE-SCAN", "PERF-UNBOUNDED-QUERY");
+  // An undeclared name, which a call may set again, read in a loop.
+  staysBlocked("h=A4S;function f(){}f();" + NESTED("h.table('task').query();"), "task", "PERF-NESTED-QUERY");
+  // `.bind` may have given another table before the call's own.
+  staysBlocked("var c=A4S.params.x?A4S.count:A4S.count.bind(A4S,'incident');return c('task','u_z=1');", "task", "PERF-HOT-TABLE-SCAN");
+});
+
+test("B-273: a count in doubt stays blocked with --allow of the table it names, one of the helper runs with it", () => {
+  const HOT = "PERF-HOT-TABLE-SCAN";
+  const NEST = "PERF-NESTED-QUERY";
+  const doubted = [
+    ["var c=A4S.count;", "c('task','u_z=1')"],
+    ["var h=A4S;h.count=function(){return 1;};", "h.count('task','u_z=1')"],
+  ];
+  for (const [setup, count] of doubted) {
+    staysBlocked(`${setup}return ${count};`, "task", HOT);
+    staysBlocked(setup + NESTED(`${count};`), "task", HOT, NEST);
+  }
+  const certain = [
+    ["", "A4S.count('task','u_z=1')"],
+    ["var h=A4S;", "h.count('task','u_z=1')"],
+  ];
+  for (const [setup, count] of certain) {
+    const once = judgeProven(`${setup}return ${count};`, `${HOT}:task`);
+    assert.deepEqual([once.decision, once.allowed], ["warn", [`${HOT}:task`]], setup + count);
+    const nested = judgeProven(setup + NESTED(`${count};`), `${HOT}:task`, `${NEST}:task`);
+    assert.deepEqual([nested.decision, [...nested.allowed].sort()], ["warn", [`${HOT}:task`, `${NEST}:task`]], setup + count);
+  }
+});
+
+test("B-273: on any profile forced, allowed and warned each list what they let through", () => {
+  const r = decide({
+    findings: [finding("ES-LEVEL"), finding("SEC-IMPERSONATE"), finding(PERF), finding(PERF)],
+    flags: { force: true, allow: ["SEC-IMPERSONATE"], reason: "r" },
+  });
+  assert.deepEqual([r.forced, r.allowed, r.warned], [["ES-LEVEL"], ["SEC-IMPERSONATE"], [PERF]]);
+  assert.deepEqual(decide({ findings: [finding("SEC-IMPERSONATE")] }).allowed, []);
 });
 
 // --- --force (§7.3) ---------------------------------------------------------------------

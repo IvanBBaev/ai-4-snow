@@ -54,3 +54,24 @@ test("a directive inside a string is not a suppression", () => {
   const verdict = judge("var s = '// ai4snow-disable-next-line ES-LEVEL -- x';\nlet n = 1;\nreturn n;");
   assert.equal(verdict.decision, "block");
 });
+
+test("B-273: on a protected instance a comment does not lower a heavy read, and META-SUPPRESS-IGNORED says so", () => {
+  const read = (comment) => `var gr = new GlideRecord('incident');\n${comment}\ngr.query();\nwhile (gr.next()) { gs.info(gr.getValue('number')); }\nreturn 1;`;
+  const at = (script, isProtected) =>
+    judgeScript(script, { flags: { ...FLAGS, allowProtected: isProtected, reason: "r" }, context: { protected: isProtected }, includeInfo: true, all: true });
+  for (const comment of ["// ai4snow-disable-next-line PERF-UNBOUNDED-QUERY -- 40 rows", "/* ai4snow-disable-file PERF-UNBOUNDED-QUERY -- 40 rows */"]) {
+    const held = at(read(comment), true);
+    assert.equal(held.decision, "block", comment);
+    assert.deepEqual(held.suppressed, []);
+    assert.deepEqual(held.warned, ["META-SUPPRESS-IGNORED"]);
+    const ignored = held.findings.filter((f) => f.rule.startsWith("META-SUPPRESS"));
+    assert.deepEqual(
+      ignored.map((f) => [f.rule, f.action, f.line, f.message]),
+      [["META-SUPPRESS-IGNORED", "warn", 2, "PERF-UNBOUNDED-QUERY cannot be suppressed by a comment on a protected instance; it was not applied."]],
+    );
+    const open = at(read(comment), false);
+    assert.deepEqual([open.decision, open.suppressed.length, open.warned], ["pass", 1, []]);
+  }
+  const unused = at("// ai4snow-disable-next-line PERF-UNBOUNDED-QUERY -- none here\nreturn 1;", true);
+  assert.deepEqual(rules(unused), ["META-SUPPRESS-UNUSED:info"]);
+});

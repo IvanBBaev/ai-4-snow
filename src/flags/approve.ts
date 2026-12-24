@@ -32,7 +32,7 @@ import { readLive } from "../knowledge/identity.js";
 import { knowledgeDir } from "../knowledge/store.js";
 import type { FileGuardOptions } from "../local-file.js";
 import type { WriteTargets } from "../analyzer/types.js";
-import { attributionTrailer, sanitiseReason, type WrapHooks } from "../protocol.js";
+import { attributionTrailer, policyTrail, sanitiseReason, type WrapHooks } from "../protocol.js";
 import { postedScript } from "../runner.js";
 import { readParamFiles } from "../script-input.js";
 import { packageVersion } from "../version.js";
@@ -286,6 +286,10 @@ export interface RunVerdict {
   mode: "read" | "write";
   schemaAssertions?: Record<string, string[]>;
   writeTargets?: WriteTargets;
+  forced: readonly string[];
+  suppressed: readonly { rule: string }[];
+  allowed: readonly string[];
+  warned: readonly string[];
 }
 
 /**
@@ -348,7 +352,16 @@ export function checkInput(run: CheckRun): { hash: string; record: InputRecord }
   const hooks = runHooks(run.verdict, { maxResult: run.maxResult, protected: profile.protected, write: run.flags.write });
   // As run's ticketOf and attributionOf: --ticket, else a protected profile's waiver as "waived".
   const ticket = sanitiseReason(values.ticket ?? "") || (profile.protected && profile.ticketWaiver ? "waived" : undefined);
-  const trailer = attributionTrailer({ version: packageVersion(), command: "run", id: POSTED_RUN_ID, reason: values.reason, ticket });
+  // B-273: the same policy trail as run's.
+  const policy = policyTrail(run.verdict);
+  const trailer = attributionTrailer({
+    version: packageVersion(),
+    command: "run",
+    id: POSTED_RUN_ID,
+    reason: values.reason,
+    ticket,
+    ...(policy ? { policy } : {}),
+  });
   const posted = postedScript(run.script, POSTED_NONCE, { ...options, hooks, trailer }, profile.protected);
   const host = new URL(profile.baseUrl).host;
   const live = readLive(knowledgeDir(profile.name, run.instance.home));

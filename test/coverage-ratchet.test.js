@@ -2,13 +2,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lineCounts } from "../scripts/coverage-lines.mjs";
 import {
   FLOORS_FILE,
   LOG_MARK,
+  MEASURED_FILE,
   SAFETY_MODULES,
   calibrate,
   formatFloors,
@@ -18,6 +19,7 @@ import {
   onFloorLeg,
   parseMeasured,
   raise,
+  ratchet,
   readFloors,
   safetyModules,
 } from "../scripts/coverage-ratchet.mjs";
@@ -88,7 +90,10 @@ test("a changed file without a record is named; a changed path that is no compil
 test("--update raises and adds records, drops those of removed files, and never lowers a value; --calibrate takes the run's", () => {
   const floors = calibrate(runOf({ [SAFE]: [990, 900], "src/gone.ts": [990, 900] }));
   const run = runOf({ [SAFE]: [980, 950], [PLAIN]: [970, 910] });
-  assert.deepEqual(raise(floors, run).files, { [SAFE]: { lines: 99, branches: 95 }, [PLAIN]: { lines: 97, branches: 91 } });
+  const exists = (file) => file !== "src/gone.ts";
+  assert.deepEqual(raise(floors, run, exists).files, { [SAFE]: { lines: 99, branches: 95 }, [PLAIN]: { lines: 97, branches: 91 } });
+  const partial = runOf({ [PLAIN]: [970, 910] });
+  assert.deepEqual(raise(floors, partial, exists).files[SAFE], { lines: 99, branches: 90 }, "a source that the run left out keeps its record");
   assert.deepEqual(calibrate(run).files[SAFE], { lines: 98, branches: 95 });
   assert.deepEqual(JSON.parse(formatFloors(calibrate(run))), calibrate(run));
 });
@@ -96,6 +101,15 @@ test("--update raises and adds records, drops those of removed files, and never 
 test("a percentage is rounded down, and a file without branches has them all", () => {
   const counts = lineCounts(["SF:build/a.js", "DA:1,1", "DA:2,1", "DA:3,0", "end_of_record"].join("\r\n"), []);
   assert.deepEqual(measured(counts, FLOOR_RUN).files, { "src/a.ts": { lines: 66.66, branches: 100 } });
+});
+
+test("a safety module or a changed file whose report lost its lines fails, never as a share of nothing", () => {
+  const run = measured(lineCounts("SF:build/redact.js\nend_of_record\nSF:build/other.js\nend_of_record", []), FLOOR_RUN);
+  const floors = calibrate(runOf({ [SAFE]: [990, 950], [PLAIN]: [990, 950] }));
+  assert.deepEqual(judge({ run, floors, changed: [PLAIN], safety: [SAFE] }).failures, [
+    "src/redact.ts: no coverage data (a safety module)",
+    "src/other.ts: no coverage data (changed on this branch)",
+  ]);
 });
 
 test("the safety modules are the five that B-130 names and each file whose review class is security", () => {
@@ -120,6 +134,8 @@ test("the measured data is read from measured.json and from a CI log, its last r
     run,
   );
   assert.throws(() => parseMeasured("{}"), /no measured coverage/);
+  assert.throws(() => parseMeasured("check\tno such line\n"), /no "coverage-measured:" line/);
+  assert.throws(() => parseMeasured(JSON.stringify({ ...run, files: { [PLAIN]: { lines: null, branches: 100 } } })), /no coverage data for src\/other\.ts/);
 });
 
 test("the command writes the floors file, and takes only a run of the floor leg", () => {
@@ -142,4 +158,63 @@ test("the command writes the floors file, and takes only a run of the floor leg"
     assert.equal(command(args, input).status, 1);
   }
   assert.equal(readFileSync(path.join(dir, FLOORS_FILE), "utf8"), before);
+});
+
+/** A git project whose branch changes src/other.ts alone, `origin/main` its base unless `main` is false. */
+function project({ main = true, floorsNode = "22.13.0" } = {}) {
+  const dir = tempDir("ai4snow-ratchet-");
+  const git = (...args) => {
+    const { status, stderr } = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(status, 0, stderr);
+  };
+  for (const sub of ["scripts", "src", "coverage", "docs/review-records"]) mkdirSync(path.join(dir, sub), { recursive: true });
+  for (const file of ["package.json", "docs/review-records/review-paths.txt"]) cpSync(path.join(root, file), path.join(dir, file));
+  const files = Object.fromEntries([...SAFETY_MODULES, PLAIN, "src/still.ts"].map((file) => [file, [990, 950]]));
+  writeFileSync(path.join(dir, FLOORS_FILE), formatFloors({ ...calibrate(runOf(files)), node: floorsNode }));
+  writeFileSync(path.join(dir, PLAIN), "1;\n");
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  if (main) git("update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(path.join(dir, PLAIN), "2;\n");
+  git("commit", "-qam", "change");
+  /** The gate's failures and what it printed, for a run with `now` in place of some files' values. */
+  return (now = {}, { passed = true, node = "22.13.0", ci = true } = {}) => {
+    const said = [];
+    const failures = ratchet(lineCounts(lcov({ ...files, ...now }), []), { root: dir, say: (line) => said.push(line), passed, node, platform: "linux", ci });
+    return { failures, said: said.join("\n"), file: existsSync(path.join(dir, MEASURED_FILE)) };
+  };
+}
+
+test("the gate fails on a changed file's drop and not on an unchanged one's, against origin/main", () => {
+  const gate = project();
+  assert.deepEqual(gate().failures, []);
+  assert.deepEqual(gate({ "src/still.ts": [970, 930] }).failures, []);
+  assert.match(gate({ [PLAIN]: [970, 950] }).failures.join("\n"), /^src\/other\.ts: lines 97 % is more than 1 below its record 99 %[^\n]*$/);
+});
+
+test("without origin/main every file counts as changed", () => {
+  const { failures, said } = project({ main: false })({ "src/still.ts": [970, 950] });
+  assert.match(failures.join("\n"), /^src\/still\.ts: lines 97 %/);
+  assert.match(said, /every file counts as changed/);
+});
+
+test("records that another Node version measured fail the gate", () => {
+  assert.match(project({ floorsNode: "24.1.0" })().failures.join(), /was measured on Node 24\.1\.0, not on the floor 22\.13/);
+});
+
+test("a run with a failed test leaves no data for records; off the floor leg nothing is judged", () => {
+  const gate = project();
+  const failed = gate({}, { passed: false });
+  assert.equal(failed.file, false);
+  assert.doesNotMatch(failed.said, new RegExp(LOG_MARK));
+  const elsewhere = gate({ [PLAIN]: [100, 100] }, { node: "24.1.0" });
+  assert.deepEqual(elsewhere.failures, []);
+  assert.match(elsewhere.said, /was not checked/);
+  const passed = gate();
+  assert.equal(passed.file, true);
+  assert.deepEqual(parseMeasured(passed.said).files[PLAIN], { lines: 99, branches: 95 });
 });

@@ -11,7 +11,7 @@
 //
 // --from is coverage/measured.json (the default) or the log of a CI `check` job, which holds the same data on one line;
 // "-" reads it from stdin. Lowering a record by hand changes a review path, so it needs an approving review record.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -32,7 +32,7 @@ export const percent = ({ found, hit }) => (found === 0 ? 100 : Math.floor((hit 
 
 /** The floor version of package.json's `engines` (">=22.13" gives "22.13"). */
 export function nodeFloor(root = ".") {
-  const range = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).engines.node;
+  const range = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).engines?.node;
   const floor = /^>=(\d+\.\d+)(?:\.\d+)?$/.exec(range)?.[1];
   if (!floor) throw new Error(`package.json: engines.node ${range} names no floor`);
   return floor;
@@ -40,10 +40,13 @@ export function nodeFloor(root = ".") {
 
 export const onFloorLeg = (floor, node = process.versions.node, platform = process.platform) => platform === "linux" && node.startsWith(`${floor}.`);
 
-/** What a run measured, from the counts of coverage-lines.mjs: the record format, with the totals. */
+/** What a run measured, from the counts of coverage-lines.mjs: the record format, with the totals. A file without a counted line has `lines: null`. */
 export function measured({ covered, total, branches, branchTotal }, { node = process.versions.node, platform = process.platform, date } = {}) {
   const files = {};
-  for (const file of [...covered.keys()].sort()) files[file] = { lines: percent(covered.get(file)), branches: percent(branches.get(file)) };
+  for (const file of [...covered.keys()].sort()) {
+    const lines = covered.get(file);
+    files[file] = { lines: lines.found === 0 ? null : percent(lines), branches: percent(branches.get(file)) };
+  }
   return {
     node,
     platform,
@@ -64,6 +67,8 @@ export function judge({ run, floors, changed, safety }) {
     if (below(run.overall[kind], OVERALL[kind], 0)) failures.push(`src/ overall: ${kind} ${run.overall[kind]} % < ${OVERALL[kind]} %`);
   }
   const compare = (file, points, what) => {
+    // Lost data is never a share that passed (CHORE-008).
+    if (run.files[file].lines === null) return void failures.push(`${file}: no coverage data (${what})`);
     for (const kind of KINDS) {
       const value = run.files[file][kind];
       const record = floors.files[file][kind];
@@ -89,9 +94,9 @@ export function safetyModules(files, rules) {
   return [...new Set([...SAFETY_MODULES, ...secured.map(({ file }) => file)])].sort();
 }
 
-/** The floors after `--update`: each value the higher of the two, new files added, files that are gone dropped. */
-export function raise(floors, run) {
-  const files = {};
+/** The floors after `--update`: each value the higher of the two, new files added, records dropped only of sources that no longer exist. */
+export function raise(floors, run, exists = existsSync) {
+  const files = Object.fromEntries(Object.entries(floors.files).filter(([file]) => exists(file)));
   for (const [file, now] of Object.entries(run.files)) {
     const before = floors.files[file] ?? now;
     files[file] = { lines: Math.max(before.lines, now.lines), branches: Math.max(before.branches, now.branches) };
@@ -112,26 +117,33 @@ export function formatFloors({ node, date, files }) {
 /** The measured data of a measured.json, or of the last marked line in a CI log. */
 export function parseMeasured(text) {
   const at = text.lastIndexOf(LOG_MARK);
+  if (at < 0 && !text.trimStart().startsWith("{")) throw new Error(`the input has no "${LOG_MARK.trim()}" line; a check job whose tests failed prints none`);
   const run = JSON.parse(at < 0 ? text : text.slice(at + LOG_MARK.length).split(/\r?\n/, 1)[0]);
   if (!run?.node || !run.platform || !run.date || !run.overall || Object.keys(run.files ?? {}).length === 0)
     throw new Error("no measured coverage in the input");
+  const lost = Object.keys(run.files).filter((file) => typeof run.files[file].lines !== "number" || typeof run.files[file].branches !== "number");
+  if (lost.length > 0) throw new Error(`no coverage data for ${lost.join(", ")}`);
   return run;
 }
 
 export const readFloors = (root = ".") => JSON.parse(readFileSync(path.join(root, FLOORS_FILE), "utf8"));
 
 /** The gate of scripts/coverage.mjs: prints what it checked and returns the failures. */
-export function ratchet(counts, { root = ".", say = console.log, passed = true } = {}) {
-  const run = measured(counts);
-  writeFileSync(path.join(root, MEASURED_FILE), `${JSON.stringify(run, null, 1)}\n`);
+export function ratchet(
+  counts,
+  { root = ".", say = console.log, passed, node = process.versions.node, platform = process.platform, ci = Boolean(process.env.CI) },
+) {
+  const run = measured(counts, { node, platform });
+  // Records come from this file or the marked line, so a run with a failed test, which covers less, leaves neither.
+  if (passed) writeFileSync(path.join(root, MEASURED_FILE), `${JSON.stringify(run, null, 1)}\n`);
   const floor = nodeFloor(root);
   say(`\nmeasured over src/: lines ${run.overall.lines} %, branches ${run.overall.branches} %`);
-  if (!onFloorLeg(floor)) {
+  if (!onFloorLeg(floor, node, platform)) {
     say(`  the ratchet (B-130) was not checked: it runs on Linux with Node ${floor} only, in CI's check job`);
     return [];
   }
-  // Records come from this line, so a run with a failed test, which covers less, does not print it.
-  if (process.env.CI && passed) say(`${LOG_MARK}${JSON.stringify(run)}`);
+  if (ci && passed) say(`${LOG_MARK}${JSON.stringify(run)}`);
+  if (!existsSync(path.join(root, FLOORS_FILE))) return [`${FLOORS_FILE} is missing: calibrate it`];
   const floors = readFloors(root);
   if (!onFloorLeg(floor, floors.node, "linux")) return [`${FLOORS_FILE} was measured on Node ${floors.node}, not on the floor ${floor}: calibrate it again`];
   let changed;

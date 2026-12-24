@@ -1,7 +1,7 @@
 ---
 id: CHORE-014
 title: The `check` job and the nightly's Linux legs get 50 minutes
-status: todo
+status: done 665e2a56
 wave: CHORE
 lane: INFRA
 milestone: 0.9-internal

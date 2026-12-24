@@ -7,11 +7,16 @@ export const BUNDLE = "build/analyzer.js";
 
 const toSource = (file) => file.replace(/^build\//, "src/").replace(/\.js$/, ".ts");
 
-/** Per source file of `built` its found and hit lines, their total, and the built files that no test loads, the bundle among them. */
+/**
+ * Per source file of `built` its found and hit lines, their total, and the built files that no test loads, the bundle
+ * among them; `branches` and `branchTotal` count the report's branches (B-130) the same way.
+ */
 export function lineCounts(lcov, built, cwd = process.cwd()) {
   const covered = new Map();
+  const branches = new Map();
   const loaded = new Set();
   let current = null;
+  let branch = null;
   for (const line of lcov.split(/\r?\n/)) {
     if (line.startsWith("SF:")) {
       const file = path
@@ -21,16 +26,28 @@ export function lineCounts(lcov, built, cwd = process.cwd()) {
       const ours = file.startsWith("build/") && file.endsWith(".js");
       if (ours) loaded.add(file);
       current = ours && file !== BUNDLE ? { found: 0, hit: 0 } : null;
-      if (current) covered.set(toSource(file), current);
+      branch = current && { found: 0, hit: 0 };
+      if (current) {
+        covered.set(toSource(file), current);
+        branches.set(toSource(file), branch);
+      }
     } else if (current && line.startsWith("DA:")) {
       current.found++;
       if (Number(line.split(",")[1]) > 0) current.hit++;
+    } else if (branch && line.startsWith("BRDA:")) {
+      // BRDA:<line>,<block>,<branch>,<times taken>, or "-" for a branch that was never reached.
+      branch.found++;
+      if (Number(line.slice(line.lastIndexOf(",") + 1)) > 0) branch.hit++;
     }
   }
+  return { covered, total: sum(covered), branches, branchTotal: sum(branches), unloaded: built.filter((file) => !loaded.has(file)).map(toSource) };
+}
+
+function sum(files) {
   const total = { found: 0, hit: 0 };
-  for (const counts of covered.values()) {
+  for (const counts of files.values()) {
     total.found += counts.found;
     total.hit += counts.hit;
   }
-  return { covered, total, unloaded: built.filter((file) => !loaded.has(file)).map(toSource) };
+  return total;
 }

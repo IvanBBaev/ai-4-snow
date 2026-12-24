@@ -1,0 +1,145 @@
+// B-130: the coverage ratchet of scripts/coverage-ratchet.mjs, on small lcov reports.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { lineCounts } from "../scripts/coverage-lines.mjs";
+import {
+  FLOORS_FILE,
+  LOG_MARK,
+  SAFETY_MODULES,
+  calibrate,
+  formatFloors,
+  judge,
+  measured,
+  nodeFloor,
+  onFloorLeg,
+  parseMeasured,
+  raise,
+  readFloors,
+  safetyModules,
+} from "../scripts/coverage-ratchet.mjs";
+import { readReviewPaths } from "../scripts/review-gate.mjs";
+import { tempDir } from "./support/tmp.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const FLOOR_RUN = { node: "22.13.0", platform: "linux", date: "2026-12-24" };
+const SAFE = "src/redact.ts";
+const PLAIN = "src/other.ts";
+
+/** An lcov report whose files each have 1,000 lines and 1,000 branches, of which the given numbers are hit. */
+function lcov(files) {
+  return Object.entries(files)
+    .map(([file, [lines, branches]]) => {
+      const rows = [`SF:${file.replace(/^src\//, "build/").replace(/\.ts$/, ".js")}`];
+      for (let i = 1; i <= 1000; i++) rows.push(`BRDA:${i},${i},0,${i <= branches ? 3 : i % 2 ? 0 : "-"}`);
+      for (let i = 1; i <= 1000; i++) rows.push(`DA:${i},${i <= lines ? 1 : 0}`);
+      return [...rows, "end_of_record"].join("\n");
+    })
+    .join("\n");
+}
+const runOf = (files) => measured(lineCounts(lcov(files), []), FLOOR_RUN);
+const verdict = (now, records, { changed = [], safety = [] } = {}) => judge({ run: runOf(now), floors: calibrate(runOf(records)), changed, safety });
+
+test("src/ as a whole needs 95 % lines and 85 % branches", () => {
+  const at = (lines, branches) => verdict({ [PLAIN]: [lines, branches] }, { [PLAIN]: [lines, branches] }).failures;
+  assert.deepEqual(at(950, 850), []);
+  assert.deepEqual(at(949, 850), ["src/ overall: lines 94.9 % < 95 %"]);
+  assert.deepEqual(at(950, 849), ["src/ overall: branches 84.9 % < 85 %"]);
+});
+
+test("a safety module may be 2 points under its record, not 2.1, whether the branch changes it or not", () => {
+  const records = { [SAFE]: [990, 950] };
+  assert.deepEqual(verdict({ [SAFE]: [970, 930] }, records, { safety: [SAFE] }).failures, []);
+  assert.match(
+    verdict({ [SAFE]: [969, 930] }, records, { safety: [SAFE] }).failures.join(),
+    /^src\/redact\.ts: lines 96\.9 % is more than 2 below its record 99 %/,
+  );
+  assert.match(verdict({ [SAFE]: [970, 929] }, records, { safety: [SAFE] }).failures.join(), /^src\/redact\.ts: branches 92\.9 %/);
+});
+
+test("a safety module without coverage data or without a record fails", () => {
+  assert.match(verdict({ [PLAIN]: [990, 950] }, { [SAFE]: [990, 950] }, { safety: [SAFE] }).failures.join(), /without coverage data/);
+  assert.match(verdict({ [SAFE]: [990, 950] }, { [PLAIN]: [990, 950] }, { safety: [SAFE] }).failures.join(), /without a record/);
+});
+
+test("a changed file may lose 1 point, not 1.1; an unchanged file's drop counts only in the total", () => {
+  const records = { [PLAIN]: [990, 950] };
+  const changed = [PLAIN];
+  assert.deepEqual(verdict({ [PLAIN]: [981, 941] }, records, { changed }).failures, [], "0.9 points");
+  assert.deepEqual(verdict({ [PLAIN]: [980, 940] }, records, { changed }).failures, [], "1 point exactly");
+  assert.match(verdict({ [PLAIN]: [979, 940] }, records, { changed }).failures.join(), /lines 97\.9 % is more than 1 below/);
+  assert.match(verdict({ [PLAIN]: [980, 939] }, records, { changed }).failures.join(), /branches 93\.9 % is more than 1 below/);
+  assert.deepEqual(verdict({ [PLAIN]: [955, 860] }, records).failures, [], "unchanged, and the total holds");
+  assert.deepEqual(verdict({ [PLAIN]: [949, 860] }, records).failures, ["src/ overall: lines 94.9 % < 95 %"]);
+});
+
+test("a changed file without a record is named; a changed path that is no compiled source is left out", () => {
+  const result = verdict(
+    { [PLAIN]: [990, 950], "src/new.ts": [960, 900] },
+    { [PLAIN]: [990, 950] },
+    { changed: ["src/new.ts", "README.md", "src/removed.ts"] },
+  );
+  assert.deepEqual(result, { failures: [], unrecorded: ["src/new.ts"] });
+});
+
+test("--update raises and adds records, drops those of removed files, and never lowers a value; --calibrate takes the run's", () => {
+  const floors = calibrate(runOf({ [SAFE]: [990, 900], "src/gone.ts": [990, 900] }));
+  const run = runOf({ [SAFE]: [980, 950], [PLAIN]: [970, 910] });
+  assert.deepEqual(raise(floors, run).files, { [SAFE]: { lines: 99, branches: 95 }, [PLAIN]: { lines: 97, branches: 91 } });
+  assert.deepEqual(calibrate(run).files[SAFE], { lines: 98, branches: 95 });
+  assert.deepEqual(JSON.parse(formatFloors(calibrate(run))), calibrate(run));
+});
+
+test("a percentage is rounded down, and a file without branches has them all", () => {
+  const counts = lineCounts(["SF:build/a.js", "DA:1,1", "DA:2,1", "DA:3,0", "end_of_record"].join("\r\n"), []);
+  assert.deepEqual(measured(counts, FLOOR_RUN).files, { "src/a.ts": { lines: 66.66, branches: 100 } });
+});
+
+test("the safety modules are the five that B-130 names and each file whose review class is security", () => {
+  const rules = readReviewPaths(root);
+  assert.deepEqual(safetyModules(["src/cli.ts", "src/policy.ts"], rules), [...SAFETY_MODULES, "src/policy.ts"].sort());
+});
+
+test("only Linux with the floor's Node version is the floor leg", () => {
+  assert.equal(nodeFloor(root), "22.13");
+  assert.equal(onFloorLeg("22.13", "22.13.0", "linux"), true);
+  assert.equal(onFloorLeg("22.13", "22.130.0", "linux"), false);
+  assert.equal(onFloorLeg("22.13", "24.1.0", "linux"), false);
+  assert.equal(onFloorLeg("22.13", "22.13.0", "win32"), false);
+});
+
+test("the measured data is read from measured.json and from a CI log, its last run", () => {
+  const run = runOf({ [PLAIN]: [990, 950] });
+  assert.deepEqual(parseMeasured(JSON.stringify(run)), run);
+  const older = JSON.stringify({ ...run, date: "2026-12-01" });
+  assert.deepEqual(
+    parseMeasured(`check\t2026-12-24T07:00:00Z ${LOG_MARK}${older}\r\ncheck\t2026-12-24T07:01:00Z ${LOG_MARK}${JSON.stringify(run)}\r\nmore`),
+    run,
+  );
+  assert.throws(() => parseMeasured("{}"), /no measured coverage/);
+});
+
+test("the command writes the floors file, and takes only a run of the floor leg", () => {
+  const dir = tempDir("ai4snow-ratchet-");
+  mkdirSync(path.join(dir, "scripts"));
+  cpSync(path.join(root, "package.json"), path.join(dir, "package.json"));
+  const script = path.join(root, "scripts", "coverage-ratchet.mjs");
+  const command = (args, run) => spawnSync(process.execPath, [script, ...args, "--from", "-"], { cwd: dir, input: JSON.stringify(run), encoding: "utf8" });
+  const run = runOf({ [PLAIN]: [990, 950] });
+  assert.equal(command(["--calibrate"], run).status, 0);
+  assert.equal(command(["--update"], runOf({ [PLAIN]: [960, 960] })).status, 0);
+  assert.deepEqual(readFloors(dir).files, { [PLAIN]: { lines: 99, branches: 96 } });
+  const before = readFileSync(path.join(dir, FLOORS_FILE), "utf8");
+  for (const [args, input] of [
+    [["--update"], { ...run, node: "24.1.0" }],
+    [["--calibrate"], { ...run, platform: "darwin" }],
+    [["--update", "--calibrate"], run],
+    [[], run],
+  ]) {
+    assert.equal(command(args, input).status, 1);
+  }
+  assert.equal(readFileSync(path.join(dir, FLOORS_FILE), "utf8"), before);
+});

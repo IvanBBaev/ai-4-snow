@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import "./support/no-child-coverage.mjs";
 import { tempDir } from "./support/tmp.mjs";
@@ -156,19 +156,3 @@ test(
     assert.doesNotMatch(failed.stdout, /coverage-measured/);
   },
 );
-
-test("CHORE-008: every test file that runs eval drivers starts its processes without coverage", () => {
-  const read = (file) => readFileSync(path.join(root, "test", file), "utf8");
-  const files = readdirSync(path.join(root, "test"), { recursive: true }).filter((file) => /\.m?js$/.test(file));
-  // eval/run.mjs only when one of its functions that run tasks is taken; the rest of it reads and grades.
-  const drivers = /\b(?:from|import)[\s(]*"[./]*\/eval\/(?:drivers\/(?:index|process)|lib\/person)\.mjs"/;
-  const runs = /\bimport\s*(?:\{[^}]*\b(?:main|runAll|runTask)\b[^}]*\}|\*[^"]*)\s*from\s*"[./]*\/eval\/run\.mjs"|\bimport\("[./]*\/eval\/run\.mjs"/;
-  const users = files.filter((file) => drivers.test(read(file)) || runs.test(read(file)));
-  assert.ok(users.length >= 5, users.join(", "));
-  const without = /^import (?:.* from )?"\.{1,2}\/(?:support\/)?(?:no-child-coverage|eval-drivers|dry-run)\.mjs";$/m;
-  assert.deepEqual(
-    users.filter((file) => !without.test(read(file))),
-    [],
-    "import test/support/no-child-coverage.mjs there",
-  );
-});

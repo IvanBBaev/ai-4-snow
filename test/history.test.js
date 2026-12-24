@@ -31,6 +31,7 @@ import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { inputHmacOf, journalHmac } from "./support/journal.mjs";
 import { assertSchema } from "./support/schema.mjs";
+import { uninstrumentedEnv } from "./support/timing.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
 const CANARY = "canary-value-4711";
@@ -2375,7 +2376,12 @@ function inChild(env, argv) {
     const { calls, fetchImpl } = fakeFetch(scriptsBackground(scriptResult(1)));
     const { exit, stdout, stderr } = await runCli(${JSON.stringify(argv)}, { env: ${JSON.stringify(env)}, fetchImpl, stdinIsTTY: true });
     console.log(JSON.stringify({ exit, stdout, stderr, requests: calls.length }));`;
-  const child = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+    encoding: "utf8",
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+    env: uninstrumentedEnv(),
+  });
   assert.equal(child.signal, null, `${argv.join(" ")} never ended`);
   assert.equal(child.status, 0, child.stderr);
   // The first line alone: a test runner that the support files load reports after it.
@@ -2530,7 +2536,7 @@ test("FIX-058: the sweep does not open a pipe: a process that waits to write to 
   mkdirSync(path.dirname(pipe), { recursive: true });
   PLANTED["a pipe"](pipe);
   // Its open for writing ends as soon as anyone opens the pipe to read it.
-  const writer = spawn(process.execPath, ["-e", `require("node:fs").openSync(${JSON.stringify(pipe)}, "w")`], { stdio: "ignore" });
+  const writer = spawn(process.execPath, ["-e", `require("node:fs").openSync(${JSON.stringify(pipe)}, "w")`], { stdio: "ignore", env: uninstrumentedEnv() });
   let released = false;
   writer.on("exit", () => (released = true));
   try {

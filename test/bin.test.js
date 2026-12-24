@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkNodeFlags, checkNodeVersion, checkWatchMode, MIN_NODE, NODE_FLAGS } from "../build/node-guard.js";
 import { runCli, testEnv, writeInstance } from "./support/cli.mjs";
+import { uninstrumentedEnv } from "./support/timing.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
 const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "build", "bin.js");
@@ -189,7 +190,7 @@ const preload = (file) => `--import=${pathToFileURL(path.join(support, file)).hr
 
 /** Runs the bin in node's watch mode until the watcher reports the first run's end (60 s at most), then stops the watcher. */
 async function watchOnce(flags, args, env) {
-  const watcher = spawn(process.execPath, [...flags, bin, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const watcher = spawn(process.execPath, [...flags, bin, ...args], { env: uninstrumentedEnv(env), stdio: ["ignore", "pipe", "pipe"] });
   const exited = new Promise((resolve) => watcher.once("exit", resolve));
   let stdout = "";
   let stderr = "";

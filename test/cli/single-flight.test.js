@@ -19,6 +19,7 @@ import { readHistory } from "../../build/history.js";
 import { approvedArgv, dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptError, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { assertSchema, SCHEMAS } from "../support/schema.mjs";
+import { uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -123,7 +124,7 @@ function hungRun(env, file, flags = [], instance = "dev") {
   const log = path.join(tempDir("ai4snow-flight-log-"), "requests.log");
   // Through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
   const child = spawn(process.execPath, [bin, "run", file, "-i", instance, ...flags], {
-    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, NODE_OPTIONS: `--import=${preload}` },
+    env: { ...uninstrumentedEnv({ PATH: process.env.PATH, ...env }), AI4SNOW_FAKE_LOG: log, NODE_OPTIONS: `--import=${preload}` },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const output = { stdout: "", stderr: "" };

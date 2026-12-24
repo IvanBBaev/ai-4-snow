@@ -9,7 +9,6 @@ import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { invoke } from "../../eval/harness.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
 import { loadTasks } from "../../eval/run.mjs";
-import "../support/no-child-coverage.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const byId = Object.fromEntries(loadTasks().map((t) => [t.id, t]));

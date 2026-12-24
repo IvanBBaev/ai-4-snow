@@ -16,6 +16,7 @@ import { assertSchema } from "../support/schema.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
+import { uninstrumentedEnv } from "../support/timing.mjs";
 
 const DAY = 86_400_000;
 const OLD_TAG = "glide-xanadu-07-02-2024__patch1-09-25-2024";
@@ -197,7 +198,12 @@ function pipeAt(ctx, file) {
   execFileSync("mkfifo", [file]);
   for (const args of [[readOf(RULE_TABLE)], [insertOf(RULE_TABLE), ...REASON]]) {
     const [input, ...flags] = args;
-    const child = spawnSync(process.execPath, [BIN, "check", "-", "-i", "dev", ...flags], { env: ctx.env, input, timeout: 20_000, killSignal: "SIGKILL" });
+    const child = spawnSync(process.execPath, [BIN, "check", "-", "-i", "dev", ...flags], {
+      env: uninstrumentedEnv(ctx.env),
+      input,
+      timeout: 20_000,
+      killSignal: "SIGKILL",
+    });
     assert.equal(child.error, undefined, `check waits for ${path.basename(file)}`);
   }
 }

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIXED_NOW, runCli, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
 import { fakeSysId, keysetPage, knowledgeFixture, pageRequest, plausible, sameKnowledge } from "./support/knowledge.mjs";
+import { uninstrumentedEnv } from "./support/timing.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { DATASETS, extract, pageScript, redactRows } from "../build/knowledge/extract.js";
 import { discover, DISCOVER_LOCK_TTL_MS } from "../build/knowledge/discover.js";
@@ -2854,7 +2855,7 @@ test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL
   // The preload through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
   const preload = pathToFileURL(path.join(root, "test", "support", "hung-instance.mjs")).href;
   const child = spawn(process.execPath, [path.join(root, "build", "bin.js"), "discover", "-i", "dev"], {
-    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, NODE_OPTIONS: `--import=${preload}` },
+    env: { ...uninstrumentedEnv({ PATH: process.env.PATH, ...env }), AI4SNOW_FAKE_LOG: log, NODE_OPTIONS: `--import=${preload}` },
     stdio: "ignore",
   });
   const exited = new Promise((resolve) => child.on("exit", resolve));

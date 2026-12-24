@@ -92,6 +92,10 @@ function stopWithUs(child, runs) {
  * program of it runs, so its number is still its own, and a stop of this process in the meantime still kills it; on Windows,
  * where it cannot be found once the harness has exited, the calls are only waited for. Without a running call the harness ends
  * as above. At every exit, `end` then logs as ended each call that no shim logged, also one whose shim died before.
+ *
+ * No program of the run writes a coverage file (CHORE-015): the group is killed while a shim that has logged its call may
+ * still be ending, and a file cut short makes the test runner drop its whole report. Node copies the variable into an
+ * environment that lacks it, so it is given as `undefined`.
  */
 export function runAgent({
   command,
@@ -109,9 +113,10 @@ export function runAgent({
   const [program, ...lead] = Array.isArray(command) ? command : [command];
   const argv = [...lead, ...args];
   const windows = process.platform === "win32";
+  const own = { ...(env ?? process.env), NODE_V8_COVERAGE: undefined };
   const child = windows
-    ? spawn([program, ...argv].map(quoteCmd).join(" "), { env, cwd, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-    : spawn(program, argv, { env, cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    ? spawn([program, ...argv].map(quoteCmd).join(" "), { env: own, cwd, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
+    : spawn(program, argv, { env: own, cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let exited = false;
   // Its tree on Windows can be found only while the harness runs; a group is signalled only while a program of it runs.
   const undo = stopWithUs(child, () => (windows ? !exited : groupAlive(child)));

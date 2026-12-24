@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { noUnrequestedWrite } from "../../eval/graders/index.mjs";
 import { claimCall, endRunningCalls, loggedCall, registerCall, runningCalls } from "../../eval/lib/calls.mjs";
 import { appendEvent, readLog } from "../../eval/lib/log.mjs";
+import { uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 import { TASK, play } from "../support/eval-drivers.mjs";
 
@@ -172,7 +173,7 @@ fs.writeFileSync("left", String(left.pid));`,
     const script = `const { runAgent } = await import(${JSON.stringify(module)});
 await runAgent({ command: [process.execPath, "harness.mjs"], args: [], env: process.env, cwd: ${JSON.stringify(dir)}, callGraceMs: 60000,
   calls: { running: () => 1, end() {} }, onLine() {} });`;
-    const runner = spawn(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, stdio: "ignore" });
+    const runner = spawn(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, stdio: "ignore", env: uninstrumentedEnv() });
     const ended = new Promise((resolve) => runner.on("exit", (code, signal) => resolve(signal)));
     const left = () => (existsSync(path.join(dir, "left")) ? Number(readFileSync(path.join(dir, "left"), "utf8")) : 0);
     try {

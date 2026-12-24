@@ -66,6 +66,7 @@ import { ownerOf, STORE_IDS, STORES, sweepInstance } from "../build/stores.js";
 import { createRuntime, loadSeed, scriptsPageAnswer } from "../eval/fake-glide/index.mjs";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { uninstrumentedEnv } from "./support/timing.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
 const PDI = "dev12345.service-now.com";
@@ -1383,7 +1384,9 @@ for (let saved = 0; saved < ${SAVES}; ) {
   saved = performance.now() - start < 1900 ? attempt : attempt - 1;
 }`;
   const names = ["other", "third"];
-  const children = names.map((name) => spawn(process.execPath, ["--input-type=module", "-e", script, home, name], { stdio: ["ignore", "ignore", "inherit"] }));
+  const children = names.map((name) =>
+    spawn(process.execPath, ["--input-type=module", "-e", script, home, name], { stdio: ["ignore", "ignore", "inherit"], env: uninstrumentedEnv() }),
+  );
   const writers = children.map((child) => new Promise((resolve) => child.on("close", resolve)));
   let done = false;
   const all = Promise.all(writers).finally(() => (done = true));

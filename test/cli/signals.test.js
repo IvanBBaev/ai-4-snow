@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readHistory } from "../../build/history.js";
 import { dataDir, testEnv, writeInstance } from "../support/cli.mjs";
 import { assertSchema } from "../support/schema.mjs";
+import { handlesSignals } from "../support/stopped-children.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -28,10 +29,13 @@ function hungRun({ dead = [] } = {}) {
   writeFileSync(script, "return 1;");
   const log = path.join(dir, "requests.log");
   // Through NODE_OPTIONS: the bin refuses node's own --import at start-up (FIX-017).
-  const child = spawn(process.execPath, [bin, "run", script, "-i", "dev"], {
-    env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, AI4SNOW_FAKE_HANG: dead.join(","), NODE_OPTIONS: `--import=${preload}` },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  // The CLI ends itself on each signal sent here, and only its own process runs that code: its coverage counts.
+  const child = handlesSignals(
+    spawn(process.execPath, [bin, "run", script, "-i", "dev"], {
+      env: { PATH: process.env.PATH, ...env, AI4SNOW_FAKE_LOG: log, AI4SNOW_FAKE_HANG: dead.join(","), NODE_OPTIONS: `--import=${preload}` },
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
   const output = { stdout: "" };
   child.stdout.on("data", (chunk) => (output.stdout += chunk));
   const closed = new Promise((resolve) => child.on("close", resolve));

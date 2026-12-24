@@ -6,7 +6,6 @@ import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { readLog } from "../../eval/lib/log.mjs";
 import { NOBODY } from "../../eval/lib/prompt-server.mjs";
 import { runCli } from "./cli.mjs";
-import "./no-child-coverage.mjs";
 import { tempDir } from "./tmp.mjs";
 
 export const HEADLESS = ["claude", "codex", "copilot"];

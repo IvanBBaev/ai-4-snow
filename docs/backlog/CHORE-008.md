@@ -44,5 +44,8 @@ files, and Node then gave the message of the CI logs. The eval's drivers kill pr
 **Fix.** The test files that run the drivers start their processes without coverage (`test/support/no-child-coverage.mjs`; a test
 keeps new ones to it). Four of them left 4 coverage files, each test process's own.
 
+CHORE-015 later replaced that import with one rule: the drivers start their processes without coverage themselves, and a check
+at run time names a test file that stops a process which writes it. Only `test/coverage.test.js` still imports the module.
+
 **Not proven.** No CI log names the process that left the file, and no local run of the drivers left a damaged one; that the drivers
 were the source is an inference. So CONTRIBUTING.md keeps the re-run rule, once and on a fresh SHA, for the missing-data failure.

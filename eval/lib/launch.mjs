@@ -42,7 +42,7 @@ const OWN_VARIABLES = {
 
 /**
  * The variables that every harness gets, in any letter case: PATH, the homes, the temporary folders, the shim's, the
- * platform's basics, the proxy and the certificates, and the coverage folder of a test run; `LC_*` too.
+ * platform's basics, the proxy and the certificates; `LC_*` too.
  */
 const COMMON_VARIABLES = new Set(
   [
@@ -52,7 +52,7 @@ const COMMON_VARIABLES = new Set(
     ...["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "PROMPT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS"],
     ...["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432"],
     ...["ProgramData", "ALLUSERSPROFILE", "PUBLIC", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER"],
-    ...["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "NODE_V8_COVERAGE"],
+    ...["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"],
   ].map((name) => name.toUpperCase()),
 );
 

@@ -52,10 +52,13 @@ export function coldBudgetMs(ms, factor = 1, slowRunner = SLOW_RUNNER) {
   return ms * (slowRunner ? Math.max(2, factor) : factor);
 }
 
-/** The environment for a child process whose timing is measured: never instrumented. */
+/**
+ * The environment for a child process that never writes a coverage file: one whose timing is measured, and one that
+ * anything may stop (CHORE-015, stopped-children.mjs). The variable is given as `undefined`, not left out: Node copies its
+ * own into an environment that lacks the name. What the child starts inherits that.
+ */
 export function uninstrumentedEnv(env = process.env) {
-  const { NODE_V8_COVERAGE: _coverage, ...rest } = env;
-  return rest;
+  return { ...env, NODE_V8_COVERAGE: undefined };
 }
 
 /**

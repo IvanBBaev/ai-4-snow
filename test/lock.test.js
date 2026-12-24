@@ -326,6 +326,22 @@ test("a claim whose process is gone is passed over; a live claim is busy until i
   assert.equal(acquireLock(file).epoch, 7, "a claim marked done is passed over at once");
 });
 
+test("a claim that cannot be read is busy, its holder unknown, while it is fresh (being written), and passed over once old", () => {
+  for (const text of ["", '{"pid":', '{"pid":"1"}']) {
+    const file = lockIn();
+    acquireLock(file).release();
+    writeFileSync(claimFile(file, 2), text);
+    assert.throws(
+      () => acquireLock(file),
+      (error) => error instanceof LockBusyError && error.holder.pid === 0,
+      text,
+    );
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(claimFile(file, 2), old, old);
+    assert.equal(acquireLock(file).epoch, 3, text);
+  }
+});
+
 test("a contender whose claimed epoch was cleaned up while it paused finds the newer claims, gives it up and takes the next", () => {
   const file = lockIn();
   acquireLock(file).release();

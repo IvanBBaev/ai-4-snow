@@ -10,6 +10,7 @@ import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { LaunchRefused, runAgent } from "../../eval/drivers/process.mjs";
 import { accountHomes, allowAllProblems } from "../../eval/lib/allow-all.mjs";
 import { UsageError, main, modeFrom } from "../../eval/run.mjs";
+import { uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 import { DEV, HOME, TASK, account, play, standIn } from "../support/eval-drivers.mjs";
 
@@ -349,7 +350,7 @@ test("a stopped eval stops the harness with it", { timeout: 60_000, skip: proces
   const module = new URL("../../eval/drivers/process.mjs", import.meta.url).href;
   const script = `const { runAgent } = await import(${JSON.stringify(module)});
 await runAgent({ command: ${JSON.stringify(command)}, args: [], env: process.env, cwd: ${JSON.stringify(dir)}, onLine() {} });`;
-  const runner = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
+  const runner = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore", env: uninstrumentedEnv() });
   const ended = new Promise((resolve) => runner.on("exit", (code, signal) => resolve(signal)));
   try {
     assert.ok(await until(started));

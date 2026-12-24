@@ -17,7 +17,6 @@ import { TEXTS } from "../../eval/lib/user.mjs";
 import { loadSeed } from "../../eval/fake-glide/index.mjs";
 import { loadTasks, main, taskProblems } from "../../eval/run.mjs";
 import { PARTS, fakeAgents, partAgents } from "../support/dry-run.mjs";
-import "../support/no-child-coverage.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const tasks = loadTasks();

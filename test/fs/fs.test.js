@@ -9,6 +9,7 @@ import { mkdirPrivate } from "../../build/fs/dirs.js";
 import { LocalIoError } from "../../build/fs/errors.js";
 import { retryFs } from "../../build/fs/retry.js";
 import { nodeFs } from "../../build/fs/ops.js";
+import { uninstrumentedEnv } from "../support/timing.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const posix = process.platform !== "win32";
@@ -230,7 +231,11 @@ try {
   console.log(error.name, error.code);
 }`;
   const run = (reader) => {
-    const { stdout, signal } = spawnSync(process.execPath, ["--input-type=module", "-e", script, fifo, reader], { encoding: "utf8", timeout: 20_000 });
+    const { stdout, signal } = spawnSync(process.execPath, ["--input-type=module", "-e", script, fifo, reader], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: uninstrumentedEnv(),
+    });
     return [stdout.trim(), signal];
   };
   // The refusal is the contract; its code is the platform's (ENXIO with no reader, EISDIR once any process of the machine, such as a macOS indexer, holds the FIFO open).
@@ -240,6 +245,14 @@ try {
     assert.equal(signal, null);
   }
   assert.ok(realFs.lstatSync(fifo).isFIFO());
+});
+
+// In this process too: the child above runs without coverage, and the refusal is a safety module's branch (CHORE-015).
+test("appendLine writes nothing to a file that its handle says is not a regular one", () => {
+  const file = path.join(tempDir("ai4snow-fs-"), "journal");
+  const fs = faulty({ fstatSync: () => ({ isFile: () => false }) });
+  assert.throws(() => appendLine(file, "x", { fs }), { name: "LocalIoError", code: "EISDIR" });
+  assert.equal(realFs.readFileSync(file, "utf8"), "");
 });
 
 test("appendLine appends durable lines, 0600, and fsyncs the folder only on creation", () => {

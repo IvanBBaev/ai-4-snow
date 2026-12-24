@@ -16,9 +16,10 @@ export const CLI_MODULE = fileURLToPath(new URL("../../build/cli.js", import.met
 /** How long a person's command may take. */
 const LIMIT_MS = 60_000;
 
-/** The variables Node needs to start a process, and a coverage run's folder: none of the eval's, the CLI's or the agent's. */
-const KEPT = /^(PATH|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|NODE_V8_COVERAGE)$/i;
-export const personEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([key]) => KEPT.test(key)));
+/** The variables Node needs to start a process: none of the eval's, the CLI's or the agent's. */
+const KEPT = /^(PATH|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR)$/i;
+/** The environment of a process that its starter stops: it writes no coverage file (CHORE-015; `undefined`, as Node adds the variable where it is missing). */
+export const personEnv = (env = process.env) => ({ ...Object.fromEntries(Object.entries(env).filter(([key]) => KEPT.test(key))), NODE_V8_COVERAGE: undefined });
 
 /**
  * Runs `person.argv` (its stdin: `person.stdin`) as the person, with the task's mocks and the profiles of the workspace's CLI

@@ -209,8 +209,10 @@ coverage` in the log, CHORE-008). It is a failure like any other: the commit has
 - When every test passed and this is the only failure, run the gate once more, on a fresh SHA. A second such
   failure is not re-run: find the process that left the file.
 - A failure of a threshold, or of a source `loaded by no test`, is never re-run for this reason.
-- A test that ends a process which may already be exiting starts it without coverage: import
-  `test/support/no-child-coverage.mjs`, as every test file that runs the eval's drivers does.
+- A process that a test stops, or gives a time limit, writes no coverage file: the test starts it with
+  `uninstrumentedEnv()` (`test/support/timing.mjs`), and the eval's drivers start theirs so themselves. Under
+  coverage a test file that stops a process which writes one fails, with the place named
+  (`test/support/stopped-children.mjs`, CHORE-015).
 
 ## Test tiers
 
@@ -235,6 +237,7 @@ npm; run it through `npm test`.
 
 No test may reach the network: fake `fetch` (`test/support/fake-fetch.mjs`) or replay a fixture.
 Write temporary files with `test/support/tmp.mjs`, never into the user's real config folder.
+A child process that a test stops starts without coverage ([Missing coverage data](#missing-coverage-data)).
 
 ## Fixtures
 

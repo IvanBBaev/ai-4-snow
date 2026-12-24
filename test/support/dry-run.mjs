@@ -8,7 +8,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DRIVERS, runTask } from "../../eval/drivers/index.mjs";
 import { fakeAgentProblems, loadTasks } from "../../eval/run.mjs";
-import "./no-child-coverage.mjs";
 import { tempDir } from "./tmp.mjs";
 
 export const PARTS = 4;

@@ -22693,10 +22693,11 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      (`WATCH_REPORT_DEPENDENCIES`) instead of dropping it, in a new version, so a guard that itself
      runs in watch mode is refused and never reruns the guarded call when a watched file changes;
      the build hash the owner configures changes with the version.
-  4. `uninstrumented-env-helper`: `uninstrumentedEnv()` gives `NODE_V8_COVERAGE` the value
-     `undefined` instead of leaving the name out, since Node copies the variable into a child's
-     explicit environment that lacks the property, so the lock-stress and cold-start children run
-     uninstrumented under `npm run test:coverage`.
+  4. `uninstrumented-env-helper`: done by CHORE-015, nothing is left here. `uninstrumentedEnv()` gives
+     `NODE_V8_COVERAGE` the value `undefined` instead of leaving the name out, since Node copies the
+     variable into a child's explicit environment that lacks the property, so the lock-stress and
+     cold-start children run uninstrumented under coverage. `test/stopped-children.test.js` holds
+     criterion 4.
 - **Acceptance criteria:**
   1. A read whose input changes between the dry run and the run is refused before any request; the
      same read with an unchanged input runs.
@@ -22717,8 +22718,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   - `guard-watch-mode`: GUARD-SHIM drops `WATCH_REPORT_DEPENDENCIES` instead of refusing it, so a
     guard started in Node's watch mode reruns the guarded call when a watched file changes.
     Workaround: start the guard without watch mode; each rerun passes every check again anyway.
-  - `uninstrumented-env-helper`: under `npm run test:coverage` the lock-stress and cold-start
-    children still run instrumented. Workaround: none needed, as it changes test timing only.
+  - `uninstrumented-env-helper`: closed by CHORE-015. The lock-stress and cold-start children run
+    uninstrumented under coverage.
 
 ### FIX-177 — The analyzer's cost leftovers of B-259: a pattern's names read once, and the typo search once per name
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 3 ·

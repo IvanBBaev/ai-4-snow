@@ -552,7 +552,6 @@ the check refuses a launch with any other. In any letter case, these pass:
   `CommonProgramFiles(x86)`, `CommonProgramW6432`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`, `USERNAME`, `USERDOMAIN`,
   `COMPUTERNAME`, `LOGONSERVER` and the working folders of the drives (`=C:`);
 - the proxy and the certificates: `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`;
-- `NODE_V8_COVERAGE`, the folder of a coverage run;
 - of the logins and the providers only the harness's own: for `claude` the `ANTHROPIC_…` variables that Claude Code
   documents ([env-vars](https://code.claude.com/docs/en/env-vars), read at 2.1.348; an organisation's `ANTHROPIC_ADMIN_KEY`
   is none of them), `CLAUDE_CONFIG_DIR` and the `CLAUDE_CODE_…` variables of its OAuth login, its provider

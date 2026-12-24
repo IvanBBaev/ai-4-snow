@@ -332,6 +332,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
 
 - The analyzer ships as one module, `build/analyzer.js`, which loads faster than separate files; no verdict changes. The
   package no longer holds the files of `build/analyzer/` except `attempts.js` (FIX-160).
+- The analyzer judges a script with about 7 to 10 % fewer instructions, with the same verdicts: the passes that read the whole
+  script share one reading of its tree. Judging still costs about 1.8 to 2 times what it did on 2026-12-16, mostly for the
+  checks added since then (FIX-317).
 - A write-mode run's wrapper checks the never list a second time, on the instance, before the
   script's first line: the posted wrapper carries a copy of `src/never/never-v1.json` and the
   run's literal write targets (tables with their ops and fields, properties), and a match exits 3

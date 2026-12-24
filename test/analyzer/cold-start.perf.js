@@ -4,7 +4,8 @@
 // the script once. The time excludes
 // Node's own start-up. A busy machine (other test files run in parallel) only slows some
 // runs, so the best run is compared: at least MIN_RUNS, and more, up to MAX_RUNS, until one
-// is within the budget. Every timing is printed in the test output.
+// is within the budget. Every timing is printed in the test output, and the best and median of
+// judging and of loading on a line each (FIX-317): the budget holds their sum, so a growth of one shows there first.
 // The budgets scale by the runner's speed (OD-75, E15-Q5): a fixed workload, a fresh child that
 // loads the vendored parser and parses the same 1 000-line script, runs before each of the
 // analyzer's runs, and each keeps its best. The factor is the workload's best over its best on the
@@ -86,6 +87,13 @@ for (const [lines, baseMs] of [
         `reference ${fmt(COLD_REFERENCE.workloadBestMs)} ms (${COLD_REFERENCE.machine}, ${COLD_REFERENCE.date}); ` +
         `factor ${factor.toFixed(2)}; budget ${fmt(budget())} ms`,
     );
+    // Judging apart from loading (FIX-317), in ms and in the workload's best, so that runs on two machines compare.
+    const split = (part) => {
+      const times = runs.map((r) => r[part]).sort((a, b) => a - b);
+      return `best ${fmt(times[0])} ms, median ${fmt(times[times.length >> 1])} ms, ${(times[0] / best(workloads)).toFixed(1)} times the workload`;
+    };
+    t.diagnostic(`${lines} lines, judging: ${split("judge")}`);
+    t.diagnostic(`${lines} lines, loading: ${split("load")}`);
     t.diagnostic(`${lines} lines, ${script.length} bytes: ${runs.map((r) => `${fmt(r.total)} ms (load ${fmt(r.load)}, judge ${fmt(r.judge)})`).join("; ")}`);
     assert.ok(best(runs) < budget(), `best of ${runs.length}: ${fmt(best(runs))} ms, budget ${fmt(budget())} ms (factor ${factor.toFixed(2)})`);
   });

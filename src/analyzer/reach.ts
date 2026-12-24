@@ -35,7 +35,7 @@
 // merges a bounded number of parts, the answer is one walk over the edges, and the origins one walk back over them.
 
 import type { AnyNode, MemberExpression, Program } from "../../vendor/acorn/acorn.mjs";
-import { isFunction, isVariableName, unwrap, childrenOf } from "./ast.js";
+import { childrenOf, isFunction, isVariableName, treeNodes, unwrap } from "./ast.js";
 import { ELEMENT_CALLBACKS, FILLING_METHODS, READING_FUNCTIONS } from "./never-text.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 
@@ -277,25 +277,50 @@ type Context = {
   readonly thrown: number;
 };
 
+/** Edges sorted by one of their ends, in the order they were made: `v`'s are `ends[first[v]]` up to `ends[first[v + 1]]`. */
+interface Edges {
+  readonly first: Int32Array;
+  readonly ends: Int32Array;
+}
+
+function edgesBy(variables: number, by: ArrayLike<number>, other: ArrayLike<number>): Edges {
+  const first = new Int32Array(variables + 1);
+  for (let i = 0; i < by.length; i++) first[by[i]! + 1]!++;
+  for (let v = 0; v < variables; v++) first[v + 1]! += first[v]!;
+  const next = first.slice();
+  const ends = new Int32Array(by.length);
+  for (let i = 0; i < by.length; i++) ends[next[by[i]!]!++] = other[i]!;
+  return { first, ends };
+}
+
 export function programReach(options: ReachOptions): Reach {
   const { program, scopes, parents } = options;
   // The names inside a `with` statement's body: each may be a member of the statement's object.
   const withNames = new Set<AnyNode>();
   {
-    const left: Array<[AnyNode, boolean]> = [[program, false]];
-    while (left.length > 0) {
-      const [node, inside] = left.pop()!;
-      if (inside && node.type === "Identifier") withNames.add(node);
-      for (const child of childrenOf(node)) left.push([child.node, inside || (node.type === "WithStatement" && child.key === "body")]);
+    const { nodes, types, parents: above, keys } = treeNodes(program);
+    if (types.includes("WithStatement")) {
+      const within: boolean[] = [];
+      for (let at = 0; at < nodes.length; at++) {
+        const parent = above[at]!;
+        within.push(at > 0 && (within[parent]! || (types[parent] === "WithStatement" && keys[at] === "body")));
+        if (within[at] && types[at] === "Identifier") withNames.add(nodes[at]!);
+      }
     }
   }
-  const insideWith = (id: AnyNode): boolean => withNames.has(id);
+  const insideWith = (id: AnyNode): boolean => withNames.size > 0 && withNames.has(id);
 
   // Taint: one variable per value, an edge where a value reaches another; SOURCE reaches what a run-time read gives.
-  const succ: number[][] = [];
-  const variable = (): number => succ.push([]) - 1;
+  // The edges are two columns, sorted by an end where they are walked (FIX-317): a list for each variable is most of
+  // the memory of a long script's analysis.
+  let variables = 0;
+  const edgeFrom: number[] = [];
+  const edgeTo: number[] = [];
+  const variable = (): number => variables++;
   const flow = (from: number, to: number): void => {
-    if (from !== to) succ[from]!.push(to);
+    if (from === to) return;
+    edgeFrom.push(from);
+    edgeTo.push(to);
   };
   const SOURCE = variable();
   const sourced: boolean[] = [];
@@ -321,6 +346,8 @@ export function programReach(options: ReachOptions): Reach {
   const xt: number[] = [];
   const yt: number[] = [];
   const exposed: boolean[] = [];
+  const ofFunction = [rt, tt, xt, yt];
+  const ofClass = [contents, ret, self];
   const newClass = (): number => {
     const id = parent.length;
     parent.push(id);
@@ -406,9 +433,9 @@ export function programReach(options: ReachOptions): Reach {
       const r = find(exposing.pop()!);
       exposed[r] = true;
       source(ct[r]!);
-      for (const array of [rt, tt, xt, yt]) if (array[r]! >= 0) source(array[r]!);
+      for (const array of ofFunction) if (array[r]! >= 0) source(array[r]!);
       for (const v of pt[r] ?? []) if (v >= 0) source(v);
-      for (const array of [contents, ret, self]) if (array[r]! >= 0 && !exposed[find(array[r]!)]) exposing.push(array[r]!);
+      for (const array of ofClass) if (array[r]! >= 0 && !exposed[find(array[r]!)]) exposing.push(array[r]!);
       for (const k of slots[r] ?? []) if (k >= 0 && !exposed[find(k)]) exposing.push(k);
     }
   };
@@ -443,7 +470,7 @@ export function programReach(options: ReachOptions): Reach {
       if (rank[r] === rank[o]) rank[r]!++;
       flow(ct[r]!, ct[o]!);
       flow(ct[o]!, ct[r]!);
-      for (const array of [rt, tt, xt, yt]) mergeVar(array, r, o);
+      for (const array of ofFunction) mergeVar(array, r, o);
       const ptR = pt[r];
       const ptO = pt[o];
       if (ptO && !ptR) pt[r] = ptO;
@@ -458,7 +485,7 @@ export function programReach(options: ReachOptions): Reach {
             flow(b, a);
           }
         }
-      for (const array of [contents, ret, self]) mergeChild(array, r, o);
+      for (const array of ofClass) mergeChild(array, r, o);
       const slotsR = slots[r];
       const slotsO = slots[o];
       if (slotsO) {
@@ -472,7 +499,8 @@ export function programReach(options: ReachOptions): Reach {
             else unifying.push([a, b]);
           }
       }
-      if (exposed[r] || exposed[o]) expose(r);
+      // Two exposed classes have only exposed parts already.
+      if (exposed[r] !== exposed[o]) expose(r);
     }
   };
 
@@ -1129,62 +1157,62 @@ export function programReach(options: ReachOptions): Reach {
     }
   }
 
-  // The walk: each node once, with what is around it and the key its parent holds it under.
+  // The walk: each node once, what is around it read on the way down, what it gives on the way back.
   const TOP: Context = { fn: undefined, self: undefined, cls: undefined, thrown: variable() };
-  const stack: Array<{ node: AnyNode; context: Context; key: string; exit: boolean }> = [{ node: program, context: TOP, key: "", exit: false }];
-  while (stack.length > 0) {
-    const frame = stack.pop()!;
-    const { node, context, key } = frame;
-    if (frame.exit) {
-      exit(node, context, key);
-      continue;
+  {
+    const { nodes, types, parents: above, keys } = treeNodes(program);
+    /** What each node still open sees around it, and what its children see. */
+    const around: Context[] = [];
+    const inside: Context[] = [];
+    const open: number[] = [];
+    const leave = (): void => {
+      const at = open.pop()!;
+      exit(nodes[at]!, around.pop()!, keys[at]!);
+      inside.pop();
+    };
+    for (let at = 0; at < nodes.length; at++) {
+      const up = above[at]!;
+      while (open.length > 0 && open[open.length - 1] !== up) leave();
+      const node = nodes[at]!;
+      const context = up < 0 ? TOP : contextOf(node, nodes[up]!, keys[at]!, inside[inside.length - 1]!);
+      // A name or a literal has nothing below it.
+      if (types[at] === "Identifier" || types[at] === "Literal") {
+        exit(node, context, keys[at]!);
+        continue;
+      }
+      open.push(at);
+      around.push(context);
+      inside.push(enter(node, context));
     }
-    stack.push({ node, context, key, exit: true });
-    enter(node, context, (child, inner, childKey) => stack.push({ node: child, context: inner, key: childKey, exit: false }));
+    while (open.length > 0) leave();
   }
 
-  /** What a node's children see around them: a function's own `this`, returns and throws; a `catch`'s block's throws. */
-  function enter(node: AnyNode, context: Context, push: (child: AnyNode, inner: Context, key: string) => void): void {
+  /** What a node's children see around them: a function's own `this`, returns and throws. */
+  function enter(node: AnyNode, context: Context): Context {
     if (isFunction(node)) {
-      const inner: Context = {
+      const arrow = node.type === "ArrowFunctionExpression";
+      return {
         fn: node,
-        self: node.type === "ArrowFunctionExpression" ? context.self : { fn: node },
-        cls: node.type === "ArrowFunctionExpression" ? context.cls : (methodClass(node) ?? context.cls),
+        self: arrow ? context.self : { fn: node },
+        cls: arrow ? context.cls : (methodClass(node) ?? context.cls),
         thrown: xtOf(classOf(node)),
       };
-      for (const child of childrenOf(node)) push(child.node, inner, child.key);
-      return;
     }
-    if (node.type === "TryStatement") {
-      const caught = node.handler ? catchOf(node) : context.thrown;
-      if (node.handler) flow(caught, context.thrown);
-      push(node.block, { ...context, thrown: caught }, "block");
-      if (node.handler) push(node.handler, context, "handler");
-      if (node.finalizer) push(node.finalizer, context, "finalizer");
-      return;
-    }
-    if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
-      for (const child of childrenOf(node)) {
-        if (child.key !== "body") {
-          push(child.node, context, child.key);
-          continue;
-        }
-        for (const member of node.body.body) {
-          const isStatic = "static" in member && member.static === true;
-          const inner: Context = {
-            ...context,
-            cls: { node, static: isStatic },
-            self:
-              member.type === "PropertyDefinition" || member.type === "StaticBlock"
-                ? { cls: node, static: isStatic || member.type === "StaticBlock" }
-                : context.self,
-          };
-          push(member, inner, "body");
-        }
-      }
-      return;
-    }
-    for (const child of childrenOf(node)) push(child.node, context, child.key);
+    if (node.type === "TryStatement" && node.handler) flow(catchOf(node), context.thrown);
+    return context;
+  }
+  /** What one child sees where its siblings see something else: a `catch`'s block its throws, a class's member its `this`. */
+  function contextOf(node: AnyNode, parent: AnyNode, key: string, context: Context): Context {
+    if (parent.type === "TryStatement") return key === "block" && parent.handler ? { ...context, thrown: catchOf(parent) } : context;
+    if (parent.type !== "ClassBody") return context;
+    const isStatic = "static" in node && node.static === true;
+    const cls = parents.get(parent)!;
+    const field = node.type === "PropertyDefinition" || node.type === "StaticBlock";
+    return {
+      ...context,
+      cls: { node: cls, static: isStatic },
+      self: field ? { cls, static: isStatic || node.type === "StaticBlock" } : context.self,
+    };
   }
   /** The class a method is written in (for `super`), with whether it is static. */
   function methodClass(fn: AnyNode): { node: AnyNode; static: boolean } | undefined {
@@ -1594,16 +1622,18 @@ export function programReach(options: ReachOptions): Reach {
     for (let j = 0; j <= REST; j++) source(ptOf(f, j));
     source(ttOf(f));
   }
-  const reached = new Uint8Array(succ.length);
+  const onward = edgesBy(variables, edgeFrom, edgeTo);
+  const reached = new Uint8Array(variables);
   const queue: number[] = [SOURCE];
   reached[SOURCE] = 1;
   while (queue.length > 0) {
     const from = queue.pop()!;
-    for (const to of succ[from]!)
-      if (!reached[to]) {
-        reached[to] = 1;
-        queue.push(to);
-      }
+    for (let at = onward.first[from]!; at < onward.first[from + 1]!; at++) {
+      const to = onward.ends[at]!;
+      if (reached[to]) continue;
+      reached[to] = 1;
+      queue.push(to);
+    }
   }
   const classes = parent.length;
   /** A variable the walk made, by whether a run-time value reaches it; one it never made (a node it did not read) may be any. */
@@ -1645,39 +1675,40 @@ export function programReach(options: ReachOptions): Reach {
   // reader reads by themselves whose variables flow to it through others, by one walk of the edges back from it. The
   // variables that reach one another (a cycle) share their origins, read once (Tarjan's components), so the answers
   // for all variables cost one walk over the edges, each set at most MAX_ORIGINS long.
-  let pred: number[][] | undefined;
+  let back: Edges | undefined;
   let producerOf: Map<number, AnyNode> | undefined;
   const originMemo = new Map<number, readonly AnyNode[] | null>();
   const originsOfVar = (start: number): readonly AnyNode[] | null => {
     const memo = originMemo.get(start);
     if (memo !== undefined) return memo;
-    if (!pred || !producerOf) {
-      pred = succ.map(() => []);
-      succ.forEach((to, from) => {
-        for (const v of to) pred![v]!.push(from);
-      });
+    if (!back || !producerOf) {
+      // Sorted by their start first, so that each variable's edges back are in the order of their starts.
+      const starts = new Int32Array(edgeFrom.length);
+      for (let v = 0; v < variables; v++) starts.fill(v, onward.first[v]!, onward.first[v + 1]!);
+      back = edgesBy(variables, onward.ends, starts);
       producerOf = new Map();
       for (const [node, v] of nodeVar) if (PRODUCERS.has(node.type)) producerOf.set(v, node);
     }
-    const into = (v: number): readonly number[] => (v === SOURCE || producerOf!.has(v) ? [] : pred![v]!);
+    const { first, ends } = back;
+    /** Whether the walk goes back over a variable's edges. */
+    const passes = (v: number): boolean => v !== SOURCE && !producerOf!.has(v);
     const index = new Map<number, number>();
     const low = new Map<number, number>();
     const open: number[] = [];
     const onOpen = new Set<number>();
-    const frames: Array<{ v: number; next: number }> = [];
+    const frames: Array<{ v: number; next: number; end: number }> = [];
     const enter = (v: number): void => {
       index.set(v, index.size);
       low.set(v, index.get(v)!);
       open.push(v);
       onOpen.add(v);
-      frames.push({ v, next: 0 });
+      frames.push({ v, next: first[v]!, end: passes(v) ? first[v + 1]! : first[v]! });
     };
     enter(start);
     while (frames.length > 0) {
       const frame = frames[frames.length - 1]!;
-      const edges = into(frame.v);
-      if (frame.next < edges.length) {
-        const w = edges[frame.next++]!;
+      if (frame.next < frame.end) {
+        const w = ends[frame.next++]!;
         if (originMemo.has(w)) continue;
         if (!index.has(w)) enter(w);
         else if (onOpen.has(w)) low.set(frame.v, Math.min(low.get(frame.v)!, index.get(w)!));
@@ -1700,8 +1731,9 @@ export function programReach(options: ReachOptions): Reach {
       for (const w of members) {
         const node = producerOf!.get(w);
         if (node !== undefined) found.add(node);
-        for (const p of into(w)) {
-          if (many) break;
+        if (!passes(w)) continue;
+        for (let at = first[w]!; at < first[w + 1]! && !many; at++) {
+          const p = ends[at]!;
           if (members.has(p)) continue;
           const theirs = originMemo.get(p);
           if (theirs === null) many = true;
@@ -1715,7 +1747,7 @@ export function programReach(options: ReachOptions): Reach {
     return originMemo.get(start)!;
   };
   const originsOf = (v: number | undefined, self: AnyNode | undefined): readonly AnyNode[] | undefined => {
-    if (v === undefined || v < 0 || v >= succ.length) return [];
+    if (v === undefined || v < 0 || v >= variables) return [];
     // The edges back, made once. A value read by itself (a call's, an operator's) has none: what reaches it are its
     // inputs, which a call of code the analyzer does not see gives no text of the script's.
     originsOfVar(SOURCE);

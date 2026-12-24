@@ -2439,11 +2439,14 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
               return texts.some(hasKeyword) ? [{ start: root.start, end: root.end, texts }] : [];
             })
           : [];
-        // The words of the whole script count as each value's script's own: what it spells, comments too.
-        const words = new Set([...programWords(ctx), ...(source ? textWords(source.text) : [])]);
+        let words: Set<string> | undefined;
         return (judge = queryBodyJudge({
           ...(source ? { script: aroundText(source.text, spans) } : {}),
-          words,
+          // The words of the whole script count as each value's script's own: what it spells, comments too. Read for the
+          // first value's script the judge reads, as most scripts have none (FIX-317).
+          get words() {
+            return (words ??= new Set([...programWords(ctx), ...(source ? textWords(source.text) : [])]));
+          },
           // Refused whatever its line: none known is line 1.
           ...(continued ? { continued: source?.positionAt(continued.start).line ?? continued.loc?.start.line ?? 1 } : {}),
           ...(config.files ? { files: config.files } : {}),

@@ -17,7 +17,7 @@
 // work is linear in the script, whatever the order of the writes, and no step recurses.
 
 import type { AnyNode, MemberExpression } from "../../vendor/acorn/acorn.mjs";
-import { childrenOf, isFunction } from "./ast.js";
+import { isFunction, treeNodes } from "./ast.js";
 import type { Binding, ScopeAnalysis } from "./scope.js";
 
 export interface GlobalAliases {
@@ -87,16 +87,18 @@ export function globalAliases(
   /** The `this` expressions outside every function and class: the global object itself. */
   const topLevelThis = new Set<AnyNode>();
   const properties: PropertyWrite[] = [];
-  const nodes: Array<{ node: AnyNode; own: boolean }> = [{ node: program, own: true }];
-  for (let next = nodes.pop(); next; next = nodes.pop()) {
-    const { node, own } = next;
+  const { nodes, parents } = treeNodes(program);
+  /** For each node, whether its children stand outside every function and class: a parent comes before its children. */
+  const outside: boolean[] = [];
+  for (let at = 0; at < nodes.length; at++) {
+    const node = nodes[at]!;
+    const own = at === 0 || outside[parents[at]!]!;
     if (node.type === "ThisExpression" && own) topLevelThis.add(node);
     if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression" && KEEPS_VALUE.test(node.operator)) {
       const name = memberName(node.left);
       if (name !== undefined) properties.push({ object: node.left.object, name, value: node.right });
     }
-    const inner = own && !(isFunction(node) && node.type !== "ArrowFunctionExpression") && node.type !== "ClassBody";
-    for (const child of childrenOf(node)) nodes.push({ node: child.node, own: inner });
+    outside.push(own && !(isFunction(node) && node.type !== "ArrowFunctionExpression") && node.type !== "ClassBody");
   }
 
   /** `this` at the top level, or an undeclared `global` or `globalThis`. */

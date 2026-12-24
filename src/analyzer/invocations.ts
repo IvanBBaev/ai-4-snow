@@ -12,7 +12,7 @@
 
 import type { AnyNode, CallExpression, Identifier, MemberExpression } from "../../vendor/acorn/acorn.mjs";
 import { serverGlobal, stripGlobal } from "./api.js";
-import { childrenOf, isCalled, isFunction, isVariableName, parentMap, staticPropertyName, unwrap, valueFlow, type CallNode } from "./ast.js";
+import { childrenOf, isCalled, isFunction, isVariableName, parentMap, staticPropertyName, treeNodes, unwrap, valueFlow, type CallNode } from "./ast.js";
 import { paramsTrust } from "./params-trust.js";
 import { isScriptFunction, type Binding, type Definition, type ScopeAnalysis } from "./scope.js";
 import { aliasedGlobalName, globalName, isUntyped, type Values, type ValueSet } from "./values.js";
@@ -212,6 +212,29 @@ const MEMBER_WRITERS: ReadonlySet<string> = new Set([
 /** The names of the global object. */
 const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["global", "globalThis"]);
 
+/** The nodes {@link scriptWrites} reads: a case for each and no case for another, which the compiler checks. */
+const WRITE_NODES = [
+  "WithStatement",
+  "AssignmentExpression",
+  "UpdateExpression",
+  "UnaryExpression",
+  "ForInStatement",
+  "ForOfStatement",
+  "ArrayPattern",
+  "ObjectPattern",
+  "AssignmentPattern",
+  "RestElement",
+  "Property",
+  "Literal",
+  "TemplateLiteral",
+  "ThisExpression",
+  "Identifier",
+  "MemberExpression",
+  "CallExpression",
+] as const;
+type WriteNode = Extract<AnyNode, { type: (typeof WRITE_NODES)[number] }>;
+const WRITE_TYPES: ReadonlySet<string> = new Set(WRITE_NODES);
+
 const writesOf = new WeakMap<ScopeAnalysis, ScriptWrites>();
 
 /** What the script may write beyond its variables' own definitions (FIX-285), read once for each script. */
@@ -250,9 +273,12 @@ export function scriptWrites(ctx: InvocationContext): ScriptWrites {
   /** The global object used otherwise than for a member of it. */
   const handed = (node: AnyNode, parent: AnyNode | undefined): boolean => !(parent?.type === "MemberExpression" && parent.object === node);
   const root = scopes.program.node;
-  const stack: Array<{ node: AnyNode; parent: AnyNode | undefined; key: string }> = root ? [{ node: root, parent: undefined, key: "" }] : [];
-  while (stack.length > 0) {
-    const { node, parent, key } = stack.pop()!;
+  const tree = root ? treeNodes(root) : undefined;
+  for (let at = 0; tree && at < tree.nodes.length; at++) {
+    if (!WRITE_TYPES.has(tree.types[at]!)) continue;
+    const node = tree.nodes[at] as WriteNode;
+    const parent = tree.nodes[tree.parents[at]!];
+    const key = tree.keys[at]!;
     switch (node.type) {
       case "WithStatement":
         writes.withs = true;
@@ -324,8 +350,9 @@ export function scriptWrites(ctx: InvocationContext): ScriptWrites {
         if (method === "__defineGetter__" || method === "__defineSetter__") writes.writers = true;
         break;
       }
+      default:
+        node satisfies never;
     }
-    for (const child of childrenOf(node)) stack.push({ node: child.node, parent: node, key: child.key });
   }
   writesOf.set(scopes, writes);
   return writes;
@@ -520,9 +547,9 @@ export function scriptCalls(ctx: InvocationContext): ScriptCalls {
     }
   };
   const root = ctx.scopes.program.node;
-  const stack: AnyNode[] = root ? [root] : [];
-  while (stack.length > 0 && !calls.any) {
-    const node = stack.pop()!;
+  const nodes = root ? treeNodes(root).nodes : [];
+  for (let at = 0; at < nodes.length && !calls.any; at++) {
+    const node = nodes[at]!;
     if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression") {
       const callee = unwrap(node.type === "CallExpression" ? node.callee : node.tag);
       if (callee.type === "MemberExpression") {
@@ -535,7 +562,6 @@ export function scriptCalls(ctx: InvocationContext): ScriptCalls {
       }
       if (node.type === "CallExpression" && mayBeReflectApply(callee, ctx)) member(argumentAt(node.arguments, 0), 0);
     }
-    for (const child of childrenOf(node)) stack.push(child.node);
   }
   callsOf.set(ctx.scopes, calls);
   return calls;
@@ -720,16 +746,13 @@ export function recordStores(ctx: InvocationContext): RecordStores {
     else names.add(name);
   };
   const root = ctx.scopes.program.node;
-  const stack: AnyNode[] = root ? [root] : [];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
+  for (const node of root ? treeNodes(root).nodes : []) {
     if (node.type === "AssignmentExpression") {
       if (node.left.type === "MemberExpression") store(node.left, node.operator === "=" || LOGICAL.has(node.operator) ? node.right : undefined);
       else for (const target of patternMembers(node.left)) store(target, undefined);
     } else if (node.type === "ForInStatement" || node.type === "ForOfStatement") {
       for (const target of patternMembers(node.left)) store(target, undefined);
     }
-    for (const child of childrenOf(node)) stack.push(child.node);
   }
   storesOf.set(ctx.scopes, stores);
   return stores;

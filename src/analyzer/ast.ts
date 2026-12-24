@@ -104,28 +104,55 @@ export function childrenOf(node: AnyNode): readonly Child[] {
   return children;
 }
 
-const parentMaps = new WeakMap<AnyNode, ReadonlyMap<AnyNode, AnyNode>>();
+/**
+ * Every node of a tree in one fixed order, each parent before its children (a stack's: the last child first), as
+ * columns: the node, its type, where its parent stands in the list (-1 for the root) and the key that holds it there.
+ */
+export interface TreeNodes {
+  readonly nodes: readonly AnyNode[];
+  readonly types: readonly NodeType[];
+  readonly parents: readonly number[];
+  readonly keys: readonly string[];
+}
+
+interface Tree extends TreeNodes {
+  readonly parentOf: ReadonlyMap<AnyNode, AnyNode>;
+}
+
+const trees = new WeakMap<AnyNode, Tree>();
+
+/** One pass over each tree, made the first time a rule asks and shared by the passes that read every node once (FIX-138, FIX-317). */
+function treeOf(root: AnyNode): Tree {
+  const known = trees.get(root);
+  if (known) return known;
+  const parentOf = new Map<AnyNode, AnyNode>();
+  const tree = { nodes: [] as AnyNode[], types: [] as NodeType[], parents: [] as number[], keys: [] as string[], parentOf };
+  const [nodes, parents, keys]: [AnyNode[], number[], string[]] = [[root], [-1], [""]];
+  while (nodes.length > 0) {
+    const node = nodes.pop()!;
+    const at = tree.nodes.push(node) - 1;
+    tree.types.push(node.type);
+    tree.parents.push(parents.pop()!);
+    tree.keys.push(keys.pop()!);
+    for (const child of childrenOf(node)) {
+      parentOf.set(child.node, node);
+      nodes.push(child.node);
+      parents.push(at);
+      keys.push(child.key);
+    }
+  }
+  trees.set(root, tree);
+  return tree;
+}
+
+/** The nodes of the tree below `root`, itself first. */
+export const treeNodes = (root: AnyNode): TreeNodes => treeOf(root);
 
 /**
  * The node each node below `root` is a child of. One map per tree, built the first time a rule
  * asks, so the rules that go up from a node share one pass over the tree (FIX-138).
  */
-export function parentMap(root: AnyNode): ReadonlyMap<AnyNode, AnyNode> {
-  let parents = parentMaps.get(root);
-  if (!parents) {
-    const map = new Map<AnyNode, AnyNode>();
-    const stack: AnyNode[] = [root];
-    while (stack.length > 0) {
-      const node = stack.pop()!;
-      for (const child of childrenOf(node)) {
-        map.set(child.node, node);
-        stack.push(child.node);
-      }
-    }
-    parentMaps.set(root, (parents = map));
-  }
-  return parents;
-}
+export const parentMap = (root: AnyNode): ReadonlyMap<AnyNode, AnyNode> => treeOf(root).parentOf;
 
 /** True when an identifier in this position names a variable (not a property key or label). */
 export function isVariableName(parent: AnyNode | undefined, key: string): boolean {

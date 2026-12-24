@@ -14,7 +14,7 @@
 
 import type { AnyNode, CallExpression, MemberExpression, NewExpression } from "../../vendor/acorn/acorn.mjs";
 import { normalizeNeverName } from "../never/index.js";
-import { childrenOf, isVariableName, staticPropertyName, type CallNode } from "./ast.js";
+import { isVariableName, staticPropertyName, treeNodes, type CallNode } from "./ast.js";
 import { argumentsFrom, memberNameOf, methodRuns, type Argument, type MethodRun } from "./invocations.js";
 import type { ScopeAnalysis } from "./scope.js";
 import type { EsLevel } from "./types.js";
@@ -887,16 +887,17 @@ function scriptWordsOf(program: AnyNode, values: Values): ReadonlySet<string> {
   const add = (text: string): void => {
     for (const word of text.match(WORDS) ?? []) found.add(word);
   };
-  // Each node with whether it is an operand of a `+` (then its chain is read from the outermost one).
-  const stack: Array<[AnyNode, boolean]> = [[program, false]];
-  while (stack.length > 0) {
-    const [node, operand] = stack.pop()!;
+  const { nodes, parents } = treeNodes(program);
+  // For each node, whether its children are operands of a `+` (then its chain is read from the outermost one).
+  const chains: boolean[] = [];
+  for (let at = 0; at < nodes.length; at++) {
+    const node = nodes[at]!;
+    const operand = at > 0 && chains[parents[at]!]!;
     if (node.type === "Identifier") found.add(node.name);
     else if (node.type === "Literal" && typeof node.value === "string") add(node.value);
     else if (node.type === "TemplateElement") add(node.value.cooked ?? node.value.raw);
     if (!operand && (isConcat(node) || node.type === "TemplateLiteral")) for (const run of knownRuns(node, values)) add(run);
-    const inChain = isConcat(node) || (operand && node.type === "ParenthesizedExpression");
-    for (const child of childrenOf(node)) stack.push([child.node, inChain]);
+    chains.push(isConcat(node) || (operand && node.type === "ParenthesizedExpression"));
   }
   return found;
 }
@@ -918,15 +919,16 @@ export function namesAsCode(ctx: EffectContext, name: string): boolean {
 
 function scriptNamesOf(program: AnyNode, values: Values): ReadonlySet<string> {
   const found = new Set<string>();
-  // Each node with whether it is an operand of a `+` (then its chain is read from the outermost one).
-  const stack: Array<[AnyNode, boolean]> = [[program, false]];
-  while (stack.length > 0) {
-    const [node, operand] = stack.pop()!;
+  const { nodes, parents } = treeNodes(program);
+  // For each node, whether its children are operands of a `+` (then its chain is read from the outermost one).
+  const chains: boolean[] = [];
+  for (let at = 0; at < nodes.length; at++) {
+    const node = nodes[at]!;
+    const operand = at > 0 && chains[parents[at]!]!;
     if (node.type === "Identifier") found.add(node.name);
     else if (node.type === "Literal" && typeof node.value === "string" && !operand) found.add(node.value);
     if (!operand && (isConcat(node) || node.type === "TemplateLiteral")) for (const run of knownRuns(node, values)) found.add(run);
-    const inChain = isConcat(node) || (operand && node.type === "ParenthesizedExpression");
-    for (const child of childrenOf(node)) stack.push([child.node, inChain]);
+    chains.push(isConcat(node) || (operand && node.type === "ParenthesizedExpression"));
   }
   return found;
 }

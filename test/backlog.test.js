@@ -463,7 +463,7 @@ test("check refuses a done SHA that HEAD's history lacks and names HEAD's work c
   assert.equal(git(shallow, "rev-parse", "--is-shallow-repository"), "true");
   const notes = [];
   assert.deepEqual(checkRepository(shallow, { notes }), []);
-  assert.deepEqual(notes, ["done SHAs not checked: a shallow clone holds only part of HEAD's history (CI's check job fetches every commit)"]);
+  assert.deepEqual(notes, ["done SHAs not checked: a shallow clone holds only part of HEAD's history (CI's coverage shards fetch every commit)"]);
   const skipped = await runScript(shallow, ["check"]);
   assert.equal(skipped.code, 0, skipped.output);
   assert.match(skipped.output, /^done SHAs not checked: a shallow clone/m);

@@ -2,7 +2,7 @@
   "$comment": [
     "The path lists of CI's plan (B-128, scripts/ci-tier.mjs), matched against the paths a push changes.",
     "Globs: ** spans folders (a leading **/ also matches none), * and ? stay inside one name. Each list has one meaning:",
-    "docs: documentation. A push whose every changed path is on it, and on no notDocs glob, runs the docs tier (the check leg only).",
+    "docs: documentation. A push whose every changed path is on it, and on no notDocs glob, runs the docs tier (the static checks and the coverage run only).",
     "notDocs: never documentation, Markdown or not: the skill, the sources (the recipes and help texts live there) and the schemas.",
     "platform: code and files whose behaviour depends on the OS, the file system or the Node build, the test support and CI itself;",
     "a change adds the Windows floor leg and macOS. Every src/**/*.ts that names process.platform, win32, icacls, symlink, chmod,",
@@ -35,6 +35,7 @@
     "test/support/**",
     ".github/workflows/**",
     "scripts/ci-*.mjs",
+    "scripts/test-file-times.mjs",
     "scripts/ci-paths.json",
     "scripts/pack-smoke*",
     "scripts/bundle-analyzer.mjs",

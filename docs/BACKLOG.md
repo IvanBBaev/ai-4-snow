@@ -27411,6 +27411,31 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   gives 3; one at or under the reference gives 1; Windows CI has at least 2; the next nightly's cold-start test prints its factors.
 - **Tests to add:** those values in `cold-calibration.test.js`.
 
+### CHORE-018 — The gate's time in shards is measured over 20 runs, and the split jobs' limits come down
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** CHORE-016 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-79 (E19-Q8); CHORE-016's third acceptance criterion and its step 7, which need 20 gates on CI after it
+  lands. Until then the split jobs keep the whole runs' limits.
+- **Files:** `.github/workflows/ci.yml` (the `timeout-minutes` and their comments), `test/repo-hygiene.test.js` (the pins),
+  `scripts/ci-shards.mjs` and `test/ci-tier.test.js` if the shards go down to two, CONTRIBUTING.md.
+- **What to do:**
+  1. Take the first 20 gates of the `branch` tier that ran to their end with CHORE-016 in them, and the last 20 without it.
+     For each: the time from the run's creation to the end of `gate`, queue time included. For each job of the 20 new ones:
+     its queue time and its running time. A cancelled run is not counted, but one that a limit cancelled is named.
+     The run ids and the numbers go into the Outcome.
+  2. Compare the two medians. If the new one is not shorter, the coverage run goes into two shards (`COVERAGE_SHARDS`),
+     and a shard's limit in step 3 comes from 20 gates with two.
+  3. Bring down the limits of `check` (50 minutes), of a coverage shard (50) and of a Windows (50) and a Linux (35) test
+     shard. Each is at least one and a half times the longest of its 20 running times, rounded up to 5 minutes, and never
+     above today's. `check` also runs `test:perf` on the `full` tier, so its limit comes from the longest time of either tier,
+     with at least three `full` runs in it. `coverage-merge` keeps its 15 unless its own times ask for another.
+  4. The `full` tier's Windows and Linux legs run the whole of `npm run check` in the same `test` job, so they keep 50 and
+     35: the lower limits are for `test:shard` only. The macOS limits and the nightly's stay.
+- **Acceptance criteria:** the Outcome has both medians and each job's longest time, with the run ids; the median is
+  shorter than before, or the shards are two; the pins check each new limit, and that a whole leg keeps its own.
+- **Tests to add:** none beyond the changed pins.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

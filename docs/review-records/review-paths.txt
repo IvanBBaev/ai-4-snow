@@ -84,6 +84,9 @@ scripts/review-gate.mjs                                                security
 .github/workflows/**                                                   security
 scripts/ci-tier.mjs                                                    security
 scripts/ci-audit.mjs                                                   security
+# CI's shards: which test files each one runs, which reports the merge takes, and the reporter that says
+# which files ran (CHORE-016)
+scripts/{ci-shards,test-file-times}.mjs                                security
 test/repo-hygiene.test.js                                              security
 test/review-gate.test.js                                               security
 
@@ -106,7 +109,7 @@ src/knowledge/incremental.ts                                           contract
 test/golden/**                                                         contract
 skills/**                                                              contract
 scripts/coverage-floors.json                                           contract
-scripts/coverage{.mjs,-lines.mjs,-ratchet.mjs}                         contract
+scripts/coverage{.mjs,-lines.mjs,-ratchet.mjs,-replay.mjs}             contract
 # Every generator of a posted script: the wrapper (src/protocol.ts) and discover's scripts
 # (src/knowledge/extract.ts) are above; the read of a run's rollback handles, with the
 # retention it assumes for a property the instance does not set (B-028), and the prelude's slots (B-279)

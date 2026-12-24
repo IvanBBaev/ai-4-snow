@@ -722,6 +722,8 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     ".github/workflows/nightly.yml",
     "scripts/ci-tier.mjs",
     "scripts/ci-audit.mjs",
+    "scripts/ci-shards.mjs",
+    "scripts/test-file-times.mjs",
     "test/repo-hygiene.test.js",
     "test/review-gate.test.js",
   ];
@@ -737,6 +739,7 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     "src/horizon-defaults.json",
     "test/golden/instance.js",
     "scripts/coverage-floors.json",
+    "scripts/coverage-replay.mjs",
   ];
   for (const file of security) assert.equal(classOf(file), "security", file);
   for (const file of contract) assert.equal(classOf(file), "contract", file);

@@ -10,19 +10,19 @@
 // cannot be read: the merge base, so more testing, never less. An empty diff is `docs`.
 //
 // The tiers, with the globs of scripts/ci-paths.json:
-//   docs    every changed path is documentation: only the `check` job (static checks and coverage
-//           on Linux with the floor Node version)
+//   docs    every changed path is documentation: only the static checks (`check`) and the coverage run
+//           (`coverage` in shards and `coverage-merge`), on Linux with the floor Node version
 //   branch  anything else: also the unit tests on Linux 26.x and Windows 24.x. A platform path adds
 //           Windows on the floor, and macOS 24.x while BRANCH_MACOS holds (OD-71 turned it off, and
 //           only a new decision entry turns it back on: OD-73, E13-Q1); a packaging path adds the
-//           pack smoke on Linux and Windows.
+//           pack smoke on Linux and Windows. A Windows or Linux leg runs as two shards (CHORE-016).
 //   full    a dispatch only: every OS with every Node version running `npm run check` (with the
 //           perf tests), and every pack smoke
 // On main (ci.yml plans there only when the audit found no green gate) the tier is at least branch,
 // and a dispatched tier only ever raises the tier the paths need.
 //
 //   node scripts/ci-tier.mjs plan [--tier auto|branch|full]   the plan as JSON; $GITHUB_OUTPUT
-//                                    gets tier, platform, packaging, floor, test and pack
+//                                    gets tier, platform, packaging, floor, coverage, test and pack
 //   node scripts/ci-tier.mjs gate    the verdict on NEEDS (toJSON(needs)): exit 0 or 1
 //
 // GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_BASE_REF and GITHUB_REPOSITORY describe the run; CI_TIER is
@@ -34,6 +34,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { appendSummary, findGate, oneLine, parseRepository, setOutput, UsageError } from "./ci-audit.mjs";
+import { COVERAGE_SHARDS, TEST_SHARDS } from "./ci-shards.mjs";
 
 /** The declared Node floor (package.json engines, src/node-guard.ts MIN_NODE; OD-25): its one place in ci.yml's plan. */
 export const FLOOR = "22.13.0";
@@ -44,7 +45,7 @@ export const TIERS = ["docs", "branch", "full"];
 export const DISPATCH_TIERS = ["auto", "branch", "full"];
 /** The shells of the pack smoke on each OS (scripts/pack-smoke.mjs). */
 export const SHELLS = { "ubuntu-latest": "bash,pwsh", "windows-latest": "bash,pwsh,powershell,cmd", "macos-latest": "bash,zsh,pwsh" };
-/** The `check` job's leg: static checks and coverage once, on every tier. */
+/** The leg of the `check` and `coverage` jobs: static checks and the coverage run once, on every tier. */
 export const CHECK_LEG = { os: "ubuntu-latest", node: FLOOR };
 const BRANCH_LEGS = [
   { os: "ubuntu-latest", node: "26.x" },
@@ -65,6 +66,8 @@ const PACK_OSES = ["ubuntu-latest", "windows-latest"];
 export const MAX_ANCESTORS = 50;
 /** The jobs whose matrix the plan sets, and the plan output that holds it: an empty one is skipped, and the gate accepts that. */
 export const PLANNED = { test: "test", "pack-smoke": "pack" };
+/** Every job the gate sums up. One that `needs` does not name was not waited for, so the gate fails (CHORE-016). */
+export const GATED = ["check", "coverage", "coverage-merge", "test", "pack-smoke", "review"];
 
 /**
  * A glob of ci-paths.json as a regular expression over a slash-separated path: `**` spans folders
@@ -110,7 +113,17 @@ export function classify(paths, lists) {
   };
 }
 
-/** The matrices (GitHub `include` lists) of the `test` and `pack-smoke` jobs; `check` runs on every tier. */
+/** `total` shards as the numbers of a matrix leg; `index` names a coverage shard's artifact. */
+const shards = (total) => Array.from({ length: total }, (_, i) => ({ index: i + 1, shard: `${i + 1}/${total}` }));
+
+/** The matrix of the `coverage` job, the same on every tier: scripts/coverage.mjs merge asks for a report of each. */
+export const coverageLegs = () => shards(COVERAGE_SHARDS);
+
+/** A leg of the unit tests: in shards on Linux and Windows, whole on macOS. */
+const unitLegs = (leg) =>
+  leg.os === "macos-latest" ? [{ ...leg, script: "test:unit" }] : shards(TEST_SHARDS).map(({ shard }) => ({ ...leg, script: "test:shard", shard }));
+
+/** The matrices (GitHub `include` lists) of the `test` and `pack-smoke` jobs; `check` and `coverage` run on every tier. */
 export function legs({ tier, platform = false, packaging = false, macos = BRANCH_MACOS }) {
   const pack = (oses) => oses.map((os) => ({ os, shells: SHELLS[os] }));
   if (tier === "full") {
@@ -120,7 +133,7 @@ export function legs({ tier, platform = false, packaging = false, macos = BRANCH
   if (tier === "docs") return { test: [], pack: [] };
   const platformLegs = PLATFORM_LEGS.filter((leg) => macos || leg.os !== "macos-latest");
   return {
-    test: [...BRANCH_LEGS, ...(platform ? platformLegs : [])].map((leg) => ({ ...leg, script: "test:unit" })),
+    test: [...BRANCH_LEGS, ...(platform ? platformLegs : [])].flatMap(unitLegs),
     pack: packaging ? pack(PACK_OSES) : [],
   };
 }
@@ -221,24 +234,36 @@ export async function plan({
     tier === "full"
       ? "every OS with every Node version, every pack smoke"
       : tier === "docs"
-        ? "the check leg only"
+        ? "the static checks and the coverage run only"
         : `platform legs: ${flag(platform, found.platform)}; pack smoke: ${flag(packaging, found.packaging)}`;
   const summary = `CI tier ${tier} (${why}); base ${base ? base.slice(0, 12) : "none"}, ${reason}; ${paths.length} changed path(s); ${runs}.`;
-  return { tier, platform, packaging, floor: FLOOR, ...legs({ tier, platform, packaging }), base, reason, paths: paths.length, summary };
+  return {
+    tier,
+    platform,
+    packaging,
+    floor: FLOOR,
+    coverage: coverageLegs(),
+    ...legs({ tier, platform, packaging }),
+    base,
+    reason,
+    paths: paths.length,
+    summary,
+  };
 }
 
 /**
  * The gate's verdict on `toJSON(needs)`: it passes only if `plan` passed and every other job
  * passed, or was skipped because the plan left it out (its matrix empty). A job skipped for any
- * other reason (its dependency failed, the plan wanted it) fails the gate.
+ * other reason (its dependency failed, the plan wanted it) fails the gate, and so does a job of
+ * GATED that `needs` does not name.
  */
 export function gateVerdict(needs) {
   const plan = needs?.plan;
   let pass = plan?.result === "success";
   const rows = [`plan: ${plan?.result ?? "missing"}`];
-  for (const [job, need] of Object.entries(needs ?? {})) {
+  for (const job of new Set([...GATED, ...Object.keys(needs ?? {})])) {
     if (job === "plan") continue;
-    const result = need?.result ?? "missing";
+    const result = needs?.[job]?.result ?? "missing";
     const leftOut = plan?.result === "success" && Object.hasOwn(PLANNED, job) && plan.outputs?.[PLANNED[job]] === "[]";
     if (result === "success") rows.push(`${job}: success`);
     else if (result === "skipped" && leftOut) rows.push(`${job}: skipped, left out by the plan`);
@@ -266,6 +291,7 @@ export async function main(
       print(out, JSON.stringify(result, null, 2));
       for (const [key, value] of Object.entries({ tier: result.tier, platform: result.platform, packaging: result.packaging, floor: result.floor }))
         setOutput(env, key, String(value));
+      setOutput(env, "coverage", JSON.stringify(result.coverage));
       setOutput(env, "test", JSON.stringify(result.test));
       setOutput(env, "pack", JSON.stringify(result.pack));
       appendSummary(env, result.summary);

@@ -11,7 +11,9 @@ import {
   FLOOR,
   NODES,
   OSES,
+  GATED,
   classify,
+  coverageLegs,
   gateVerdict,
   legs,
   loadLists,
@@ -19,6 +21,7 @@ import {
   plan,
   selectBase,
 } from "../scripts/ci-tier.mjs";
+import { COVERAGE_SHARDS, TEST_SHARDS, parseShard } from "../scripts/ci-shards.mjs";
 import { findGate, main as auditMain, nightlyTested } from "../scripts/ci-audit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -29,11 +32,23 @@ const SHA_B = "b".repeat(40);
 const DAY = 24 * 60 * 60 * 1000;
 
 const tierOf = (...paths) => classify(paths, lists).tier;
+/** The names of test legs as "os node", each leg's shards as one: every shard of it is there, in order. */
+function legNames(unit) {
+  const names = [...new Set(unit.map((leg) => `${leg.os} ${leg.node}`))];
+  const sharded = names.flatMap((name) =>
+    name.startsWith("macos") ? [`${name} test:unit undefined`] : Array.from({ length: TEST_SHARDS }, (_, i) => `${name} test:shard ${i + 1}/${TEST_SHARDS}`),
+  );
+  assert.deepEqual(
+    unit.map((leg) => `${leg.os} ${leg.node} ${leg.script} ${leg.shard}`),
+    sharded,
+  );
+  return names;
+}
 /** The legs the plan picks for these changed paths, as "os node" / "os shells" strings. */
 function legsFor(...paths) {
   const found = classify(paths, lists);
   const { test: unit, pack } = legs({ tier: found.tier, platform: found.platform.length > 0, packaging: found.packaging.length > 0 });
-  return { test: unit.map((leg) => `${leg.os} ${leg.node}`), pack: pack.map((leg) => `${leg.os} ${leg.shells}`) };
+  return { test: legNames(unit), pack: pack.map((leg) => `${leg.os} ${leg.shells}`) };
 }
 const BRANCH = ["ubuntu-latest 26.x", "windows-latest 24.x"];
 const PLATFORM = [...BRANCH, `windows-latest ${FLOOR}`, ...(BRANCH_MACOS ? ["macos-latest 24.x"] : [])];
@@ -142,10 +157,32 @@ test("AC1: a platform path adds Windows on the floor (and macOS while BRANCH_MAC
   assert.deepEqual(legsFor("docs/x.md"), { test: [], pack: [] });
 });
 
-test("the legs of each tier: docs runs the check leg only, branch the unit tests, full every OS and Node version with `npm run check` and every pack smoke", () => {
+test("CHORE-016: each Windows and Linux leg of a branch is every shard once, a macOS leg and a full-tier leg are whole, and the coverage run is three shards", () => {
+  assert.deepEqual([COVERAGE_SHARDS, TEST_SHARDS], [3, 2]);
+  assert.deepEqual(coverageLegs(), [
+    { index: 1, shard: "1/3" },
+    { index: 2, shard: "2/3" },
+    { index: 3, shard: "3/3" },
+  ]);
+  const branch = legs({ tier: "branch", platform: true, macos: true }).test;
+  assert.deepEqual(legNames(branch), ["ubuntu-latest 26.x", "windows-latest 24.x", `windows-latest ${FLOOR}`, "macos-latest 24.x"]);
+  assert.deepEqual(
+    branch.filter((leg) => leg.os === "windows-latest" && leg.node === "24.x").map((leg) => parseShard(leg.shard)),
+    [
+      { index: 1, total: 2 },
+      { index: 2, total: 2 },
+    ],
+  );
+  assert.ok(
+    legs({ tier: "full" }).test.every((leg) => !("shard" in leg)),
+    "`npm run check` judges its leg's thresholds, so it needs every file",
+  );
+});
+
+test("the legs of each tier: docs runs no test leg, branch the unit tests, full every OS and Node version with `npm run check` and every pack smoke", () => {
   assert.deepEqual(legs({ tier: "docs", platform: true, packaging: true }), { test: [], pack: [] });
   const branch = legs({ tier: "branch", platform: true, packaging: true });
-  assert.ok(branch.test.every((leg) => leg.script === "test:unit"));
+  assert.deepEqual(legNames(branch.test), PLATFORM);
   assert.ok(!branch.pack.some((leg) => leg.os === "macos-latest"), "the macOS pack smoke is for the full tier and the nightly run");
   const full = legs({ tier: "full" });
   assert.equal(full.test.length, OSES.length * NODES.length - 1);
@@ -160,7 +197,7 @@ test("the legs of each tier: docs runs the check leg only, branch the unit tests
 });
 
 test("OD-71, kept after the 0.9-internal cut (OD-73, E13-Q1): a branch's platform path adds Windows on the floor and no macOS leg; the full tier keeps every macOS leg", () => {
-  const names = (picked) => picked.test.map((leg) => `${leg.os} ${leg.node}`);
+  const names = (picked) => legNames(picked.test);
   assert.deepEqual(
     names(legs({ tier: "branch", platform: true })),
     [...BRANCH, `windows-latest ${FLOOR}`],
@@ -212,7 +249,7 @@ test("AC1: a record-and-status commit on top of a green SHA is docs; otherwise t
   );
 
   const code = await plan({ env: pushTo("wp/b-999"), git, lists, isGreen: greenAt() });
-  assert.deepEqual([code.tier, code.base, code.platform, code.packaging, code.test.length], ["branch", A, true, false, PLATFORM.length]);
+  assert.deepEqual([code.tier, code.base, code.platform, code.packaging, legNames(code.test)], ["branch", A, true, false, PLATFORM]);
   assert.match(
     code.summary,
     /^CI tier branch \(not documentation: src\/lock\.ts\); base [0-9a-f]{12}, the merge base: no green gate on the 1 nearest ancestor\(s\); 3 changed path\(s\); /,
@@ -229,7 +266,7 @@ test("AC1: a record-and-status commit on top of a green SHA is docs; otherwise t
   assert.deepEqual([untested.base, untested.paths, untested.platform, untested.packaging], [null, 6, true, true], "every tracked path");
 
   const raised = await plan({ env: pushTo("wp/b-999", { GITHUB_EVENT_NAME: "workflow_dispatch", CI_TIER: "branch" }), git, lists, isGreen: greenAt(X) });
-  assert.deepEqual([raised.tier, raised.test.length], ["branch", 2]);
+  assert.deepEqual([raised.tier, legNames(raised.test)], ["branch", BRANCH]);
   const full = await plan({ env: pushTo("wp/b-999"), git, lists, tier: "full", isGreen: greenAt(X) });
   assert.deepEqual([full.tier, full.test.length, full.pack.length], ["full", 11, 3]);
   await assert.rejects(plan({ env: pushTo("wp/b-999", { CI_TIER: "docs" }), git, lists, isGreen: greenAt() }), /unknown tier "docs"/);
@@ -266,11 +303,19 @@ test("plan writes one-line outputs and a one-line summary for the workflow, and 
       .split("\n")
       .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
   );
-  assert.deepEqual(outputs, { tier: "docs", platform: "false", packaging: "false", floor: FLOOR, test: "[]", pack: "[]" });
+  assert.deepEqual(outputs, {
+    tier: "docs",
+    platform: "false",
+    packaging: "false",
+    floor: FLOOR,
+    coverage: JSON.stringify(coverageLegs()),
+    test: "[]",
+    pack: "[]",
+  });
   const summary = readFileSync(env.GITHUB_STEP_SUMMARY, "utf8");
   assert.match(
     summary,
-    /^CI tier docs \(every changed path is documentation\); base [0-9a-f]{12}, the newest ancestor with a green gate; 2 changed path\(s\); the check leg only\.\n$/,
+    /^CI tier docs \(every changed path is documentation\); base [0-9a-f]{12}, the newest ancestor with a green gate; 2 changed path\(s\); the static checks and the coverage run only\.\n$/,
   );
   assert.equal(JSON.parse(out.text()).tier, "docs");
   assert.deepEqual(
@@ -283,7 +328,14 @@ test("plan writes one-line outputs and a one-line summary for the workflow, and 
 
 test("the gate passes only if the plan passed and every other job passed or was left out by the plan", async () => {
   const plan = (test, pack, result = "success") => ({ result, outputs: { tier: "branch", test, pack } });
-  const needs = (planned, check, unit, pack) => ({ plan: planned, check: { result: check }, test: { result: unit }, "pack-smoke": { result: pack } });
+  const others = { coverage: { result: "success" }, "coverage-merge": { result: "success" }, review: { result: "success" } };
+  const needs = (planned, check, unit, pack) => ({
+    plan: planned,
+    check: { result: check },
+    ...others,
+    test: { result: unit },
+    "pack-smoke": { result: pack },
+  });
   const table = [
     [plan("[{}]", "[{}]"), "success", "success", "success", true],
     [plan("[]", "[]"), "success", "skipped", "skipped", true],
@@ -302,10 +354,30 @@ test("the gate passes only if the plan passed and every other job passed or was 
   assert.deepEqual(gateVerdict(needs(plan("[{}]", "[]"), "success", "skipped", "skipped")).rows, [
     "plan: success",
     "check: success",
+    "coverage: success",
+    "coverage-merge: success",
     "test: skipped, but the plan wanted it",
     "pack-smoke: skipped, left out by the plan",
+    "review: success",
   ]);
   assert.equal(gateVerdict({}).pass, false);
+
+  // CHORE-016: the coverage shards and their merge are on every tier, so the plan never leaves one out; a job that the gate's
+  // `needs` does not name was not waited for.
+  for (const planned of [plan("[]", "[]"), plan("[{}]", "[{}]")]) {
+    const good = planned.outputs.test === "[]" ? needs(planned, "success", "skipped", "skipped") : needs(planned, "success", "success", "success");
+    assert.equal(gateVerdict(good).pass, true);
+    for (const job of ["check", "coverage", "coverage-merge", "review"]) {
+      for (const result of ["failure", "cancelled", "skipped", undefined])
+        assert.equal(gateVerdict({ ...good, [job]: { result } }).pass, false, `${job} ${result}`);
+    }
+    for (const job of GATED) {
+      const { [job]: _left, ...rest } = good;
+      const { pass, rows } = gateVerdict(rest);
+      assert.equal(pass, false, `without ${job}`);
+      assert.ok(rows.includes(`${job}: missing`), rows.join("; "));
+    }
+  }
 
   const run = async (value) => {
     const [out, err] = [sink(), sink()];
@@ -315,7 +387,10 @@ test("the gate passes only if the plan passed and every other job passed or was 
   assert.equal((await run(needs(plan("[]", "[]"), "success", "skipped", "skipped"))).code, 0);
   const failed = await run(needs(plan("[{}]", "[]"), "success", "failure", "skipped"));
   assert.equal(failed.code, 1);
-  assert.match(failed.err, /^::error::gate failed: plan: success; check: success; test: failure; pack-smoke: skipped, left out by the plan\n$/);
+  assert.match(
+    failed.err,
+    /^::error::gate failed: plan: success; check: success; coverage: success; coverage-merge: success; test: failure; pack-smoke: skipped, left out by the plan; review: success\n$/,
+  );
   assert.equal((await run()).code, 2);
 });
 

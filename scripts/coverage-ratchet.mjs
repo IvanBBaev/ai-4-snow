@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The coverage ratchet (B-130, OD-38 C16). scripts/coverage.mjs calls it after the tests, on the floor leg only: Linux
-// with the lowest Node version package.json supports, where CI's `check` job runs. Another version or system counts
+// with the lowest Node version package.json supports, where CI's `coverage-merge` job joins the shards (CHORE-016). Another version or system counts
 // branches differently, so there only the B-102 thresholds hold. On the floor leg it fails when
 //   - src/ as a whole is below 95 % lines or 85 % branches;
 //   - a safety module is more than 2 points below its record in scripts/coverage-floors.json, or has no record;
@@ -9,7 +9,7 @@
 //   node scripts/coverage-ratchet.mjs --update [--from <file>]     raise records and add new files; never lowers one
 //   node scripts/coverage-ratchet.mjs --calibrate [--from <file>]  rewrite every record (B-123, after the CLI split)
 //
-// --from is coverage/measured.json (the default) or the log of a CI `check` job, which holds the same data on one line;
+// --from is coverage/measured.json (the default) or the log of a CI `coverage-merge` job, which holds the same data on one line;
 // "-" reads it from stdin. Lowering a record by hand changes a review path, so it needs an approving review record.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -118,7 +118,8 @@ export function formatFloors({ node, date, files }) {
 /** The measured data of a measured.json, or of the last marked line in a CI log. */
 export function parseMeasured(text) {
   const at = text.lastIndexOf(LOG_MARK);
-  if (at < 0 && !text.trimStart().startsWith("{")) throw new Error(`the input has no "${LOG_MARK.trim()}" line; a check job whose tests failed prints none`);
+  if (at < 0 && !text.trimStart().startsWith("{"))
+    throw new Error(`the input has no "${LOG_MARK.trim()}" line; a coverage-merge job prints it, once every test has passed`);
   const run = JSON.parse(at < 0 ? text : text.slice(at + LOG_MARK.length).split(/\r?\n/, 1)[0]);
   if (!run?.node || !run.platform || !run.date || !run.overall || Object.keys(run.files ?? {}).length === 0)
     throw new Error("no measured coverage in the input");
@@ -148,7 +149,7 @@ export function ratchet(
   const floor = nodeFloor(root);
   say(`\nmeasured over src/: lines ${run.overall.lines} %, branches ${run.overall.branches} %`);
   if (!onFloorLeg(floor, node, platform)) {
-    say(`  the ratchet (B-130) was not checked: it runs on Linux with Node ${floor} only, in CI's check job`);
+    say(`  the ratchet (B-130) was not checked: it runs on Linux with Node ${floor} only, in CI's coverage-merge job`);
     return [];
   }
   if (ci && passed) say(`${LOG_MARK}${JSON.stringify(run)}`);

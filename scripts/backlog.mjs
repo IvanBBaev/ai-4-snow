@@ -755,14 +755,14 @@ const subjectOf = (root, commit) =>
  * it runs, so a rebase after it leaves a SHA that never lands. Each error names the item, the SHA
  * and HEAD's work commit of the item, as `done` picks it (of the stale commit's own subject when
  * this clone still holds that commit), or says that HEAD has none. A shallow clone holds only part
- * of the history and cannot tell: nothing is checked and `skipped` says so; CI's `check` job, which
- * fetches every commit, checks them.
+ * of the history and cannot tell: nothing is checked and `skipped` says so; CI's coverage shards,
+ * which fetch every commit, check them.
  */
 export function checkDoneCommits(root, items) {
   const shallow = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: root, encoding: "utf8" });
   if (shallow.status !== 0) return { errors: ["done SHAs: not a git repository, so HEAD's history cannot be read"] };
   if (shallow.stdout.trim() === "true") {
-    return { errors: [], skipped: "done SHAs not checked: a shallow clone holds only part of HEAD's history (CI's check job fetches every commit)" };
+    return { errors: [], skipped: "done SHAs not checked: a shallow clone holds only part of HEAD's history (CI's coverage shards fetch every commit)" };
   }
   let history;
   try {

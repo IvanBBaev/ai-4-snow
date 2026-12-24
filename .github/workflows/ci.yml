@@ -5,8 +5,9 @@ name: CI
 # (scripts/ci-tier.mjs) diffs the push against the newest ancestor on the branch with a green gate,
 # else the merge base with main, and sorts the paths with scripts/ci-paths.json. The tiers, and
 # their cost per push once the repository is private:
-#   docs    every path is documentation: `check` only (Linux, Node 22.13.0)    about $0.01-0.03
-#   branch  anything else: `check`, and `test` on Linux 26.x and Windows 24.x  about $0.15-0.3
+#   docs    every path is documentation: `check`, and `coverage` in three
+#           shards with their merge (Linux, Node 22.13.0)                      about $0.01-0.03
+#   branch  anything else: also `test` on Linux 26.x and Windows 24.x          about $0.15-0.3
 #           a platform path adds `test` on Windows 22.13.0 and macOS 24.x      about +$0.5
 #           (macOS only while BRANCH_MACOS holds: OD-71 turned it off, and only a new decision entry
 #           turns it back on (OD-73, E13-Q1). A macOS leg that runs `test:unit` may take 15 minutes and
@@ -15,6 +16,8 @@ name: CI
 #           a packaging path adds `pack-smoke` on Linux and Windows            about +$0.05
 #   full    a dispatch: every OS with every Node version running `npm run check`
 #           (perf tests included), and every pack smoke                        about $1.1-2.6
+# The coverage run goes to three runners, and a Windows or Linux `test:unit` leg to two (CHORE-016; OD-79,
+# E19-Q8; scripts/ci-shards.mjs has the numbers). `coverage-merge` holds every threshold over the three reports.
 # `gate` passes only when every job the plan wanted passed. On main, `audit` (scripts/ci-audit.mjs)
 # checks that the pushed tip already has a green gate, and nothing else runs; a tip without one
 # fails the audit (main turns red) and is tested with the branch tier. nightly.yml runs the full
@@ -84,6 +87,7 @@ jobs:
       platform: ${{ steps.plan.outputs.platform }}
       packaging: ${{ steps.plan.outputs.packaging }}
       floor: ${{ steps.plan.outputs.floor }}
+      coverage: ${{ steps.plan.outputs.coverage }}
       test: ${{ steps.plan.outputs.test }}
       pack: ${{ steps.plan.outputs.pack }}
     steps:
@@ -100,17 +104,15 @@ jobs:
           CI_TIER: ${{ inputs.tier }}
         run: node scripts/ci-tier.mjs plan
 
-  # Static checks and coverage once, on every tier, on Linux with the floor Node version.
+  # The static checks, the history checks and the signature audit, once, on every tier, on Linux with the
+  # floor Node version.
   check:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     name: check (ubuntu-latest, Node ${{ needs.plan.outputs.floor }})
     runs-on: ubuntu-latest
-    # 35 minutes (CHORE-009; OD-77, E17-Q3): on 2026-12-16 the coverage step took 7 to 12.5 minutes in the
-    # gates, and one gate ran out of time at 15; since then it has taken up to 22.5 of 25, until FIX-222
-    # and FIX-248 bring every test file under 120 s.
-    # 50 since CHORE-014 (OD-79, E19-Q8): on 2026-12-23 the job took 21 to 29.5 minutes on green runs, and
-    # two were cancelled at 35 with no test failed. CHORE-016 splits the coverage run and brings it down.
+    # 50 since CHORE-014 (OD-79, E19-Q8), when the job held the whole coverage run. It needs far less now;
+    # 20 runs of data bring it down (CHORE-018).
     timeout-minutes: 50
     env:
       # Whether the identifier gate's deny-list secret is set, without its value: `if:` cannot
@@ -121,7 +123,7 @@ jobs:
         with:
           persist-credentials: false
           # Every commit and ref, for the identifier gate's history range and the commit-trailer
-          # check below, and the range check in the tests (B-504, CHORE-002).
+          # check below (B-504, CHORE-002).
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -143,9 +145,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
-      - run: npm run test:coverage
-        env:
-          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
+      # The perf tests and the identifier gate below read build/.
+      - run: npm run build
       - name: Perf tests (full tier)
         if: needs.plan.outputs.tier == 'full'
         run: npm run test:perf
@@ -169,12 +170,92 @@ jobs:
         run: node scripts/commit-trailers.mjs --range refs/remotes/origin/main..HEAD
       - run: npm audit signatures
 
-  # The tests on the legs the plan picked: `npm run test:unit` on the branch tier, `npm run check`
-  # (perf tests included) on the full tier.
+  # The offline tests under coverage, a third of the files on each runner (CHORE-016). A shard fails unless
+  # exactly the files of its number ran, and leaves its report for `coverage-merge`; it judges no threshold.
+  coverage:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    name: coverage (ubuntu-latest, Node ${{ needs.plan.outputs.floor }}, ${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.coverage) }}
+    runs-on: ubuntu-latest
+    # The whole run's limit (CHORE-014) until 20 runs of the shards bring it down (CHORE-018).
+    timeout-minutes: 50
+    env:
+      DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit and ref in every shard: the history tests are in one of them, and which one
+          # changes as files come and go.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.plan.outputs.floor }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Identifier gate deny-list
+        if: env.DENYLIST_SET == 'true'
+        shell: bash
+        env:
+          DENYLIST: ${{ secrets.AI4SNOW_DENYLIST }}
+        run: |
+          printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/ai4snow-denylist.txt"
+          echo "AI4SNOW_DENYLIST=$RUNNER_TEMP/ai4snow-denylist.txt" >> "$GITHUB_ENV"
+      - run: npm run test:coverage:shard
+        env:
+          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
+          TEST_SHARD: ${{ matrix.shard }}
+      # One name for each shard, overwritten when the shard is run again: a report is always the shard's
+      # last one that passed, of this run and so of this commit. A day is for a re-run of one shard; each report is about
+      # 40 MB compressed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-shard-${{ matrix.index }}
+          path: coverage/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Every threshold of the coverage run, over all sources and all shards (CHORE-016). It takes the reports
+  # only whole: one of each shard, of this commit, run, Node version and build, with every test file
+  # in exactly one (scripts/ci-shards.mjs). Node makes one report of them, so the ratchet's records per file
+  # (B-130) hold as after one run. It is skipped when a shard did not pass, and the gate then fails.
+  coverage-merge:
+    needs: [plan, coverage]
+    if: ${{ !cancelled() && needs.coverage.result == 'success' }}
+    name: coverage (merged)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit, for the ratchet's list of the files the branch changes against main (B-130).
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.plan.outputs.floor }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      # This run's artifacts only: another run's would need its id and a token, and neither is given.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-shard-*
+          path: ${{ runner.temp }}/coverage-shards
+      - run: node scripts/coverage.mjs merge "$RUNNER_TEMP/coverage-shards"
+
+  # The tests on the legs the plan picked: on the branch tier `npm run test:unit`, on Windows and Linux as
+  # two shards (`npm run test:shard`, CHORE-016), and on the full tier the whole of `npm run check` (perf
+  # tests included), whose thresholds need every test of the leg.
   test:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test != '[]' }}
-    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
@@ -183,7 +264,8 @@ jobs:
     # Running time: 45 minutes for a macOS leg that runs `check`, as in the full tier and the nightly
     # (OD-77, E17-Q3: a macOS leg that runs `check` takes 16 to 24 minutes), 15 for a macOS `test:unit`
     # leg, and for the others 50 for a Windows leg and 35 for a Linux leg
-    # (CHORE-013): run 50608390610 was cancelled at the 35 and 25 minutes of CHORE-009 and CHORE-012.
+    # (CHORE-013): run 50608390610 was cancelled at the 35 and 25 minutes of CHORE-009 and CHORE-012. A shard
+    # keeps its whole leg's limit until 20 runs of data bring it down (CHORE-018).
     timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 50 || matrix.os == 'macos-latest' && matrix.script == 'test:unit' && 15 || 35 }}
     env:
       DENYLIST_SET: ${{ secrets.AI4SNOW_DENYLIST != '' }}
@@ -204,9 +286,11 @@ jobs:
         run: |
           printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/ai4snow-denylist.txt"
           echo "AI4SNOW_DENYLIST=$RUNNER_TEMP/ai4snow-denylist.txt" >> "$GITHUB_ENV"
+      # The shard goes through the environment: PowerShell would swallow the `--` before an argument.
       - run: npm run ${{ matrix.script }}
         env:
           AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
+          TEST_SHARD: ${{ matrix.shard }}
 
   # Packs the tarball (prepack rebuilds build/), installs it globally into a temporary prefix
   # and runs --version, --help, guide, instances and a usage error (exit 64) through the
@@ -262,7 +346,7 @@ jobs:
   # passed and every other job passed or was left out by the plan. It never runs on a push to
   # main, so a gate on a main SHA comes from that SHA's own branch (or a dispatch).
   gate:
-    needs: [plan, check, test, pack-smoke, review]
+    needs: [plan, check, coverage, coverage-merge, test, pack-smoke, review]
     if: ${{ !cancelled() && needs.plan.result != 'skipped' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

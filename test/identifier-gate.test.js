@@ -732,7 +732,7 @@ test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in ev
       assert.match(line, /^ +[A-Z_]+: \$\{\{ secrets\.AI4SNOW_DENYLIST( != '')? \}\}$/);
     for (const [id, job] of workflowJobs(text)) {
       const tests =
-        /^ {6}- run: npm run (?:check|test:coverage|\$\{\{ matrix\.script \}\})\n {8}env:\n {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m;
+        /^ {6}- run: npm run (?:check|test:coverage:shard|\$\{\{ matrix\.script \}\})\n {8}env:\n {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m;
       if (!/^ {6}- run: npm (?:test|run (?:check|test|\$\{\{ matrix))/m.test(job)) continue;
       testing.push(`${name} ${id}`);
       assert.match(job, tests, `${name} ${id}: the tests get the switch`);
@@ -747,9 +747,11 @@ test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in ev
       assert.ok(job.indexOf("- name: Identifier gate deny-list") < job.search(tests), `${name} ${id}: the list is written before the tests run`);
     }
   }
-  assert.deepEqual(testing, ["ci.yml check", "ci.yml test", "nightly.yml check"]);
+  assert.deepEqual(testing, ["ci.yml coverage", "ci.yml test", "nightly.yml check"]);
   const step = (text, name) => text.slice(text.indexOf(`- name: ${name}\n`)).split(/\n {6}- /)[0];
-  // ci.yml: the check job has every commit and ref, so its tests and this step check the range on
+  // ci.yml: the coverage shards have every commit and ref, for the test of the range in one of them (CHORE-016).
+  assert.match(workflowJobs(ci).get("coverage"), /^ {10}fetch-depth: 0$/m);
+  // So has the check job, and this step checks the range on
   // every run, with no `if:` (CHORE-002): a test of the ref compares ignoring case, so it would skip
   // a branch named Main too, and on main the range is empty.
   const check = workflowJobs(ci).get("check");

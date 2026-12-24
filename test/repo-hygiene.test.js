@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MIN_NODE } from "../build/node-guard.js";
-import { BRANCH_MACOS, FLOOR, NODES, OSES, legs } from "../scripts/ci-tier.mjs";
+import { BRANCH_MACOS, FLOOR, GATED, NODES, OSES, legs } from "../scripts/ci-tier.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { jobField, jobNeeds, permissionsAt, workflowJobs } from "./support/workflows.mjs";
 
@@ -84,7 +84,10 @@ test("CI runs on work branches before merge, runs on main are never cancelled, a
     "${{ matrix.os == 'macos-latest' && matrix.script == 'check' && 45 || matrix.os == 'windows-latest' && 50 || matrix.os == 'macos-latest' && matrix.script == 'test:unit' && 15 || 35 }}",
   );
   assert.equal(jobField(ciJobs.get("check"), "timeout-minutes"), "50", "CHORE-014: the check job's limit (OD-79, E19-Q8)");
-  // The 45 follows the leg's script, so the plan must keep giving every full-tier macOS leg `check` and a branch's `test:unit`.
+  // CHORE-016: the split jobs keep the whole runs' limits until 20 runs of data bring them down (CHORE-018).
+  assert.equal(jobField(ciJobs.get("coverage"), "timeout-minutes"), "50");
+  assert.equal(jobField(ciJobs.get("coverage-merge"), "timeout-minutes"), "15");
+  // The 45 follows the leg's script, so the plan must keep giving every full-tier macOS leg `check` and a branch's a whole `test:unit`.
   const macosScripts = (plan) => [...new Set(plan.test.filter((leg) => leg.os === "macos-latest").map((leg) => leg.script))];
   assert.deepEqual(macosScripts(legs({ tier: "full" })), ["check"]);
   assert.deepEqual(macosScripts(legs({ tier: "branch", platform: true, macos: true })), ["test:unit"]);
@@ -98,6 +101,8 @@ test("a claim push (a new wp/** branch without commits) runs no CI job, every ot
   // Every other job runs only after the plan ran: it needs the plan (or check, which needs it) and checks the result itself.
   const guards = {
     check: "${{ !cancelled() && needs.plan.result == 'success' }}",
+    coverage: "${{ !cancelled() && needs.plan.result == 'success' }}",
+    "coverage-merge": "${{ !cancelled() && needs.coverage.result == 'success' }}",
     test: "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test != '[]' }}",
     "pack-smoke": "${{ !cancelled() && needs.check.result == 'success' && needs.plan.outputs.pack != '[]' }}",
     review: "${{ !cancelled() && needs.plan.result == 'success' }}",
@@ -117,16 +122,29 @@ test("a claim push (a new wp/** branch without commits) runs no CI job, every ot
 test("the legs of each tier: ci.yml takes its matrices and floor from the plan and skips an empty one; nightly.yml runs the full matrix (B-128)", () => {
   const check = ciJobs.get("check");
   assert.equal(jobField(check, "runs-on"), "ubuntu-latest");
-  assert.doesNotMatch(check, /^ {4}strategy:/m, "static checks and coverage run once");
-  assert.match(check, /^ {6}- run: npm run typecheck\n {6}- run: npm run lint\n {6}- run: npm run format:check\n {6}- run: npm run test:coverage\n/m);
+  assert.doesNotMatch(check, /^ {4}strategy:/m, "the static checks run once");
+  // The build is for the perf tests and the identifier gate's range, which test:coverage left it for before CHORE-016.
+  assert.match(
+    check,
+    /^ {6}- run: npm run typecheck\n {6}- run: npm run lint\n {6}- run: npm run format:check\n(?: {6}#.*\n)* {6}- run: npm run build\n {6}- name: Perf/m,
+  );
+  assert.ok(check.indexOf("- run: npm run build\n") < check.indexOf("- name: Identifier gate history range\n"));
+  assert.match(check, /^ {6}- run: npm audit signatures$/m);
+  for (const once of ["npm run typecheck", "npm run lint", "npm run format:check", "npm audit signatures", "scripts/commit-trailers.mjs", "--history --range"])
+    assert.equal(ci.split("\n").filter((line) => /^ +(?:- )?run: /.test(line) && line.includes(once)).length, 1, `${once} runs once`);
   assert.match(check, /^ {6}- name: Perf tests \(full tier\)\n {8}if: needs\.plan\.outputs\.tier == 'full'\n {8}run: npm run test:perf$/m);
   assert.match(check, /^ {10}fetch-depth: 0$/m);
   for (const [id, output] of [
+    ["coverage", "coverage"],
     ["test", "test"],
     ["pack-smoke", "pack"],
   ]) {
-    assert.match(ciJobs.get(id), new RegExp(`^ {8}include: \\$\\{\\{ fromJSON\\(needs\\.plan\\.outputs\\.${output}\\) \\}\\}$`, "m"), id);
-    assert.equal(jobField(ciJobs.get(id), "runs-on"), "${{ matrix.os }}", id);
+    // The whole block: an `exclude` would drop a shard, or a leg, with the job still green.
+    const strategy = /^ {4}strategy:\n(?: {5,}.*\n)*/m.exec(ciJobs.get(id))?.[0];
+    const include = `\${{ fromJSON(needs.plan.outputs.${output}) }}`;
+    assert.equal(strategy, `    strategy:\n      fail-fast: false\n      matrix:\n        include: ${include}\n`, id);
+    assert.match(ciJobs.get("plan"), new RegExp(`^ {6}${output}: \\$\\{\\{ steps\\.plan\\.outputs\\.${output} \\}\\}$`, "m"), id);
+    assert.equal(jobField(ciJobs.get(id), "runs-on"), id === "coverage" ? "ubuntu-latest" : "${{ matrix.os }}", id);
   }
   assert.match(ciJobs.get("test"), /^ {6}- run: npm run \$\{\{ matrix\.script \}\}$/m);
   assert.match(ciJobs.get("pack-smoke"), /^ {6}- run: npm run pack:smoke -- --shells '\$\{\{ matrix\.shells \}\}'$/m);
@@ -161,6 +179,68 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   );
 });
 
+/** The steps of a job, each the lines from its `- ` on, without comments. */
+const stepsOf = (job) =>
+  job
+    .slice(job.indexOf("\n    steps:\n") + "\n    steps:\n".length)
+    .replace(/^ *#.*\n/gm, "")
+    .split(/\n(?= {6}- )/)
+    .map((step) => step.trimEnd());
+
+test("CHORE-016: a shard gets its number from the matrix, and its report reaches the merge, or a job fails", () => {
+  const coverage = stepsOf(ciJobs.get("coverage"));
+  assert.deepEqual(coverage.slice(-2), [
+    "      - run: npm run test:coverage:shard\n        env:\n          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}\n          TEST_SHARD: ${{ matrix.shard }}",
+    [
+      "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+      "        with:",
+      "          name: coverage-shard-${{ matrix.index }}",
+      "          path: coverage/",
+      "          if-no-files-found: error",
+      "          overwrite: true",
+      "          retention-days: 1",
+    ].join("\n"),
+  ]);
+  assert.match(ciJobs.get("coverage"), /^ {10}fetch-depth: 0$/m, "any shard may hold the history tests");
+  assert.match(ciJobs.get("coverage"), /^ {6}fail-fast: false$/m);
+  // The floor's Node in the shards and in the merge, which refuses another's report.
+  for (const id of ["check", "coverage", "coverage-merge"]) assert.match(ciJobs.get(id), /^ {10}node-version: \$\{\{ needs\.plan\.outputs\.floor \}\}$/m, id);
+
+  assert.deepEqual(jobNeeds(ciJobs.get("coverage-merge")), ["plan", "coverage"]);
+  // The ratchet (B-130) holds on Linux with the floor's Node only, and compares the branch with main.
+  assert.equal(jobField(ciJobs.get("coverage-merge"), "runs-on"), "ubuntu-latest");
+  assert.match(ciJobs.get("coverage-merge"), /^ {10}fetch-depth: 0$/m);
+  assert.deepEqual(stepsOf(ciJobs.get("coverage-merge")).slice(2), [
+    "      - run: npm ci --ignore-scripts",
+    "      - run: npm run build",
+    [
+      "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
+      "        with:",
+      "          pattern: coverage-shard-*",
+      "          path: ${{ runner.temp }}/coverage-shards",
+    ].join("\n"),
+    '      - run: node scripts/coverage.mjs merge "$RUNNER_TEMP/coverage-shards"',
+  ]);
+
+  const unit = ciJobs.get("test");
+  assert.equal(
+    stepsOf(unit).at(-1),
+    "      - run: npm run ${{ matrix.script }}\n        env:\n          AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}\n          TEST_SHARD: ${{ matrix.shard }}",
+  );
+  assert.equal(jobField(unit, "name"), "test (${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.shard && format(', {0}', matrix.shard) || '' }})");
+  // A step or a job that may fail would leave its job green.
+  for (const name of workflows) assert.doesNotMatch(read(".github", "workflows", name), /continue-on-error/, name);
+  // scripts/ci-audit.mjs knows a nightly that ran by its `check (` jobs.
+  for (const id of ["check", "check-macos"]) assert.ok(jobField(nightlyJobs.get(id), "name").startsWith("check ("), id);
+  assert.doesNotMatch(nightly, /shard/i, "the nightly's legs are whole");
+});
+
+test("every action is GitHub's own", () => {
+  for (const name of workflows) {
+    for (const [, action] of read(".github", "workflows", name).matchAll(/^\s*(?:- )?uses: (\S+)/gm)) assert.match(action, /^actions\/[\w-]+@/, name);
+  }
+});
+
 test("both history checks run on every run, with no condition, the commit trailers right after the identifier gate's range (CHORE-002)", () => {
   const steps = ciJobs.get("check").split(/\n(?= {6}- )/);
   const at = (name) => steps.findIndex((step) => step.startsWith(`      - name: ${name}\n`));
@@ -175,6 +255,13 @@ test("both history checks run on every run, with no condition, the commit traile
 
 test("the gate needs every job but the audit and sums the run up; the plan needs the audit's verdict", () => {
   assert.deepEqual(jobNeeds(ciJobs.get("gate")).sort(), [...ciJobs.keys()].filter((id) => id !== "gate" && id !== "audit").sort());
+  assert.deepEqual(
+    [...GATED].sort(),
+    jobNeeds(ciJobs.get("gate"))
+      .filter((id) => id !== "plan")
+      .sort(),
+    "the jobs whose absence fails the verdict",
+  );
   assert.doesNotMatch(ciJobs.get("gate"), /^ {4}name:/m, "its check run is named gate");
   assert.match(ciJobs.get("gate"), /^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}\n {8}run: node scripts\/ci-tier\.mjs gate$/m);
   assert.deepEqual(jobNeeds(ciJobs.get("plan")), ["audit"]);

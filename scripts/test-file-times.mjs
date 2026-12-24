@@ -1,6 +1,7 @@
 // A test reporter for scripts/coverage.mjs (FIX-209): the wall time of each test file, as one JSON object at the end of
 // the run. The spec reporter names a file only when it fails, so no CI log gave a passing file's time (FIX-151's limit).
-// It only records: it never throws, and a pass, a fail and the exit code stay the test runner's.
+// It only records: it never throws, and a pass, a fail and the exit code stay the test runner's. A CI shard takes the names
+// as the files it ran (CHORE-016, scripts/ci-shards.mjs), so one that is left out fails it.
 import path from "node:path";
 
 export default async function* testFileTimes(source) {

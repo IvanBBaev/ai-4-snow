@@ -91,9 +91,10 @@ the CLI does not start: run `npm run build`, not tsc alone.
 | `npm run check` | Typecheck, lint, format check, then build and every offline test with line coverage (`npm run test:coverage`). **The gate**: it must be green before every commit. |
 | `npm run lint` | ESLint: no unused variables (prefix `_` for an intended one), no floating promises in `src/`, no `console` in `src/` outside `output.ts`. |
 | `npm run format` | Prettier over the TypeScript/JavaScript sources only (`npm run format:check` checks). Golden files, fixtures, the analyzer corpus and `vendor/` are never formatted (`.prettierignore`). |
-| `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the analyzer's modules count, not their bundle; the lcov report is in `coverage/`. On Linux with the floor Node version (CI's `check` job) it also fails below 95 % lines or 85 % branches over `src/`, when a safety module is more than 2 points below its record in `scripts/coverage-floors.json` or has no record or no data, and when a file the branch changes is more than 1 point below its record (B-130). To raise or add records, take the log of a `check` job whose tests passed, in the checkout: `gh run view --job <job-id> --log \| node scripts/coverage-ratchet.mjs --update --from -`; any change to that file, a raise too, needs a review record. A run that left no coverage data fails as that, with no threshold checked ([Missing coverage data](#missing-coverage-data)). Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
+| `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the analyzer's modules count, not their bundle; the lcov report is in `coverage/`. On Linux with the floor Node version (CI's `coverage-merge` job, over all shards) it also fails below 95 % lines or 85 % branches over `src/`, when a safety module is more than 2 points below its record in `scripts/coverage-floors.json` or has no record or no data, and when a file the branch changes is more than 1 point below its record (B-130). To raise or add records, take the log of a `coverage-merge` job, which runs once every test has passed, in the checkout: `gh run view --job <job-id> --log \| node scripts/coverage-ratchet.mjs --update --from -`; any change to that file, a raise too, needs a review record. A run that left no coverage data fails as that, with no threshold checked ([Missing coverage data](#missing-coverage-data)). Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
 | `npm test` | `npm run test:unit`, then `npm run test:perf`. |
-| `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs run it ([CI](#ci)). |
+| `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs on a branch run the same tests, a Windows and a Linux leg as two shards (`test:shard`) and a macOS leg whole; on the `full` tier they run `npm run check` ([CI](#ci)). |
+| `npm run test:shard`, `npm run test:coverage:shard` | One shard of `test:unit`, or of the coverage run, for CI ([The shards](#the-shards)). `TEST_SHARD` holds its number, such as `1/2`, and no other script reads it: `npm test` and `npm run check` are always whole. |
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. The cold start's budgets scale by the runner's speed (OD-75): a fixed workload, a fresh child in which the vendored parser parses the test's 1,000-line script, alternates with the analyzer's runs, and the workload's best divided by its best on the reference machine (`COLD_REFERENCE` in `test/support/timing.mjs`), clamped to [1, 3] (OD-80), multiplies them; the factor is printed, one that reaches 3 or a leg over its budget below it goes back to a decision, and on Windows CI the budgets at least double. Part of `npm test` and `npm run check`; CI runs them in the nightly run and the `full` tier only. |
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It prints the INSTANCE-FOOTPRINT rows that need a new hash and a reviewed text, and never edits that table ([Test tiers](#test-tiers)). It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`) and the card goldens (`test/golden/cards/*.txt`, B-912): what the person reads, so review that diff too. |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
@@ -127,12 +128,16 @@ The jobs:
   the merge base: more testing, never less. The run's summary shows the tier, the base and why.
   A claim push (B-118) skips the plan, and with it every job.
 - **`check`**, on every tier: Linux with Node 22.13.0 (the floor) and every commit and ref.
-  `npm ci --ignore-scripts`, then `typecheck`, `lint`, `format:check` and `test:coverage` as
-  separate steps, the identifier gate's history range and the commit-trailer check
+  `npm ci --ignore-scripts`, then `typecheck`, `lint`, `format:check` and `build` as separate steps
+  (on the `full` tier `test:perf` too), the identifier gate's history range and the commit-trailer check
   ([Authorship](#authorship-no-trace-of-who-or-what-wrote-the-work)) on every run, so no run that
   can leave a green `gate` skips them (on `main` their range is empty; on a pull request HEAD is
   the test merge), and `npm audit signatures`.
-- **`test`**: `npm run test:unit` on the legs the plan picks (no perf tests).
+- **`coverage`**, on every tier: `npm run test:coverage:shard`, a third of the test files on each of three
+  runners like `check`'s, also with every commit and ref. **`coverage-merge`**, after all three, applies every
+  threshold and the ratchet (B-130) to the coverage of all three ([The shards](#the-shards)).
+- **`test`**: the tests of `npm run test:unit` on the legs the plan picks (no perf tests), a Windows and a Linux
+  leg as two shards.
 - **`pack-smoke`**, after `check`: `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
   PowerShell 7, Windows PowerShell 5.1 and cmd.exe, on the OSes the plan picks.
 - **`review`** (`scripts/review-gate.mjs`, B-120), on every tier: Linux with Node 24.x and every
@@ -144,15 +149,15 @@ The jobs:
   on `main` fails, its review having been due before it landed. A claim push runs no job.
 - **`gate`** passes only if `plan` passed and every other job passed or was left out by the plan:
   a job the plan wanted that did not run, for example a pack smoke after a failed `check`, fails
-  it. It is the one check to read (B-119) and to require on `main`.
+  it. So does a job that its `needs` does not name. It is the one check to read (B-119) and to require on `main`.
 
 | Tier | When | Legs | Cost per push (private repository) |
 |---|---|---|---|
-| `docs` | Every changed path is documentation: `docs/**` or Markdown outside `skills/**`. `skills/**`, `src/**` (the recipes and help texts) and `schemas/**` never count. | `check` | about $0.01–0.03 |
-| `branch` | Anything else. | `check`; `test` on Linux 26.x and Windows 24.x | about $0.15–0.3 |
+| `docs` | Every changed path is documentation: `docs/**` or Markdown outside `skills/**`. `skills/**`, `src/**` (the recipes and help texts) and `schemas/**` never count. | `check`, `coverage` and `coverage-merge` | about $0.01–0.03 |
+| `branch` | Anything else. | those of `docs`; `test` on Linux 26.x and Windows 24.x | about $0.15–0.3 |
 | + platform | A path on the `platform` list: code that depends on the OS or the file system, the test support, the package and build files, and CI itself. | `test` also on Windows 22.13.0 and macOS 24.x | about +$0.5 |
 | + packaging | A path on the `packaging` list: what npm packs and how the installed CLI starts, and CI itself. | `pack-smoke` on Linux and Windows | about +$0.05 |
-| `full` | A dispatch with `tier: full`. | `check` and `test` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x, each running `npm run check` with the perf tests; every pack smoke | about $1.1–2.6 |
+| `full` | A dispatch with `tier: full`. | those of `docs` and `test` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x, each running the whole of `npm run check` with the perf tests; every pack smoke | about $1.1–2.6 |
 
 A dispatch (Actions → CI → Run workflow) takes a `tier`: `auto`, `branch` or `full`. It only ever
 raises the tier the paths need, so a dispatch never leaves a green `gate` on a SHA that was
@@ -167,7 +172,8 @@ returns to the branch gates only by a new decision entry (`BRANCH_MACOS` in
 leg may run 50 minutes and a Linux leg 35 in the test job (CHORE-013), and either 50 in the nightly (CHORE-014).
 A macOS leg that runs `check`, in the full tier and in the nightly, may run 45 minutes, after the
 0.9-internal cut too, and a macOS `test:unit` leg 15; the check job may run 50 (OD-77, E17-Q3,
-amending OD-73 E13-Q1, and OD-79, E19-Q8), until CHORE-016 brings that limit down.
+amending OD-73 E13-Q1, and OD-79, E19-Q8), and so may a coverage shard. These limits are the whole runs';
+20 runs of the shards bring them down (CHORE-018).
 
 **On `main`**, one job runs: `audit` (`scripts/ci-audit.mjs`) checks that the pushed tip, the
 head of the fast-forward, has a `gate` check run from GitHub Actions that completed with success.
@@ -199,6 +205,31 @@ commit SHA with its version in a comment, and no workflow runs on `pull_request_
 proposes npm and action updates weekly. `.gitattributes` keeps LF line endings on every checkout
 (CRLF for `.cmd` files).
 
+### The shards
+
+`scripts/ci-shards.mjs` holds how many shards there are (CHORE-016; OD-79, E19-Q8), and the plan makes the matrices from
+it. The test runner's own `--test-shard` deals the test files out, so a new file joins a shard by itself.
+
+- A shard fails unless exactly the files of its number ran, whatever the runner's exit code says.
+- `coverage-merge` judges only one whole run. It fails when a report is missing, empty or cut short, is of another
+  commit, workflow run, Node version or build, or when a test file ran in no shard or in two.
+- A shard leaves the V8 coverage of each of its processes, and Node makes one report of them all in the merge, as after one
+  run: a line or a branch that any shard ran is hit. The lcov reports of the shards could not be joined, since Node
+  numbers the branches of each on their own.
+- No shard judges a threshold. In CI the merge fails off the floor leg, where the ratchet would check nothing.
+- "Re-run failed jobs" runs a failed shard alone and then the merge: the other reports are of the same run, so of the
+  same commit. A day later they are gone, and the merge fails until every job runs again.
+- To change the number of shards, change the constant and its pins (`test/ci-tier.test.js`).
+
+To do on your machine what CI does, one shard after the other:
+
+```sh
+for i in 1 2 3; do
+  TEST_SHARD=$i/3 npm run test:coverage:shard && cp -R coverage "$REPORTS/coverage-shard-$i"
+done
+node scripts/coverage.mjs merge "$REPORTS"   # an empty folder of your own before
+```
+
 ### Missing coverage data
 
 `coverage gate failed: the coverage data is missing` means that Node reported no line of the compiled
@@ -208,6 +239,7 @@ coverage` in the log, CHORE-008). It is a failure like any other: the commit has
 
 - When every test passed and this is the only failure, run the gate once more, on a fresh SHA. A second such
   failure is not re-run: find the process that left the file.
+- In CI the shard whose data is missing fails, before the merge.
 - A failure of a threshold, or of a source `loaded by no test`, is never re-run for this reason.
 - A process that a test stops, or gives a time limit, writes no coverage file: the test starts it with
   `uninstrumentedEnv()` (`test/support/timing.mjs`), and the eval's drivers start theirs so themselves. Under
@@ -372,7 +404,7 @@ and keep the output outside the repository, readable by you only:
   Treat the list file as a secret.
 
 **CI.** The repository secret `AI4SNOW_DENYLIST` holds the list's content: every job that runs
-the tests (`check` and `test` in `ci.yml`, `check` in `nightly.yml`) writes it to a file in the
+the tests (`coverage` and `test` in `ci.yml`, `check` in `nightly.yml`) writes it to a file in the
 runner's temp folder and exports its path, for the tests and the history steps.
 `AI4SNOW_DENYLIST_REQUIRED` is the owner's switch, and it is on: the repository variable is
 `true` since 2026-12-13 (B-514), so the main repository's CI fails closed without the list, while
@@ -426,8 +458,8 @@ generated from it. The full rules are in
    nothing: fetch first, and run `node scripts/backlog.mjs check` yourself. `check` refuses a
    `done <sha>` that HEAD's history lacks, as a rebase after `done` leaves it, and names HEAD's
    `<ID>: …` work commit of the item (or says that HEAD has none): run `done` again. A shallow
-   clone cannot tell, so there `check` skips that part with a note; CI's `check` job fetches every
-   commit and runs it (CHORE-004). Before you ask for a
+   clone cannot tell, so there `check` skips that part with a note; CI's coverage shards fetch every
+   commit, and one runs it (CHORE-004). Before you ask for a
    review, read [What reviews keep finding](docs/BACKLOG.md#what-reviews-keep-finding).
 6. Push the branch and wait for its `gate` to pass ([CI](#ci); OD-26). Its `review` job (B-120)
    needs an independent review record when the item's class is `security` or `contract`, or when

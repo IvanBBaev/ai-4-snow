@@ -35,7 +35,7 @@ function gate({ unused = {}, blank, removed = false, extra = "", floor = false }
     const floors = { node: process.versions.node, date: "2026-12-24", files: { "src/other.ts": { lines: 100, branches: 100 } } };
     writeFileSync(path.join(cwd, "scripts/coverage-floors.json"), JSON.stringify(floors));
   }
-  for (const file of ["coverage.mjs", "coverage-lines.mjs", "coverage-ratchet.mjs", "review-gate.mjs", "test-file-times.mjs"])
+  for (const file of ["coverage.mjs", "ci-shards.mjs", "coverage-lines.mjs", "coverage-ratchet.mjs", "review-gate.mjs", "test-file-times.mjs"])
     cpSync(path.join(root, "scripts", file), path.join(cwd, "scripts", file));
   writeFileSync(path.join(cwd, "test/support/no-network.mjs"), "");
   if (blank || removed) {

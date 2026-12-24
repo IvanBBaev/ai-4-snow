@@ -411,8 +411,8 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   story steps the wrapper accepts, which no command sends yet. A malformed policy, or one that uses
   what is not supported yet, refuses writes; a malformed one that names `no-copy` or holds the word
   `off` (`mode=off;`, `mode: off`; OD-78), or one that cannot be read, refuses reads too. The refusal is `precondition` `policy` with its `reason`, exit 3; a
-  `discover` ends with `extract`, exit 2, when its first script or one of a dataset it needs is
-  refused, and skips an optional dataset whose script is. `run --raw` is not covered. A profile takes
+  `discover` ends the same way at the first of its scripts that is refused, and publishes nothing
+  (FIX-319). `run --raw` is not covered. A profile takes
   `SN_WRITES=story-only`; any other value is a configuration error. `doctor` shows it, and has a new
   check `policy` with what the last run read: never the policy's text or a key it lists. The wrapper
   grew by about 7 KB, so a dry run of a read with `--show-wrapped` is above the default stdout budget
@@ -1909,6 +1909,11 @@ show` prints the same text. Until now a string nested deeper than the members FI
   namespace rule and the never list's checks of a field set: a member of it whose name says it runs
   tests, in a script that names `sn_atf`, is `EXEC-ATF`, which a protected profile refuses whatever
   the flags, and a method named at run time on it may set a field the never list guards (FIX-200).
+- A refusal by the wrapper's check on any page ends a `discover` in every mode, whatever the dataset (FIX-319): no
+  further script, nothing published, the current build kept, exit 3 `precondition` with its kind. A page refused as
+  production deletes the staged rows and refuses the next `run --raw`; after any other kind `--resume` continues. Before,
+  an optional dataset refused so was skipped and the build published without it, and `--raw` went by an older `false`.
+  A refusal of the info script by a kind other than production exits 3 too, no longer 2 `extract`.
 - A `discover` drops the `false` that its host's `live.json` record holds for `run --raw` right after its first read of
   the instance, unless that read shows the same instance: the same `instance_id` on both sides and no other
   `instance_name`. So after a clone or a reset on the same host, whether the discover then publishes, stops at the

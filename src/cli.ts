@@ -697,14 +697,21 @@ export function runExit(result: RunLike): number {
 /**
  * A production refusal (B-268): the instance says it is production, which live.json keeps for `--raw` (FIX-139) and the
  * class record keeps for OD-46's floor (FIX-263); the refusal proves the flag though nothing ran, so it is all it gives,
- * with the identity its answer reported, which tells the instance's own later `false` from another's.
+ * with the identity its answer reported, which tells the instance's own later `false` from another's. `at`: when that
+ * answer arrived, where the command knows it (a discover, FIX-319).
  */
-function keepProduction(ctx: Context, profile: InstanceProfile, output: { warnings?: string[] }, live: LiveIdentity | undefined): void {
+function keepProduction(
+  ctx: Context,
+  profile: InstanceProfile,
+  output: { warnings?: string[] },
+  live: LiveIdentity | undefined,
+  at: number = ctx.deps.now(),
+): void {
   const host = new URL(profile.baseUrl).host;
   afterRun(ctx, output, "production not recorded", () => {
     const root = knowledgeDir(profile.name, ctx.home);
     mkdirSync(root, { recursive: true, mode: 0o700 });
-    recordProduction(root, host, ctx.deps.now());
+    recordProduction(root, host, at);
   });
   afterRun(ctx, output, "class record not written", () => {
     const reported = { instanceName: live?.instanceName, instanceId: live?.instanceId, production: "true" as const };
@@ -879,6 +886,8 @@ interface KnowledgeBuild extends FailureDetail {
   failure?: string;
   message?: string;
   precondition?: Precondition;
+  needsUserConfirmation?: false;
+  stopRetrying?: true;
   ran?: Ran;
   cause?: NetworkCause;
   startedAt?: string;
@@ -923,7 +932,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   const renamed = ctx.values.incremental ? kbMaxAgeWarning(ctx.deps.env) : undefined;
   if (renamed) result.warnings = [renamed, ...(result.warnings ?? [])];
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
-  if (!result.ok && result.precondition?.kind === "production") keepProduction(ctx, profile, result, result.live);
+  if (!result.ok && result.precondition?.kind === "production") keepProduction(ctx, profile, result, result.live, result.refusedAt);
   if (!result.ok) {
     return {
       ok: false,
@@ -931,6 +940,8 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
       message: result.message,
       ...failureDetail(result),
       ...(result.precondition ? { precondition: result.precondition } : {}),
+      // As a run's refusal: the same command is refused again, and no confirmation of the user changes that.
+      ...(result.refusedAt !== undefined ? { needsUserConfirmation: false as const, stopRetrying: true as const } : {}),
       ...(result.ran ? { ran: result.ran } : {}),
       ...(result.cause ? { cause: result.cause } : {}),
       ...(result.startedAt ? { startedAt: result.startedAt } : {}),
@@ -3059,7 +3070,7 @@ const COMMANDS: readonly Command[] = [
       const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, ...shown, host: new URL(profile.baseUrl).host };
       refreshProduction(ctx, profile, discovered, result.precondition?.kind === "production" ? "true" : undefined);
       addClassWarnings(ctx, discovered);
-      print(ctx, markUntrusted(discovered, ["excerpt"]));
+      print(ctx, markUntrusted(discovered, ["excerpt", "precondition"]));
       return outcome(ctx, result);
     },
   },

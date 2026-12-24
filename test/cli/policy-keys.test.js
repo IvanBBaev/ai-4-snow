@@ -7,7 +7,7 @@ import path from "node:path";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { createKey } from "../../build/approval/key-file.js";
 import { liveRecord, readLive, saveLive } from "../../build/knowledge/identity.js";
-import { knowledgeDir } from "../../build/knowledge/store.js";
+import { currentBuild, knowledgeDir } from "../../build/knowledge/store.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptsBackground } from "../support/fake-fetch.mjs";
 import { FP, OTHER_FP, UNREADABLE } from "../support/policy-table.mjs";
@@ -79,7 +79,7 @@ test("AC 1: off, no-copy, a malformed policy that names either and an unreadable
     const label = String(text);
     const at = setup(text);
     assert.deepEqual(reasonOf(await runCli(["run", "-", "-i", "dev"], { ...at, stdin: "return 7;" })), refused(reason), label);
-    // The documents of a refused probe and discover are outside their schemas, as FIX-080's Outcome names.
+    // The document of a refused probe is outside its schema, as FIX-080's Outcome names.
     const probe = await runCli(["probe", "--capabilities", "-i", "dev"], { ...at, validate: false });
     assert.deepEqual(
       [probe.exit, probe.json.failure, probe.json.precondition?.kind, probe.json.precondition?.detail?.reason],
@@ -87,13 +87,49 @@ test("AC 1: off, no-copy, a malformed policy that names either and an unreadable
       label,
     );
     assert.equal(probe.json.capabilities, undefined, label);
-    // A discover stops at its first script; that it reports the refusal as its own kind is B-270's.
+    // A discover stops at its first script, with the refusal's own kind (FIX-319).
     const posts = at.instance.calls.filter((call) => call.key === "POST sys.scripts.do").length;
-    const discover = await runCli(["discover", "-i", "dev"], { ...at, validate: false });
-    assert.deepEqual([discover.exit, discover.json.failure], [2, "extract"], label);
-    assert.match(discover.json.message, /^instance info: The instance policy \(ai4snow\.policy\)/, label);
+    const discover = await runCli(["discover", "-i", "dev"], at);
+    assert.deepEqual(reasonOf(discover), refused(reason), label);
+    assert.match(discover.json.message, /^The instance policy \(ai4snow\.policy\).* Nothing was read and nothing was published\.$/, label);
     assert.equal(at.instance.calls.filter((call) => call.key === "POST sys.scripts.do").length, posts + 1, label);
     assert.equal(at.writes(), 0, label);
+  }
+});
+
+test("FIX-319: a policy set midway that stops reads ends a discover at that page, optional or required: exit 3, nothing published, resumable", async () => {
+  for (const [i, [text, reason]] of STOPS.entries()) {
+    // In turn the page of a required dataset and of an optional one; `mode=off` at both.
+    for (const page of i === 0 ? ["fields p1", "overrides p1"] : [i % 2 ? "overrides p1" : "fields p1"]) {
+      const label = `${String(text)} ${page}`;
+      const at = setup(`keys=${FP}; writes=story-only`);
+      const answer = scriptsPageAnswer(at.runtime);
+      const posted = [];
+      const instance = fakeFetch(
+        scriptsBackground((call) => {
+          posted.push(/ discover \S+ (info|\S+ p\d+)/.exec(call.body.get("script"))[1]);
+          if (posted.at(-1) === page) {
+            if (text === UNREADABLE) at.runtime.unreadable(PROP);
+            else at.runtime.setProperty(PROP, text);
+          }
+          return answer(call);
+        }),
+      );
+      const out = await runCli(["discover", "-i", "dev"], { env: at.env, fetchImpl: instance.fetchImpl });
+      assert.deepEqual([...reasonOf(out), out.json.resumable], [...refused(reason), true], label);
+      assert.match(out.json.message, new RegExp(`The discover stopped at ${page.replace(" p", " page ")}: nothing more was read`), label);
+      assert.equal(posted.at(-1), page, `${label}: no script after the refused one`);
+      assert.equal(currentBuild("dev", dataDir(at.env)), undefined, `${label}: nothing published`);
+    }
+  }
+});
+
+test("FIX-319: a policy that refuses only writes (writes=story-only, keys, one that counts as read-only) lets a discover run to its build", async () => {
+  for (const text of ["writes=story-only", `keys=${OTHER_FP}`, "mode=read-only", "writes=story-only;"]) {
+    const at = setup(text);
+    const { exit, json } = await runCli(["discover", "-i", "dev"], at);
+    assert.deepEqual([exit, json.published], [0, true], `${text}: ${JSON.stringify(json)}`);
+    assert.ok(!json.warnings.some((warning) => warning.includes("instance policy")), text);
   }
 });
 

@@ -22,6 +22,8 @@ export function schemaFor(doc, exit) {
   // one that a write of the same script with an unknown outcome refused (`unresolved`, B-023), and a
   // dry run of a script the run would refuse (`blocked` or `protected`, B-275).
   if (doc.command === "run" && (doc.failure === "precondition" || doc.failure === "unresolved" || doc.dryRun === true)) return "run";
+  // So is a discover that the wrapper's check refused at its first script or at a page (FIX-319).
+  if (doc.command === "discover" && doc.failure === "precondition") return "discover";
   if ((exit === 3 || exit === 64 || exit === 70) && "failure" in doc) return "error";
   return doc.command.replace(/ /g, "-");
 }

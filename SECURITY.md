@@ -59,7 +59,8 @@ security fixes; this table is updated then.
 - **An instance that says it is production is refused.** Every run reads
   `glide.installation.production` once, before the script's first line. When it is `true` (any
   case, trimmed) the run exits 3 `production` with `ran: "no"`, and `discover` reads nothing
-  beyond that property; no flag unlocks it, and the CLI never sets the property: the person sets
+  beyond that property; one that turns `true` during a `discover` ends it at the next script, in every
+  mode, with nothing published and the staged rows deleted (FIX-319); no flag unlocks it, and the CLI never sets the property: the person sets
   it to `false` in the instance's UI. Any other value (missing, empty, `0`, unreadable) is
   unknown, which runs outside a story. `--raw` sends no wrapper, so it runs only where the last
   wrapped run on the instance read `false` (kept in `live.json`); `true`, unknown or no run yet is

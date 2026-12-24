@@ -24,7 +24,7 @@ import {
   UNKNOWN_ORDER,
 } from "../build/knowledge/incremental.js";
 import { readLines, tsvLine } from "../build/knowledge/staging.js";
-import { FORMAT_VERSION, MIN_TABLES, RAW_DIR, readTsv, REQUIRED_TABLES } from "../build/knowledge/store.js";
+import { currentBuild, FORMAT_VERSION, knowledgeDir, MIN_TABLES, RAW_DIR, readTsv, REQUIRED_TABLES } from "../build/knowledge/store.js";
 import { MASK_VERSION } from "../build/mask/index.js";
 import { formatTime } from "../eval/fake-glide/db.mjs";
 import { createRuntime, hashId } from "../eval/fake-glide/index.mjs";
@@ -100,6 +100,7 @@ function instance(datasets = [...ALWAYS, "business_rules", "ui_policies"].map(sp
   const at = {
     db: runtime.db,
     session,
+    home,
     host: HOSTS[0],
     datasets,
     /** A discover into the instance's knowledge, or into another `home`. */
@@ -938,6 +939,103 @@ test("FIX-259: the order a refresh found is kept when it publishes nothing, so t
   touch();
   await at.refresh();
   assert.equal(at.last.published, false);
+});
+
+// --- a refusal by the wrapper's check in the second read of a refresh (FIX-319) ----------------------------------
+
+/**
+ * Refreshes `at`, whose knowledge is built, twice while the check refuses the second reading of page 1 of `file`, once as
+ * production and once by another kind, then resumes. The first reading went through, so the refused page is one of the
+ * dataset's read again in full, or of the refresh that reads everything: `why` is the progress line that says which.
+ */
+async function refusedAgain(at, file, why) {
+  const stop = `${file} p1`;
+  const root = knowledgeDir("dev", at.home);
+  const builds = () => [currentBuild("dev", at.home).id, readdirSync(path.join(root, "builds")).toSorted()];
+  const before = builds();
+  /** A discover, its result, scripts and progress; `kind`: how the second reading of the page is refused. */
+  const run = async (options, kind) => {
+    const [scripts, lines] = [[], []];
+    const session = (work) =>
+      at.session((executor) =>
+        work({
+          ...executor,
+          exec(body, given) {
+            const script = / discover \S+ (info|\S+ p\d+)/.exec(given.trailer)[1];
+            scripts.push(script);
+            if (kind && script === stop && scripts.filter((sent) => sent === stop).length === 2)
+              return Promise.resolve({ ok: false, failure: "precondition", ran: "no", precondition: { kind, message: `refused: ${kind}.` }, logs: [] });
+            return executor.exec(body, given);
+          },
+        }),
+      );
+    const profile = { name: "dev", baseUrl: `https://${at.host}`, user: "admin", password: "pw", protected: false, file: "" };
+    const result = await discover(profile, { session, datasets: at.datasets, home: at.home, progress: (line) => void lines.push(line), ...options });
+    return { result, scripts, lines };
+  };
+  for (const kind of ["production", "policy"]) {
+    const { result, scripts, lines } = await run({ incremental: true }, kind);
+    assert.ok(
+      lines.some((line) => why.test(line)),
+      `${kind}: ${lines.join("\n")}`,
+    );
+    assert.deepEqual([result.ok, result.failure, result.precondition?.kind, result.ran], [false, "precondition", kind, "no"], JSON.stringify(result));
+    assert.deepEqual([scripts.at(-1), scripts.filter((sent) => sent === stop).length], [stop, 2], `${kind}: no script after the refused one`);
+    assert.deepEqual(builds(), before, `${kind}: nothing published, the current build stays`);
+    const kept = kind !== "production";
+    assert.deepEqual([existsSync(path.join(root, "staging")), result.resumable === true], [kept, kept], `${kind}: the staged rows`);
+  }
+  const incremental = !/everything/.test(why.source);
+  const resumed = await run({ resume: true, incremental });
+  assert.equal(resumed.result.ok, true, resumed.result.message);
+  assert.ok(resumed.scripts.includes(stop) && !resumed.scripts.includes("tables p1"), `from the refused page: ${resumed.scripts}`);
+  assert.deepEqual(differences(path.join(resumed.result.dir, RAW_DIR), await at.read()), {});
+}
+
+test("FIX-319: a refusal while a dataset whose count diverged is read again in full ends the refresh, a required dataset or an optional one", async () => {
+  for (const file of ["choices", "ui_policies"]) {
+    const at = await built();
+    at.db.delete(at.db.rows(specOf(file).table)[0]);
+    await refusedAgain(at, file, new RegExp(`^reading ${file} again in full \\(diverged: `));
+  }
+});
+
+test("FIX-319: a refusal while a dataset is read again in full for an unknown or a changed order ends the refresh", async () => {
+  const unknown = policiesOnly([CAPITAL_B, "0".repeat(32)], "caseless");
+  await unknown.at.build();
+  unknown.at.db.now += 2 * DAY;
+  insert(unknown.at.db, unknown.spec, { sys_id: SMALL_A });
+  await refusedAgain(unknown.at, "ui_policies", /^reading ui_policies again in full \(unknown order: /);
+
+  const changed = policiesOnly([SMALL_A, CAPITAL_B]);
+  await changed.at.build();
+  changed.at.db.caselessIds = true;
+  changed.at.db.now += 2 * DAY;
+  for (const id of [SMALL_C, CAPITAL_D]) {
+    insert(changed.at.db, changed.spec, { sys_id: id });
+    changed.at.db.now += HOUR;
+  }
+  await refusedAgain(changed.at, "ui_policies", /^reading ui_policies again in full \(changed order: /);
+});
+
+test("FIX-319: a refusal while a refresh reads everything, for a store application or a plugin, ends it, on a required dataset or an optional one", async () => {
+  for (const [file, change, why] of [
+    [
+      "choices",
+      (at) =>
+        edit(
+          at.db,
+          at.db.rows("sys_scope").find((row) => row.sys_class_name === STORE_APP),
+          { version: "2.0" },
+        ),
+      /^reading everything: the store applications /,
+    ],
+    ["ui_policies", (at) => editRow(at, "plugins", { version: "2.0" }), /^reading everything: the active plugins changed$/],
+  ]) {
+    const at = await built();
+    change(at);
+    await refusedAgain(at, file, why);
+  }
 });
 
 test("an unchanged state publishes nothing, read in part or in full, and the watermarks and the last full read move on (B-330)", async () => {

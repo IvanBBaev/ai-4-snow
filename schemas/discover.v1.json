@@ -24,6 +24,7 @@
         "extract",
         "unknown",
         "interrupted",
+        "precondition",
         "busy",
         "io"
       ]
@@ -66,6 +67,38 @@
         "path"
       ],
       "additionalProperties": false
+    },
+    "precondition": {
+      "type": "object",
+      "description": "FIX-319: the check of the wrapper's before() that refused the info script or a page of any dataset before its first line, with its kind: exit 3. It ends the discover: no further script is sent, nothing is published and the current build stays. production: the staged rows are deleted and run --raw is refused from then on; any other kind: they are kept (resumable). Instance output, untrusted like message.",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "needsUserConfirmation": {
+      "const": false,
+      "description": "With a precondition of the wrapper's check: no confirmation unlocks it."
+    },
+    "stopRetrying": {
+      "const": true,
+      "description": "With a precondition of the wrapper's check: the same command, --resume too, is refused again until the instance changes."
+    },
+    "ran": {
+      "enum": [
+        "no",
+        "unknown"
+      ],
+      "description": "With a precondition. no: the refused script did not run; the pages before it did. unknown: a refusal on this machine, not the wrapper's, after an earlier script was sent."
     },
     "hint": {
       "type": "string",

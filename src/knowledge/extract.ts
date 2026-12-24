@@ -16,8 +16,8 @@
 
 import { gunzipSync } from "node:zlib";
 import { maskColumn, maskLogLine, type MaskContext, type MaskRule } from "../mask/index.js";
-import type { ScriptExecutor } from "../runner.js";
-import { attributionTrailer, freshAttribution, type Attribution, type LiveIdentity } from "../protocol.js";
+import type { ExecResult, ScriptExecutor } from "../runner.js";
+import { attributionTrailer, freshAttribution, type Attribution, type LiveIdentity, type Precondition } from "../protocol.js";
 
 export interface DatasetSpec {
   /** Output file name (without extension). */
@@ -764,17 +764,43 @@ export interface Extracted {
 
 export class ExtractError extends Error {}
 
-/** The instance says it is production (B-268): no discover mode or capabilities probe reads a dataset page. */
-export class ProductionRefused extends ExtractError {
-  /** The identity the refused answer reported, which the class record keeps with the flag (FIX-263). */
-  readonly live: LiveIdentity | undefined;
-  constructor(live?: LiveIdentity) {
-    super(
-      "The instance says it is production (glide.installation.production is true). No flag unlocks this. Nothing was read beyond that property; " +
-        "the CLI never sets it: the person sets it to false in the instance UI.",
-    );
-    this.live = live;
+/**
+ * The wrapper's check refused a script of the discover before its first line (FIX-319): a decision about the whole
+ * discover, never a dataset's own failure, so it ends every mode at that script.
+ */
+export class CheckRefused extends ExtractError {
+  constructor(
+    readonly precondition: Precondition,
+    /** The identity the refused answer reported, which the class record keeps with the production flag (FIX-263). */
+    readonly live?: LiveIdentity,
+  ) {
+    super(precondition.message);
   }
+}
+
+/** The instance says it is production (B-268): no discover mode or capabilities probe reads another page. `page`: the one it refused; none for the info script. */
+export class ProductionRefused extends CheckRefused {
+  constructor(live?: LiveIdentity, page?: string) {
+    const read = page === undefined ? "Nothing was read beyond that property" : stoppedAt(page);
+    const message =
+      `The instance says it is production (glide.installation.production is true). No flag unlocks this. ${read}; ` +
+      "the CLI never sets it: the person sets it to false in the instance UI.";
+    super({ kind: "production", message }, live);
+  }
+}
+
+const stoppedAt = (page: string): string => `The discover stopped at ${page}: nothing more was read and nothing was published`;
+
+/**
+ * The refusal of `run` by the wrapper's check, or undefined when it was not refused so. By the class of the refusal, so
+ * a kind added later ends a discover too; `schema` alone is about the script's own names.
+ */
+function checkRefusal(run: ExecResult, page?: string): CheckRefused | undefined {
+  const { precondition } = run;
+  if (run.ok || precondition === undefined || precondition.kind === "schema") return undefined;
+  if (precondition.kind === "production") return new ProductionRefused(run.live, page);
+  const message = `${precondition.message} ${page === undefined ? "Nothing was read and nothing was published" : stoppedAt(page)}.`;
+  return new CheckRefused({ ...precondition, message }, run.live);
 }
 
 /** Why a script failed. The platform's error line and a script error are instance output: masked as log lines, since a skipped dataset keeps its reason (B-250). */
@@ -943,6 +969,8 @@ async function extractDataset(
   for (;;) {
     const number = state.pages + 1;
     const run = await executor.exec(pageScript(spec, state.cursor), { trailer: pageTrailer(attribution, spec, number) });
+    const refused = checkRefusal(run, `${spec.file} page ${number}`);
+    if (refused) throw refused;
     if (!run.ok) return { reason: describe(run) };
     const page = checkPage(run.result, spec);
     if ("missing" in page) return { reason: `table ${spec.table} does not exist`, missing: true };
@@ -982,10 +1010,11 @@ async function extractDataset(
   }
 }
 
-/** Runs the instance info script and checks its answer. */
+/** Runs the instance info script and checks its answer. Throws CheckRefused when the wrapper's check refused it. */
 export async function instanceInfo(executor: ScriptExecutor, attribution: Attribution): Promise<InstanceInfo> {
   const infoRun = await executor.exec(INSTANCE_SCRIPT, { trailer: infoTrailer(attribution) });
-  if (!infoRun.ok && infoRun.precondition?.kind === "production") throw new ProductionRefused(infoRun.live);
+  const refused = checkRefusal(infoRun);
+  if (refused) throw refused;
   if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
   if (isRecord(infoRun.result) && infoRun.result.production === "true") throw new ProductionRefused(infoRun.live);
   const info = checkInfo(infoRun.result);
@@ -996,7 +1025,8 @@ export async function instanceInfo(executor: ScriptExecutor, attribution: Attrib
 /**
  * Pages every dataset into `target`, continuing each from the state the target reports.
  * Returns the warnings (optional datasets skipped); throws ExtractError when a required
- * dataset fails. Session failures (network, timeout, interruption) propagate as thrown.
+ * dataset fails, and CheckRefused when the wrapper's check refused a page of any dataset (FIX-319).
+ * Session failures (network, timeout, interruption) propagate as thrown.
  * Every page carries the discover's attribution (B-257). `context`: the instance's host, for the masking.
  */
 export async function extractInto(

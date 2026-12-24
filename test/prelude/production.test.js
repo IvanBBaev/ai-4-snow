@@ -259,8 +259,7 @@ test("discover through the CLI on an instance that says it is production: exit 3
   const runtime = createRuntime();
   runtime.setProperty(PROP, "true");
   const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
-  // Its document is outside discover.v1.json, which has none of the three values (named in FIX-080's Outcome).
-  const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: instance.fetchImpl, validate: false });
+  const { exit, json } = await runCli(["discover", "-i", "dev"], { env, fetchImpl: instance.fetchImpl });
   assert.deepEqual([exit, json.failure, json.ran, json.precondition?.kind], [3, "precondition", "no", "production"], JSON.stringify(json));
   assert.equal(instance.log().filter((key) => key === "POST sys.scripts.do").length, 1);
 });

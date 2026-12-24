@@ -608,8 +608,8 @@ test("FIX-263: a run, a probe --capabilities or a discover the wrapper refuses a
     const env = testEnv();
     stored(env, "internal");
     const fetchImpl = fakeFetch(scriptsBackground(scriptsPageAnswer(createRuntime({ seed: production })))).fetchImpl;
-    // A refused probe's and discover's documents are outside their schemas, as FIX-080's Outcome names.
-    const refused = await runCli(argv, { env, stdin: "return 1;", fetchImpl, now: () => Date.now(), validate: argv[0] === "run" });
+    // A refused probe's document is outside its schema, as FIX-080's Outcome names.
+    const refused = await runCli(argv, { env, stdin: "return 1;", fetchImpl, now: () => Date.now(), validate: argv[0] !== "probe" });
     assert.deepEqual([refused.exit, refused.json.failure], [3, "precondition"], argv[0]);
     assert.equal(typeof recordOf(env, "dev").production, "string", `${argv[0]}: the record takes the refusal's flag`);
     assert.deepEqual(recordOf(env, "dev").marks, marks, `${argv[0]}: and the identity the refusal reported`);

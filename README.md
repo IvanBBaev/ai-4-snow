@@ -1388,10 +1388,10 @@ missing or empty property limits nothing outside a story.
 
 A refusal exits 3 with `failure: "precondition"`, `precondition.kind: "policy"`, `ran: "no"` and the
 reason in `precondition.detail.reason`: `mode`, `writes`, `malformed` or `unsupported`. No flag
-unlocks it. A `discover` ends with exit 2, `failure: "extract"` and the same message when the policy
-refuses its first script or one of a dataset it needs. A refusal of an optional dataset's script, as
-when the policy changes midway, only skips that dataset with a warning: the discover goes on, exits
-0 and publishes a build without it. The policy's text and its keys never leave the instance: a run
+unlocks it. A `discover` whose first script or any later one is refused, as when the policy changes
+midway, ends there with the same exit and kind, whatever the dataset, and publishes nothing; the rows
+staged so far stay for `--resume` (FIX-319). Its scripts only read, so a policy that refuses only
+writes does not stop it. The policy's text and its keys never leave the instance: a run
 reads back only whether there is a policy, its SHA-256, its number of keys, `writes` and `mode`,
 which `doctor` shows.
 
@@ -2151,6 +2151,22 @@ among it how an instance orders sys_ids with capitals: a page may run in code-po
 order that ignores letter case, the first page that only one of them fits fixes the order for the
 rest of its dataset, and a page in neither order fails its dataset. Every sys_id of a page is
 checked, not only its first and last (FIX-259).
+
+A refusal by the wrapper's check, on the instance info script or on a page of any dataset, ends the
+discover in every mode (FIX-319): it sends no further script, publishes nothing and leaves the
+current build as it is. It exits 3 with `failure: "precondition"`, the kind in `precondition.kind`,
+`ran: "no"` (the refused script; the pages before it ran), `needsUserConfirmation: false` and
+`stopRetrying: true`. When the instance says that it is production, the staged rows are deleted and
+`run --raw` is refused until a wrapped run reads `false`. After a refusal of any other kind the
+staged rows stay (`resumable: true`), and the command in `hint` continues from the refused page once
+the instance no longer refuses it; after an `--all-domains` discover, add `--all-domains --reason <why>`
+to it, since without them it starts over in the session's domains. Any other failure that
+a page is answered with is taken as its dataset's, be it a missing table, a script that fails, a CSRF
+rejection, a sign-in page or an HTTP error: an optional dataset is skipped with a warning and the
+build is published without it (an incremental refresh keeps the rows of the build it started from,
+but not those of a missing table), and a dataset that discover needs ends it with exit 2. A page that
+gets no answer (a lost connection, a timeout) or is interrupted ends the discover too: nothing is
+published, and `--resume` continues it.
 
 `discover --incremental` reads the rows updated since the current build (by
 `sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows

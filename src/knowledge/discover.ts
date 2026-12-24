@@ -20,6 +20,9 @@
 // A discover, full or not, that read what the current build holds publishes nothing (B-330): the
 // build stays, confirmed.json keeps the time, the last full read and the watermarks, and the
 // identity read is recorded as after a run, so a STALE.md that it contradicts goes.
+// A script that the wrapper's check refuses, the info script or a page of any dataset, ends the
+// discover in every mode (FIX-319): nothing more is sent, nothing is published and the build stays.
+// The staged rows go when the instance said it is production, else they stay for --resume.
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
@@ -42,11 +45,11 @@ import {
 } from "../runner.js";
 import type { FetchLike } from "../session.js";
 import {
+  CheckRefused,
   DATASETS,
   datasetsFor,
   extractInto,
   ExtractError,
-  ProductionRefused,
   instanceInfo,
   SESSION_DOMAINS,
   skippedWarning,
@@ -144,10 +147,12 @@ export type DiscoverResult =
       ok: false;
       failure: FailureKind | "extract" | "busy";
       message: string;
-      /** precondition: the refusal that stopped it before any page (B-268). */
+      /** precondition: the refusal that stopped it, at its first script (B-268) or at a page (FIX-319). */
       precondition?: Precondition;
       /** A production refusal's: the identity its answer reported, for the class record (FIX-263). Not printed. */
       live?: LiveIdentity;
+      /** With a refusal by the wrapper's check: when its answer arrived, which orders it among the reads of the production flag (FIX-211). Not printed. */
+      refusedAt?: number;
       /** Only with a precondition or a POST hook's refusal (FIX-080): "unknown" once a script of the session was sent. */
       ran?: Ran;
       cause?: NetworkCause;
@@ -476,7 +481,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       }
       return { info, staging, read, plan, refresh, resumedAt, warnings: [...warnings, ...shortReads(staging, read)] };
     } catch (error) {
-      if (error instanceof ProductionRefused) return { production: error.message, ...(error.live ? { live: error.live } : {}) };
+      if (error instanceof CheckRefused) return { refused: error, refusedAt: (now ?? Date.now)() };
       if (error instanceof ExtractError) return { error: error.message };
       // Carried out of the session (which would read it as a session failure) and reported by discover().
       if (error instanceof LockLostError) return { lost: error };
@@ -505,15 +510,13 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       ...(outcome.precondition || (HOOK_FAILURES as readonly string[]).includes(outcome.failure) ? { ran: outcome.ran } : {}),
     });
   if ("lost" in outcome.value) throw outcome.value.lost;
-  if ("production" in outcome.value) {
-    return withNotes({
-      ok: false,
-      failure: "precondition",
-      ran: "no",
-      message: outcome.value.production ?? "",
-      precondition: { kind: "production", message: outcome.value.production ?? "" },
-      ...("live" in outcome.value && outcome.value.live ? { live: outcome.value.live } : {}),
-    });
+  if ("refused" in outcome.value) {
+    const { refusedAt } = outcome.value;
+    const { precondition, live, message } = outcome.value.refused as CheckRefused;
+    const result = { ok: false, failure: "precondition", ran: "no", message, precondition, ...(live ? { live } : {}), refusedAt } as const;
+    if (precondition.kind !== "production") return failed(result);
+    dropStagedOfProduction(root, lock, notes);
+    return withNotes(result);
   }
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
   if ("another" in outcome.value) {
@@ -579,6 +582,19 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     refresh,
     ...(carried ? { pages: carried } : {}),
   });
+}
+
+/**
+ * Deletes the rows staged so far, which are production's (FIX-319). Fenced as every write, but a lock lost to another
+ * command, or that cannot be renewed, only leaves them, with a note: the refusal is still reported, so `--raw` hears of it.
+ */
+function dropStagedOfProduction(root: string, lock: Lock, notes: string[]): void {
+  try {
+    lock.renew();
+    if (!discardStaging(root)) notes.push("the staged rows could not all be deleted; a plain discover deletes them");
+  } catch (error) {
+    notes.push(`the staged rows were not deleted: ${error instanceof LockLostError ? "another command took the knowledge lock over" : errorText(error)}`);
+  }
 }
 
 /** Carries the previous build's cached pages into the new build; best effort: a failure is a note, never a failed discover. */

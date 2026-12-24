@@ -201,8 +201,8 @@ test("the target of a run, a probe and a discover on a protected instance shows 
       appendFileSync(writeInstance(env, "dev", { protected: true }), `SN_TICKET_WAIVER="${WAIVER}"\n`);
       const runtime = createRuntime({ seed: { ...seed, properties: { ...seed.properties, [PRODUCTION]: production } } });
       const { fetchImpl } = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
-      // A refused probe's and discover's documents are outside their schemas, as FIX-080's Outcome names.
-      const validate = argv[0] === "run" || production === "false";
+      // A refused probe's document is outside its schema, as FIX-080's Outcome names.
+      const validate = argv[0] !== "probe" || production === "false";
       const { json } = await runCli([...argv, "-i", "dev", "--allow-protected", "--reason", "the user confirmed"], {
         env,
         stdin: "return 1;",

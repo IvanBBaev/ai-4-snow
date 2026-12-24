@@ -369,6 +369,12 @@ export interface DiscoverOutput extends VerboseFields, FailureDetail {
   cause?: NetworkCause;
   /** `failure: "io"`: the history line a protected instance needs before the POST was not written (B-227). */
   io?: IoDetail;
+  /** `failure: "precondition"` (FIX-319): the wrapper's check that refused the info script or a page, which ended the discover. */
+  precondition?: Precondition;
+  needsUserConfirmation?: false;
+  stopRetrying?: true;
+  /** With a refusal: what is known of the script it names, not of the pages read before it. */
+  ran?: Ran;
   instance: string;
   /** busy: when the command holding the instance's knowledge lock took it: a discover, a purge or a change of the data class, as the message names it (FIX-054, FIX-282). */
   startedAt?: string;

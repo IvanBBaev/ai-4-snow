@@ -109,6 +109,47 @@ oldest.addAggregate('MAX', 'opened_at');
 oldest.query();
 out.oldest = oldest.next() ? oldest.getAggregate('MAX', 'opened_at') : null;
 
+// Nor does the MIN's own order: where a row has the field empty, its group comes first (FIX-320).
+var least = new GlideAggregate('incident');
+least.addEncodedQuery('active=true^ORDERBYopened_at');
+// expect: CORR-AGG-IMPLICIT-GROUP@+1
+least.addAggregate('MIN', 'opened_at');
+least.query();
+out.least = least.next() ? least.getAggregate('MIN', 'opened_at') : null;
+var leastOnly = new GlideAggregate('incident');
+// expect: CORR-AGG-IMPLICIT-GROUP@+1
+leastOnly.addAggregate('min', 'opened_at');
+leastOnly.addEncodedQuery('ORDERBYopened_at');
+leastOnly.setGroup(true);
+leastOnly.query();
+if (leastOnly.next()) out.leastOnly = leastOnly.getAggregate('MIN', 'opened_at');
+// A field the analyzer cannot read: no order puts a MIN or a SUM first, and an ascending one no MAX.
+var leastAny = new GlideAggregate('incident');
+leastAny.addEncodedQuery('active=true^ORDERBYopened_at');
+// expect: CORR-AGG-IMPLICIT-GROUP@+1
+leastAny.addAggregate('MIN', A4S.params.field);
+leastAny.query();
+out.leastAny = leastAny.next() ? leastAny.getAggregate('MIN', A4S.params.field) : null;
+var sumAny = new GlideAggregate('incident');
+sumAny.addEncodedQuery('active=true^ORDERBYDESCreassignment_count');
+// expect: CORR-AGG-IMPLICIT-GROUP@+1
+sumAny.addAggregate('SUM', A4S.params.field);
+sumAny.query();
+out.sumAny = sumAny.next() ? sumAny.getAggregate('SUM', A4S.params.field) : null;
+var mostAny = new GlideAggregate('incident');
+mostAny.addEncodedQuery('active=true^ORDERBYopened_at');
+// expect: CORR-AGG-IMPLICIT-GROUP@+1
+mostAny.addAggregate('MAX', A4S.params.field);
+mostAny.query();
+out.mostAny = mostAny.next() ? mostAny.getAggregate('MAX', A4S.params.field) : null;
+// Nor does a descending order by another field put a MAX first.
+var mostOther = new GlideAggregate('incident');
+mostOther.addEncodedQuery('active=true^ORDERBYDESCpriority');
+// expect: CORR-AGG-IMPLICIT-GROUP@+1
+mostOther.addAggregate('MAX', 'opened_at');
+mostOther.query();
+out.mostOther = mostOther.next() ? mostOther.getAggregate('MAX', 'opened_at') : null;
+
 // Another path that shares the first segment, or only its start, is not the group's field.
 var email = new GlideAggregate('incident');
 email.addAggregate('COUNT');

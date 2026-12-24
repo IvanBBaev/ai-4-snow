@@ -770,8 +770,8 @@ const MAX_FIX_GROUPS = 3;
  * in the function of that query(); undefined otherwise. An ordered script that also reads every
  * field orderBy() and orderByDesc() name names its group, so its order is no finding; an aggregate on
  * a field still is, unless the script reads that field too, since it groups the rows as well. An encoded query's
- * `ORDERBY` is not known to group, so it is no finding of its own; it excuses only an aggregate
- * whose answer its first group holds, or whose group the script names as above.
+ * `ORDERBY` is not known to group, so it is no finding of its own; it excuses only a `MAX` of the field
+ * it orders by, descending, or an aggregate whose group the script names as above.
  */
 function implicitGroup(
   calls: readonly CallUse[],
@@ -899,9 +899,13 @@ function groupReads(members: readonly MemberUse[], values: Values, parents: Read
 const readsField = (reads: GroupReads, field: string): boolean =>
   reads.unknown || reads.paths.has(field) || (reads.open.size > 0 && pathsThrough(field).some((path) => reads.open.has(path)));
 
-/** True when the first group of the aggregate's own field, in the encoded query's order, holds the total: the newest date first is the MAX (the oldest first the MIN, where no row has the field empty). */
+/**
+ * True when the encoded query's order puts the total in the first group of the aggregate's own field: the `MAX` with a
+ * descending order (an aggregated field the analyzer cannot read may be the order's), until B-139 has observed where empty
+ * values sort. No other aggregate: the `MIN`'s first group is the empty one where a row has the field empty (FIX-320, OD-79 E19-Q3).
+ */
 const firstGroupHolds = (type: string, field: string | undefined, order: { field: string; descending: boolean }): boolean =>
-  field === undefined || (order.field === field && ((type === "MAX" && order.descending) || (type === "MIN" && !order.descending)));
+  type === "MAX" && order.descending && (field === undefined || order.field === field);
 
 interface Reported {
   rule: string;

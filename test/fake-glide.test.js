@@ -393,6 +393,37 @@ test("the fix of an aggregate with two orderings gives the answer of the group t
   );
 });
 
+// FIX-320 (OD-79 E19-Q3): the empty group sorts first in this runtime; on an instance B-139 observes it.
+test("a MIN read once in its encoded order is the empty group's where a row has the field empty, and the analyzer blocks it", () => {
+  const seed = loadSeed();
+  const opened = seed.tables.incident.rows
+    .filter((row) => row.priority === 1)
+    .map((row) => row.opened_at)
+    .sort();
+  assert.ok(opened.length > 1 && opened[0] !== "");
+  const script = (extra = "", read = "return ga.next() ? ga.getAggregate('MIN', 'opened_at') : 'none';") =>
+    `var ga = new GlideAggregate('incident');\nga.addEncodedQuery('priority=1^ORDERBYopened_at');\nga.addAggregate('MIN', 'opened_at');\n${extra}ga.query();\n${read}`;
+  const forms = {
+    once: script(),
+    whole: script("ga.setGroup(false);\n"),
+    grouped: script("ga.groupBy('priority');\n"),
+    each: script("", "var o = [];\nwhile (ga.next()) o.push(ga.getAggregate('MIN', 'opened_at'));\nreturn o;"),
+  };
+  assert.equal(result(forms.once, createRuntime({ seed })), opened[0], "right while every row has the field set");
+  seed.tables.incident.rows.find((row) => row.priority === 1 && row.opened_at !== opened[0]).opened_at = "";
+  const runtime = createRuntime({ seed });
+  assert.equal(result(forms.once, runtime), null, "the empty group's: a wrong total");
+  assert.equal(result(forms.whole, runtime), opened[0]);
+  assert.equal(result(forms.grouped, runtime), opened[0]);
+  assert.equal(result(forms.each, runtime)[1], opened[0]);
+  const found = (text) =>
+    analyzeScript(text)
+      .findings.filter((f) => f.rule === "CORR-AGG-IMPLICIT-GROUP")
+      .map((f) => [f.action, f.line, f.fix]);
+  assert.deepEqual(found(forms.once), [["block", 3, "Add ga.setGroup(false); before ga.query()."]]);
+  for (const name of ["whole", "grouped", "each"]) assert.deepEqual(found(forms[name]), [], name);
+});
+
 test("the discovery watermark without setGroup(false) reads the oldest group, and the analyzer blocks that mutant", () => {
   const seed = loadSeed();
   for (const row of seed.tables.incident.rows) row.sys_updated_on = row.opened_at;

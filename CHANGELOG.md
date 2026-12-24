@@ -852,6 +852,12 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   `PERF-HOT-TABLE-SCAN` and `PERF-UNBOUNDED-QUERY`, where they apply, warn. Before,
   the queries past the 64th were not read. Split such a read into reads of at most 64 queries.
 
+- `CORR-AGG-IMPLICIT-GROUP` blocks a `MIN` read with one `next()` from a GlideAggregate whose encoded query orders by
+  the same field (`ORDERBYf`), without `groupBy` or `setGroup(false)`: where a row has the field empty, the first group
+  may be the empty one and the total wrong. So is a `MIN`, `SUM` or `AVG`, or a `MAX` in ascending order, of a field the
+  analyzer cannot read, whatever the encoded query orders by. Add `setGroup(false)` before `query()`. A `MAX` with
+  `ORDERBYDESCf` still passes (FIX-320).
+
 - `PERF-HUGE-TABLE`'s time window needs a lower bound on `sys_created_on` in every alternative of the
   query (OD-75): `=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`, `RELATIVEGT` or `RELATIVEGE`. An upper bound
   alone (`<`, `<=`, `RELATIVELT`, `RELATIVELE`), which keeps every older row, `RELATIVEEE`, and bounds

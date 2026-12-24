@@ -111,6 +111,32 @@ pair.addAggregate('SUM', 'reassignment_count');
 pair.query();
 if (pair.next()) out.pair = [pair.getValue('state'), pair.getValue('reassignment_count'), pair.getAggregate('SUM', 'reassignment_count')];
 
+// The MIN of the field the encoded query orders by (FIX-320): the whole result's, a group's, or every group read.
+var least = new GlideAggregate('incident');
+least.addEncodedQuery('active=true^ORDERBYopened_at');
+least.addAggregate('MIN', 'opened_at');
+least.setGroup(false);
+least.query();
+out.least = least.next() ? least.getAggregate('MIN', 'opened_at') : null;
+var leastOf = new GlideAggregate('incident');
+leastOf.addEncodedQuery('active=true^ORDERBYopened_at');
+leastOf.addAggregate('MIN', 'opened_at');
+leastOf.groupBy('category');
+leastOf.query();
+if (leastOf.next()) out.leastOf = [leastOf.getValue('category'), leastOf.getAggregate('MIN', 'opened_at')];
+var leastEach = new GlideAggregate('incident');
+leastEach.addEncodedQuery('active=true^ORDERBYopened_at');
+leastEach.addAggregate('MIN', 'opened_at');
+leastEach.query();
+out.leastEach = [];
+while (leastEach.next()) out.leastEach.push(leastEach.getAggregate('MIN', 'opened_at'));
+// The MAX of the field the encoded query orders by, descending, may still be read so, also by a name built at run time.
+var most = new GlideAggregate('incident');
+most.addEncodedQuery('active=true^ORDERBYDESCopened_at');
+most.addAggregate('MAX', A4S.params.field);
+most.query();
+out.most = most.next() ? most.getAggregate('MAX', A4S.params.field) : null;
+
 // No field orders the rows, and a GlideRecord has no groups.
 var none = new GlideAggregate('incident');
 none.addAggregate('COUNT');

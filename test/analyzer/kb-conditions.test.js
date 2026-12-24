@@ -405,6 +405,31 @@ const FORMS = [
       "var i = -1, n;\nfor (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) {\n  n = o.a.length;\n  while (A4S.params.x) {\n    if (A4S.params.y) i = n - 1;\n    if (i >= 0) gr.addQuery(o.a[i], 1);\n  }\n}",
     ],
     [
+      "a length another run of its function sets",
+      "var n;\nfunction w(l, again) {\n  n = l.length;\n  for (var i = 0; i < n; i++) {\n    if (again) w(['active', 'state', 'number'], 0);\n    gr.addQuery(l[i], 1);\n  }\n}\nw(['active'], 1);",
+    ],
+    [
+      "a length without var another run of its function sets",
+      "function w(l, again) {\n  n = l.length;\n  for (var i = 0; i < n; i++) {\n    if (again) w(['active', 'state', 'number'], 0);\n    gr.addQuery(l[i], 1);\n  }\n}\nw(['active'], 1);",
+    ],
+    [
+      "a list another run of its function sets",
+      "var l;\nfunction w(x, again) {\n  l = x;\n  for (var i = 1; i < l.length; i++) {\n    if (again) w(['active'], 0);\n    gr.addQuery(l[i], 1);\n  }\n}\nw(['active', 'state'], 1);",
+    ],
+    [
+      "a list another run of the function around sets",
+      "var l;\nfunction outer(x, again) {\n  l = x;\n  function w() {\n    var n = l.length;\n    for (var i = 0; i < n; i++) {\n      if (again) outer(['active'], 0);\n      gr.addQuery(l[i], 1);\n    }\n  }\n  w();\n}\nouter(['active', 'state'], 1);",
+    ],
+    [
+      "a list set again beside its loop",
+      "for (var k = 0; k < 2; k++) {\n  if (k) {\n    var n = o.a.length;\n    for (var j = 0; j < 1; j++) {\n      for (var o of [{ a: ['active', 'state'] }, { a: ['active'] }]) gs.info(k);\n      for (var i = 0; i < n; i++) gr.addQuery(o.a[i], 1);\n    }\n  }\n}",
+    ],
+    [
+      "a callback of another run of its function",
+      "var use;\nfunction w(l, first) {\n  if (first)\n    use = function (f, i) {\n      gr.addQuery(l[i], 1);\n    };\n  l.forEach(use);\n}\nw(['active'], 1);\nw(['active', 'state'], 0);",
+    ],
+    ["a callback's index changed through arguments", "['x', 'y'].forEach(function (f, i) {\n  arguments[1] = 9;\n  gr.addQuery(fs[i], 1);\n});"],
+    [
       "a length on one path",
       "function w(l) {\n  var n = 2;\n  if (A4S.params.x) n = l.length;\n  for (var i = 0; i < n; i++) gr.addQuery(l[i], 1);\n}\nw(['active', 'state']);\nw(['active']);",
     ],
@@ -800,6 +825,39 @@ const CORRECT = [
       "its last index from its length",
       "function each(l) {\n  for (var n = l.length, i = n - 1; i >= 0; i--) gr.addQuery(l[i], 1);\n}\neach(['active', 'state']);\neach(['number']);",
     ],
+    [
+      "its length and an early return",
+      "function each(l) {\n  var n = l.length;\n  if (!n) return;\n  for (var i = 0; i < n; i++) gr.addQuery(l[i], 1);\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    [
+      "its length in a while loop",
+      "function each(l) {\n  var n = l.length;\n  var i = 0;\n  while (i < n) {\n    gr.addQuery(l[i], 1);\n    i++;\n  }\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    [
+      "its length tested first",
+      "function each(l) {\n  var n = l.length;\n  if (n > 0) {\n    for (var i = 0; i < n; i++) gr.addQuery(l[i], 1);\n  }\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    [
+      "its length and a while loop from its end",
+      "function each(l) {\n  var n = l.length;\n  var i = n - 1;\n  while (i >= 0) {\n    gr.addQuery(l[i], 1);\n    i--;\n  }\n}\neach(['active', 'state']);\neach(['number']);",
+    ],
+    ["its length read in another function", "var n = fs.length;\nfunction w() {\n  for (var i = 0; i < n; i++) gr.addQuery(fs[i], 1);\n}\nw();"],
+    [
+      "an index set on two paths",
+      "if (A4S.params.y) fs.push('number');\nvar i;\nif (A4S.params.x) i = fs.length - 1;\nelse i = 0;\nwhile (i >= 0 && i < fs.length) {\n  gr.addQuery(fs[i], 1);\n  i++;\n}",
+    ],
+    [
+      "its length in a function that calls itself",
+      "function each(l, again) {\n  var n = l.length;\n  for (var i = 0; i < n; i++) {\n    if (again) each(['active', 'state'], 0);\n    gr.addQuery(l[i], 1);\n  }\n}\neach(['number'], 1);",
+    ],
+    [
+      "the length of a chosen list",
+      "var l = A4S.params.x ? ['active', 'state'] : ['number'];\nvar n = l.length;\ngs.info(n);\nfor (var i = 0; i < n; i++) gr.addQuery(l[i], 1);",
+    ],
+    [
+      "the length of a list in a table of lists",
+      "var t = [{ f: ['active', 'state'] }, { f: ['number'] }];\nt.forEach(function (o) {\n  var n = o.f.length;\n  if (!n) return;\n  for (var i = 0; i < n; i++) gr.addQuery(o.f[i], 1);\n});",
+    ],
     ["its length set far before it", "var n = fs.length;\ngs.info(n);\nfor (var i = 0; i < n; i++) gr.addQuery(fs[i], 1);"],
     ["elements added before it", "if (A4S.params.x) fs.push('priority');\nfor (var i = 0; i < fs.length; i++) gr.addQuery(fs[i], 1);"],
   ].map(([how, loop]) => [`a list of names read in a loop with ${how}`, on(`var fs = ['active', 'state'];\n${loop}\n${ROW}`)]),
@@ -1069,7 +1127,7 @@ function scriptOf(seed) {
   const use = (what) => `r.addQuery(${what}, ${id++});`;
   const some = (depth, inner) => Array.from({ length: 1 + rnd(4) }, () => one(depth, inner)).join(" ");
   const one = (depth, inner) => {
-    const kind = rnd(depth > 3 ? 5 : 36);
+    const kind = rnd(depth > 3 ? 5 : 38);
     if (kind < 2) return `${name()} = ${value()};`;
     if (kind < 4) return use(name());
     if (kind === 4) return inner && rnd(2) ? "if (maybe()) return;" : `${name()} = ${value()};`;
@@ -1138,6 +1196,25 @@ function scriptOf(seed) {
         return `(function (p) { if (L.indexOf(p) < 0) return; ${["", "arguments[0] = 'v1';", "(function (a) { a[0] = 'v2'; })(arguments);"][rnd(3)]} ${use("p")} })(${value()});`;
       case 31:
         return `${use("T.n")} ${rnd(6) ? "" : "g = T + '';"} ${use("T.n")}`;
+      // A function that calls itself, with a length or a list of its own or of all its runs.
+      case 35:
+      case 36: {
+        const x = id;
+        const [n, l] = [rnd(2) ? "S" : `n${x}`, rnd(3) ? "l" : "R"];
+        const set = `${n === "S" ? "" : "var "}${n} = ${l}.length;`;
+        const again = `if (k && maybe()) w${x}([${["'r1'", "'r1', 'r2'", "'r1', 'r2', 'r3'"][rnd(3)]}], 0);`;
+        const between = ["", "", `if (!${n}) return;`, "maybe();", again][rnd(5)];
+        const body = `${rnd(2) ? again : ""} ${use(`${l}[i]`)}`;
+        const loop = [
+          `for (var i = 0; i < ${n}; i++) { ${body} }`,
+          `var i = 0; while (i < ${n}) { ${body} i++; }`,
+          `var i = ${n} - 1; while (i >= 0) { ${body} i--; }`,
+          `if (${n} > 0) { for (var i = 0; i !== ${n}; i++) { ${body} } }`,
+          `for (var i = 0; i < ${l}.length; i++) { ${body} }`,
+        ][rnd(5)];
+        const inner = rnd(4) ? `${set} ${between} ${loop}` : `(function () { ${set} ${between} ${loop} })();`;
+        return `function w${x}(l, k) { ${l === "R" ? "R = l;" : ""} ${rnd(5) ? "" : "if (maybe()) "}${inner} } w${x}(['r4', 'r5'], 1); w${x}(['r6'], 1);`;
+      }
       // Lists of several lengths, and a length or an index kept from another turn or call.
       case 32:
       case 33:
@@ -1170,7 +1247,7 @@ function scriptOf(seed) {
   ][rnd(9 + HIDDEN.length)];
   const before = rnd(2) ? change : "";
   const early = rnd(2) ? "if (x) return; return 'n7';" : "try { return 'n7'; } finally { if (x) return; }";
-  return `var r = new GlideRecord('incident'); var f${rnd(3) ? " = 'a0'" : ""}, g = 'b0', A = 1, L = ['n1', 'n2'], M = ${rnd(2) ? "['n3', 'n4', 'n5']" : "['n6']"}, T = { n: 'n8'${rnd(2) ? "" : ", toString: function () { this.n = 'x3'; return ''; }"} }, O = [{ f: 'n1' }, { f: 'n2' }], P = [['n1'], ['n2']], C = Object.freeze({ D: { E: 'n1' } }); var N, K; function keep(x) { K = x; } keep(['v3', 'v9']); function U() {} U.F = 'n3'; ${before} function pickName() { ${partly} } function early(x) { ${early} } ${before ? "" : change} function helper(p) { ${some(2, true)} ${use("p")} } ${some(0, false)} ${use("f")} ${use("g")}`;
+  return `var r = new GlideRecord('incident'); var f${rnd(3) ? " = 'a0'" : ""}, g = 'b0', A = 1, L = ['n1', 'n2'], M = ${rnd(2) ? "['n3', 'n4', 'n5']" : "['n6']"}, T = { n: 'n8'${rnd(2) ? "" : ", toString: function () { this.n = 'x3'; return ''; }"} }, O = [{ f: 'n1' }, { f: 'n2' }], P = [['n1'], ['n2']], C = Object.freeze({ D: { E: 'n1' } }); var N, S, R, K; function keep(x) { K = x; } keep(['v3', 'v9']); function U() {} U.F = 'n3'; ${before} function pickName() { ${partly} } function early(x) { ${early} } ${before ? "" : change} function helper(p) { ${some(2, true)} ${use("p")} } ${some(0, false)} ${use("f")} ${use("g")}`;
 }
 
 test("FIX-198: every name a variable gives a use when the script runs is among those read for it", () => {
@@ -1272,6 +1349,12 @@ const LINEAR = {
     on(`function where(f) {\n${lines(n, () => "gr.addQuery(f, 1);")}\n}\n${lines(n, () => "where('active');")}\n${ROW}`),
   "callbacks over one list": (n) =>
     on(`var l = [${lines(n, () => "'active',")} 'state'];\n${lines(n, () => "l.forEach(function (f) { gr.addQuery(f, 1); });")}\n${ROW}`),
+  "indexes of callbacks over one list": (n) =>
+    on(`var l = [${lines(n, () => "'active',")} 'state'];\n${lines(n, () => "l.forEach(function (f, i) { gr.addQuery(l[i], 1); });")}\n${ROW}`),
+  "lengths set before many statements": (n) =>
+    on(
+      `function each(l) {\n${lines(n, (i) => `var n${i} = l.length;\nif (!n${i}) return;\nfor (var i = 0; i < n${i}; i++) gr.addQuery(l[i], 1);`)}\n}\neach(['active']);\neach(['active', 'state']);\n${ROW}`,
+    ),
   "members of an object and its writes": (n) =>
     `var v = {\n${lines(n, (i) => `k${i}: 1,`)}\n};\n${lines(n, () => "new GlideQuery('incident').where('active', 1).update(v);")}`,
   "records handed to a helper": (n) =>

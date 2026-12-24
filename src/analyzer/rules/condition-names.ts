@@ -132,13 +132,17 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
   // -------------------------------------------------------------------------------------
   // The writes of a variable that reach a read of it
 
+  /** The function a variable is declared in: each run of it has its own. */
+  const homeOf = (binding: Binding): AnyNode => {
+    const at = binding.scope.node ?? ctx.program;
+    return isFunction(at) ? at : inside(at);
+  };
   /** For a variable written in one function, that function; null where a write may run at any time beside the read. */
   const writtenIn = new Map<Binding, AnyNode | null>();
   const writerOf = (binding: Binding): AnyNode | null => {
     let fn = writtenIn.get(binding);
     if (fn === undefined) {
-      const at = binding.scope.node ?? ctx.program;
-      const own = isFunction(at) ? at : inside(at);
+      const own = homeOf(binding);
       // A variable of an outer function keeps what an earlier call of the writing one gave it.
       const here = binding.definitions.every((d) => d.kind === "function" || d.kind === "param" || inside(d.node) === own);
       const inOrder = binding.definitions.every((d, i, all) => i === 0 || all[i - 1]!.target.start <= d.target.start);
@@ -509,8 +513,9 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
   const wroteIn = (binding: Binding, start: number, end: number): boolean => firstFrom(binding.definitions, start) < firstFrom(binding.definitions, end);
   /**
    * The variable of `list` holds the same one all through `span` in one run of the function the list
-   * is read in: it is written in that function or one around it, and not in `span`; where `span` is
-   * the function, not in a loop of it.
+   * is read in. Only the function that declares it writes it: a call of any function then gives a
+   * variable of its own a value, and one around this function waits for it. In this function it is
+   * not written in `span`, or, where `span` is the whole of it, not in a loop.
    */
   const isFixed = (list: AnyNode, span: Span): boolean => {
     let root = unwrap(list);
@@ -518,38 +523,36 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
     const binding = root.type === "Identifier" ? bindingOf(root) : undefined;
     const own = inside(list);
     if (!binding || (isFunction(own) && (own.generator || own.async))) return false;
+    const home = homeOf(binding);
     return binding.definitions.every((d) => {
       if (d.kind === "param") return true;
-      const fn = inside(d.node);
-      if (fn === own) return span === own ? loopOf(d.target) === undefined : d.target.start < span.start || d.target.start >= span.end;
-      let around = own;
-      while (around !== fn && around !== ctx.program) around = inside(around);
-      return around === fn;
+      if (inside(d.node) !== home) return false;
+      if (home !== own) return true;
+      return span === own ? loopOf(d.target) === undefined : d.target.start < span.start || d.target.start >= span.end;
     });
   };
-  const loopMemo = new Map<Definition, AnyNode | undefined>();
-  /** The loop that a plain write runs right before each time: the statement after it, or the `for` it is the start of. */
-  const loopAfter = (d: Definition): AnyNode | undefined => {
-    if (loopMemo.has(d)) return loopMemo.get(d);
+  /**
+   * Where what a plain write gives is what `use` finds, from the write to the end of the statement
+   * `use` is in: that statement stands in the block of the write, after it, or in the `for` the
+   * write is the start of. So whenever `use` runs, the write ran before it in the same turn.
+   */
+  const reachOf = (d: Definition, use: AnyNode): Span | undefined => {
+    if (d.kind === "assign" && d.operator !== "=") return undefined;
     let child: AnyNode = d.node;
     let at = parents.get(child);
     for (; at?.type === "SequenceExpression" || at?.type === "VariableDeclaration" || at?.type === "ExpressionStatement"; at = parents.get(at)) child = at;
-    let loop: AnyNode | undefined;
-    if (d.kind === "assign" && d.operator !== "=") loop = undefined;
-    else if (at?.type === "ForStatement") loop = at.init === child ? at : undefined;
-    else if (at?.type === "BlockStatement" || at?.type === "Program") {
-      const body: readonly AnyNode[] = at.body;
-      let [low, high] = [0, body.length];
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if (body[mid]!.start <= child.start) low = mid + 1;
-        else high = mid;
-      }
-      const next = body[low];
-      loop = next && isLoop(next) ? next : undefined;
+    if (!at || use.start < d.node.end || use.end > at.end) return undefined;
+    if (at.type === "ForStatement") return at.init === child ? { start: d.node.start, end: at.end } : undefined;
+    if (at.type !== "BlockStatement" && at.type !== "Program") return undefined;
+    const body: readonly AnyNode[] = at.body;
+    let [low, high] = [0, body.length];
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (body[mid]!.end < use.end) low = mid + 1;
+      else high = mid;
     }
-    loopMemo.set(d, loop);
-    return loop;
+    const holder = body[low];
+    return holder && { start: d.node.start, end: holder.end };
   };
   /**
    * The most a whole number may be above the length of the list: 0 for its `length`, -1 for the last
@@ -574,9 +577,9 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
     const binding = n.type === "Identifier" && depth === 0 ? bindingOf(n) : undefined;
     const only = binding?.definitions.length === 1 ? binding.definitions[0]! : undefined;
     if (!binding || !only?.value || (only.kind !== "init" && only.kind !== "assign")) return undefined;
-    // `n = l.length` set right before the loop that holds all of `span`.
-    const loop = span && inside(only.node) === inside(n) && only.node.end <= n.start ? loopAfter(only) : undefined;
-    const near = loop && loop.start <= span!.start && span!.end <= loop.end ? { start: only.node.start, end: loop.end } : undefined;
+    // `n = l.length`, a variable of this function's own, set before the use in the same turn and before it is read for it (in `span`).
+    const reach = span && homeOf(binding) === inside(n) ? reachOf(only, list) : undefined;
+    const near = reach && reach.start <= span!.start ? reach : undefined;
     return near || written.before(binding, n) ? aboveLength(only.value, list, near, 1) : undefined;
   };
   /** The expression is no less than 0: a number, a `length`, or a variable set to one. */
@@ -613,7 +616,7 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
   /** The parameter is the index of an array's element callback, over a list with no more elements than this one. */
   const isCallbackIndex = (d: Definition, list: AnyNode): boolean => {
     const fn = d.node;
-    const entries = isFunction(fn) && !writes.usesArguments(fn) ? calls.entries(fn, ctx) : undefined;
+    const entries = isFunction(fn) ? calls.entries(fn, ctx) : undefined;
     return (
       entries !== undefined &&
       entries.length > 0 &&
@@ -671,7 +674,7 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
         if (step.add > 0) high = false;
         continue;
       }
-      const above = aboveLength(step.set, list, span);
+      const above = aboveLength(step.set, list, reachOf(d, id) ?? span);
       const number = numberOf(step.set);
       if (above === undefined && number === undefined) return false;
       if (number !== 0) steps++;
@@ -688,7 +691,7 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
         // A write between the test and the use, or in the test itself (`i < fs.length && i++ < 5`).
         if (wroteIn(binding, child.start, id.start) || wroteIn(binding, test.start, test.end)) break;
         for (const { op, to } of comparisons(test, binding)) {
-          const above = aboveLength(to, list, at);
+          const above = aboveLength(to, list, { start: test.start, end: at.end });
           const number = numberOf(to);
           if (above !== undefined && ((op === "<" && above <= 0) || (op === "<=" && above <= -1))) high = true;
           if (number !== undefined && ((op === ">=" && number >= 0) || (op === ">" && number >= -1))) low = true;
@@ -838,9 +841,12 @@ export function conditionNames(ctx: FinishContext, { calls, script: writes, held
   };
   const keyOf = (m: { readonly computed: boolean; readonly key: AnyNode }): string | undefined =>
     m.computed ? undefined : m.key.type === "Identifier" ? m.key.name : m.key.type === "Literal" ? String(m.key.value) : undefined;
+  /** The names of all of a list's elements, read once for the list. */
+  const anyOf = new Map<readonly AnyNode[], Names>();
   /** One of a list's elements, or none where the index may be another's. */
   const elementAt = (n: Extract<AnyNode, { type: "MemberExpression" }>, elements: readonly AnyNode[], depth: number): Names => {
-    const all = namesIn(elements, depth);
+    let all = anyOf.get(elements);
+    if (!all) anyOf.set(elements, (all = namesIn(elements, depth)));
     return isIndex(n.property, n.object) ? all : join([all, UNSET]);
   };
   const namesAt = (expr: AnyNode, depth = 0): Names => {

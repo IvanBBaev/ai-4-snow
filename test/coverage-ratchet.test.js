@@ -98,6 +98,23 @@ test("--update raises and adds records, drops those of removed files, and never 
   assert.deepEqual(JSON.parse(formatFloors(calibrate(run))), calibrate(run));
 });
 
+test("a file that a test imports again under a query counts the lines of every record, and the branches of the fullest one", () => {
+  const record = (...lines) => ["SF:build/a.js", ...lines, "end_of_record"];
+  const full = record("BRDA:1,0,0,4", "BRDA:2,1,0,2", "BRDA:3,2,0,0", "DA:1,1", "DA:2,1", "DA:3,0", "DA:4,0");
+  const fresh = record("BRDA:1,0,0,1", "DA:1,1", "DA:2,0", "DA:3,0", "DA:4,1");
+  for (const report of [
+    [...full, ...fresh],
+    [...fresh, ...full],
+  ]) {
+    const counts = lineCounts(report.join("\n"), ["build/a.js"]);
+    assert.deepEqual(counts.covered.get("src/a.ts"), { found: 4, hit: 3 });
+    assert.deepEqual(counts.total, { found: 4, hit: 3 });
+    assert.deepEqual(counts.branches.get("src/a.ts"), { found: 3, hit: 2 });
+    assert.deepEqual(counts.branchTotal, { found: 3, hit: 2 });
+    assert.deepEqual(counts.unloaded, []);
+  }
+});
+
 test("a percentage is rounded down, and a file without branches has them all", () => {
   const counts = lineCounts(["SF:build/a.js", "DA:1,1", "DA:2,1", "DA:3,0", "end_of_record"].join("\r\n"), []);
   assert.deepEqual(measured(counts, FLOOR_RUN).files, { "src/a.ts": { lines: 66.66, branches: 100 } });

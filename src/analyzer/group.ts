@@ -3,14 +3,15 @@
 // Rules emit one finding per occurrence, and the policy runs on those. For the agent,
 // occurrences with the same rule, action, resolve and message (for ES-LEVEL: the same feature)
 // become one entry at the first occurrence, with every line in `lines` and every edit. A finding no
-// flag lifts (`resolve: "none"`) stays apart from an approvable one of its rule (FIX-159).
+// flag lifts (`resolve: "none"`) stays apart from an approvable one of its rule (FIX-159), and so
+// do two that different flags unlock (a PERF read of another table, B-273).
 
 import type { Finding } from "./types.js";
 
 export function groupFindings(findings: readonly Finding[]): Finding[] {
   const groups = new Map<string, { finding: Finding; count: number; lines: number[] }>();
   for (const finding of findings) {
-    const key = `${finding.rule}\u0000${finding.action}\u0000${finding.resolve}\u0000${finding.message}`;
+    const key = `${finding.rule}\u0000${finding.action}\u0000${finding.resolve}\u0000${finding.message}\u0000${finding.unlock ?? ""}`;
     const group = groups.get(key);
     if (!group) {
       groups.set(key, {

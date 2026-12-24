@@ -41,7 +41,7 @@ import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.j
 import type { Binding, Definition } from "../scope.js";
 import type { Source } from "../source.js";
 import type { Confidence, Finding, Position } from "../types.js";
-import { aliasedGlobalName, globalName } from "../values.js";
+import { aliasedGlobalName, globalName, type AbstractValue, type ImplicitAggregate } from "../values.js";
 import { describeLoop, type FinishContext, type LoopFrame, type WalkContext, type WalkRule } from "../walk.js";
 import {
   composeRules,
@@ -92,6 +92,8 @@ export interface PerfRuleOptions extends Pick<KnowledgeHooks, "parentOf" | "rowC
   raw?: boolean;
   /** The record tracker that another rule of the same walk runs; one of its own by default. */
   tracker?: RecordTracker;
+  /** `SN_PERF_ALLOW` (B-273): `table:field` names a person says are indexed; each is a selective field of that table alone. */
+  indexed?: readonly string[];
 }
 
 /** A table with at least this many rows is large (reviews/07 §4.3). */
@@ -327,7 +329,21 @@ interface Reported {
   unlock?: string;
   /** No proven row count backs the finding: it warns on a protected instance too (B-272). */
   unproven?: boolean;
+  /** The one table the read can take ({@link soleTable}); absent when it may take another. */
+  sole?: string | undefined;
 }
+
+/** The table every value names, when each is a record or a query of that one table and none may be anything else (B-273). */
+function soleTable(values: readonly AbstractValue[]): string | undefined {
+  const tables = new Set(values.map((v) => ((v.kind === "GR" && !v.doubted && !v.taken && !v.handed) || v.kind === "GQ" ? (v.table ?? undefined) : undefined)));
+  return tables.size === 1 ? [...tables][0] : undefined;
+}
+
+/**
+ * The one table an `A4S.count(…)` reads; none where the call may run another function than the helper,
+ * as for a record in doubt (B-273). A count whose arguments `.bind` may have given is always in doubt.
+ */
+const soleOfCount = (count: ImplicitAggregate): string | undefined => (count.doubted ? undefined : soleTable(count.record));
 
 /** A query site: a record's `query()`, a GlideQuery read or an `A4S.count(…)`, with its table and filter. */
 interface QuerySite {
@@ -344,6 +360,8 @@ interface QuerySite {
   orWhere?: boolean;
   /** A large table the constructor's argument can take, as points-to.ts follows it: one huge table is enough to report. */
   possible?: boolean;
+  /** The one table the read can take, whichever table the site is judged for ({@link soleTable}). */
+  sole?: string | undefined;
 }
 
 /** The PERF-* rules, as one rule of the shared walk. */
@@ -359,7 +377,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const calls = runs({ raw: options.raw === true });
   const reported = new Set<string>();
   /** Queries in loops, decided in `finish` (the setLimit of the loop's record may come later). */
-  const inLoop: Array<{ position: Position; what: string; depth: number; driver?: Binding; small: boolean }> = [];
+  const inLoop: Array<{ position: Position; what: string; sole: string | undefined; depth: number; driver?: Binding; small: boolean }> = [];
   /** GlideQuery reads, judged in `finish` (a helper's call may come after the read). */
   const glideQueries: Array<{ node: CallNode; method: string }> = [];
   /** `A4S.count(table, query)`: a GlideAggregate COUNT with an encoded query (B-253), the argument that names its table, what `.bind` may have given instead, and the literal tables of its record. */
@@ -384,11 +402,18 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     if (r.unlock) finding.unlock = r.unlock;
     if (r.confidence) finding.confidence = r.confidence;
     if (r.unproven) finding.unproven = true;
+    if (r.sole !== undefined) finding.sole = r.sole.trim().toLowerCase();
     ctx.report(finding);
   };
 
   /** The knowledge's row count of a table, whose name matches in any letter case, as in the table lists. */
   const rowsOf = (table: string): number | undefined => options.rowCount?.(table.trim().toLowerCase());
+
+  /** The fields a person named as indexed on this table, not on its parent or its children (B-273). */
+  const indexedOn = (table: string): string[] => {
+    const prefix = `${table.trim().toLowerCase()}:`;
+    return (options.indexed ?? []).filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length));
+  };
 
   const size = (table: string | null): "large" | "small" | "unknown" => {
     if (table === null) return "unknown";
@@ -458,6 +483,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
         position: callPosition(node),
         aggregate: true,
         encoded: true,
+        sole: soleOfCount(count),
       },
     });
   };
@@ -472,7 +498,10 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     const frame = [...loops].reverse().find(isNextLoop);
     const counted = loops[loops.length - 1];
     const small = depth === 1 && counted?.bounds !== undefined && counted.bounds.iterations <= SMALL_LOOP;
-    inLoop.push({ position: callPosition(node), what: read, depth, ...(frame?.driver ? { driver: frame.driver } : {}), small });
+    const member = node.type === "NewExpression" ? undefined : calledMember(node);
+    const count = ctx.values.implicitAggregate(node);
+    const sole = count ? soleOfCount(count) : soleTable(member ? ctx.valueOf(unwrap(member.object)) : []);
+    inLoop.push({ position: callPosition(node), what: read, sole, depth, ...(frame?.driver ? { driver: frame.driver } : {}), small });
   };
 
   const visitCall = (node: CallNode, ctx: WalkContext): void => {
@@ -575,6 +604,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
           action: "warn",
           message: `${q.what} runs inside ${q.depth} nested loops: the query count is the product of their row counts.`,
           position: q.position,
+          sole: q.sole,
           fix: "Read the inner rows once with one query (an IN list of the outer sys_ids, or a GlideAggregate), then join them in a map.",
         });
         continue;
@@ -621,7 +651,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
         const filter = { ...filterOf(record, tracker, ctx), limited: false, bounded: false };
         const what = `${record.binding.name}.deleteMultiple()`;
         const tables = record.table === null ? writeTables(record.binding.definitions, args, ctx) : [record.table];
-        for (const table of provenFirst([...tables])) hotRule({ what, table, filter, position: positionOf(bulk.member.property), aggregate: false }, ctx);
+        const site = { what, filter, position: positionOf(bulk.member.property), aggregate: false, sole: soleOf(record) };
+        for (const table of provenFirst([...tables])) hotRule({ ...site, table }, ctx);
       }
       for (const use of record.members) {
         if (use.name === "getRowCount" && use.call && record.cls !== undefined && record.cls !== "GlideAggregate") {
@@ -631,6 +662,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
             action: kind === "small" ? "info" : "warn",
             message: `${record.binding.name}.getRowCount() fetches every matching row of ${record.table ?? "the table"} to count them${kind === "large" ? ", a large table" : ""}.`,
             position: positionOf(use.member.property),
+            sole: soleOf(record),
             fix: "Count with GlideAggregate: addAggregate('COUNT'), query(), next(), getAggregate('COUNT').",
           });
         }
@@ -661,7 +693,8 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       }
       const sites = [...certain, ...(heavy ? [] : possible)];
       sites.sort((a, b) => Number(provenBig(b.table)) - Number(provenBig(a.table)));
-      for (const site of sites) hotRule(site, ctx);
+      const sole = soleTable(ctx.valueOf(unwrap(calledMember(node)!.object)));
+      for (const site of sites) hotRule({ ...site, sole }, ctx);
     }
     for (const { table: argument, unbound, known, site } of counts) {
       // The tables its record names, and those its table's argument, or what `.bind` may have given, can take (FIX-142).
@@ -671,6 +704,9 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     }
   };
 
+  /** The one table every write of a record names, unless it may hold something else (B-273). */
+  const soleOf = (record: RecordUse): string | undefined => (record.doubted ? undefined : (record.table ?? undefined));
+
   /** PERF-HOT-TABLE-SCAN and PERF-UNBOUNDED-QUERY for one read of a record; `small`: also where it scans no large table. */
   const judgeRead = (record: RecordUse, { query, uses, tables, pooled }: RecordRead, small: boolean, ctx: FinishContext): void => {
     const site: QuerySite = {
@@ -679,9 +715,11 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       filter: filterOf(record, tracker, ctx, uses),
       position: positionOf(query.member.property),
       aggregate: record.cls === "GlideAggregate",
+      sole: soleOf(record),
     };
     const loops = uses.some((m) => m.loopTest && (m.name === "next" || m.name === "_next"));
-    const hot = provenFirst(tables).some((table) => hotRule({ ...site, table }, ctx));
+    // Every table is judged: one that SN_PERF_ALLOW clears must not hide the scan of the next.
+    const hot = provenFirst(tables).filter((table) => hotRule({ ...site, table }, ctx)).length > 0;
     // A scan that only warns for want of a proven count never hides that the read has no limit at
     // all, which blocks on a protected instance (B-272). A limit set after that query is another
     // read's, unless the reads could not be told apart: then it may be this table's.
@@ -735,7 +773,11 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     return true;
   };
 
-  /** PERF-HOT-TABLE-SCAN; true when it fired. A huge table is PERF-HUGE-TABLE's alone. */
+  /**
+   * PERF-HOT-TABLE-SCAN; true when it fired, or when only a field SN_PERF_ALLOW names kept it from
+   * firing: that field clears this rule alone, and PERF-UNBOUNDED-QUERY is judged as without it
+   * (B-273). A huge table is PERF-HUGE-TABLE's alone.
+   */
   const hotRule = (site: QuerySite, ctx: FinishContext): boolean => {
     if (site.table === null || site.filter.single || filterHolds(site.filter, isIdEquality)) return false;
     const { filter, table } = site;
@@ -746,17 +788,24 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     // that matches inside a value reads on until it has enough matches.
     const wildcard = hasLeadingWildcard(filter);
     if (filter.bounded && !filter.ordered && !site.aggregate && !wildcard) return false;
-    const selective = conditionOn([...hot.selectiveKeys, ...HOT_TABLES.rangeKeys]);
-    if (filterHolds(filter, (c) => selective(c) || isTextSearch(c))) return false;
+    const indexed = indexedOn(table);
+    const keys = [...hot.selectiveKeys, ...indexed];
+    const selectiveOn = (fields: readonly string[]): boolean => {
+      const selective = conditionOn([...fields, ...HOT_TABLES.rangeKeys]);
+      return filterHolds(filter, (c) => selective(c) || isTextSearch(c));
+    };
+    if (selectiveOn(hot.selectiveKeys)) return false;
+    if (indexed.length > 0 && selectiveOn(keys)) return true;
     report(ctx, {
       rule: "PERF-HOT-TABLE-SCAN",
       action: "warn",
       message:
         (filter.cut
-          ? `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and no sys_created_on range that the analyzer can read: the database may scan the table.${GROUPS_CUT}`
-          : `${site.what} filters ${table}, a large table, on none of its selective fields (${hot.selectiveKeys.join(", ")}) and has no sys_created_on range: the database scans the table.`) +
+          ? `${site.what} filters ${table}, a large table, on none of its selective fields (${keys.join(", ")}) and no sys_created_on range that the analyzer can read: the database may scan the table.${GROUPS_CUT}`
+          : `${site.what} filters ${table}, a large table, on none of its selective fields (${keys.join(", ")}) and has no sys_created_on range: the database scans the table.`) +
         (wildcard ? " A condition that matches inside a value (LIKE, CONTAINS, ENDSWITH, …) uses no index, whatever setLimit() says." : ""),
       position: site.position,
+      sole: site.sole,
       fix:
         "If the question already names one of these fields or a time range, add it as a condition. " +
         `Never narrow the question to avoid the scan: tell the user what it costs, or ask for a range.${filter.cut ? ` ${SPLIT_GROUPS}` : ""}`,
@@ -778,6 +827,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       action: "warn",
       message: `${site.what} reads every matching row of ${site.table ?? "the table"}${large ? ", a large table," : ""} with no ${filter.limited ? "limit that bounds it" : "setLimit()"}.`,
       position: site.position,
+      sole: site.sole,
       fix:
         `Bound the read before query(): ${BOUND_FORMS}, and say in the answer that it is partial when the bound is reached. ` +
         "If the question is only how many, count with GlideAggregate.",

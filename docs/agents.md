@@ -85,7 +85,10 @@ match the command from its start, so these forms escape them. Other forms still 
 of the deny rules: another case of the name or a folded letter where a launcher hides the name
 typed (npm's `.cmd` and `.ps1` shims on Windows and pnpm's command shims on every system run
 `node …/build/bin.js`, and a version manager's shim, such as asdf's, runs the binary by its exact
-name); `node build/bin.js`; an alias, or a function defined in an earlier command; and a script
+name); `node build/bin.js`; Bun's `ai-4-snow.exe` shim, a redirection or a closing parenthesis
+right after the name or its closing quote, and a substitution that gives the binary (for these
+Claude Code's ask rules apply, FIX-313); a redirection after a space or between `story` and its
+verb; an alias, or a function defined in an earlier command; and a script
 that a runner runs (`npm run`, `npm test`, `node --run`, `bun run`), where the runner sets none of
 the CLI's variables or the script clears them itself, as the agent's line names neither the binary
 nor the command. Shell quoting such as

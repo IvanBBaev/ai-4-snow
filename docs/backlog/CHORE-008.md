@@ -1,12 +1,12 @@
 ---
 id: CHORE-008
 title: A coverage gate whose tests all passed fails only on coverage that was measured, not on data lost
-status: todo
+status: done 4ce10102
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview
 priority: 2
-depends: 
+depends:
 protection:
 decisions: OD-68
 touches: scripts/coverage.mjs, test/**, CONTRIBUTING.md

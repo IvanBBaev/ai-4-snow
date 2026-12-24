@@ -4,12 +4,13 @@
 // `kb page` that asks for one. Only pages whose source or content changed are rewritten; entry
 // pages a new render no longer has are removed.
 
-import { closeSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
+import { closeSync, readSync, rmSync } from "node:fs";
 import path from "node:path";
 import { pagePath } from "../paths.js";
 import { unescapeTsv } from "../staging.js";
 import { readTsv, type KnowledgeMeta, type Snapshot } from "../store.js";
 import { closeKnowledge, openKnowledge } from "../index-db.js";
+import { openRegular, readRegular } from "../regular.js";
 import type { Knowledge } from "../view.js";
 import { buildPages, type PageSource, type PagesBuild } from "./cache.js";
 import {
@@ -62,7 +63,7 @@ export function parseEntryPageId(text: string): string | undefined {
 function scanTsv(build: Snapshot, dataset: string, columns: readonly string[], each: (cells: string[]) => void): void {
   let fd: number;
   try {
-    fd = openSync(path.join(build.dir, `${dataset}.tsv`), "r");
+    fd = openRegular(path.join(build.dir, `${dataset}.tsv`));
   } catch {
     return;
   }
@@ -183,7 +184,7 @@ function cachedBody(dir: string, entry: ManifestEntry | undefined, context: Page
   if (!entry || typeof entry !== "object" || entry.path !== `${id}.md` || typeof entry.template !== "string") return undefined;
   let text: string;
   try {
-    text = readFileSync(path.join(dir, ...pagePath(entry.path).split("/")), "utf8");
+    text = readRegular(path.join(dir, ...pagePath(entry.path).split("/")));
   } catch {
     return undefined;
   }

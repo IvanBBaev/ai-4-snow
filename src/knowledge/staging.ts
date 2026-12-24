@@ -18,25 +18,13 @@
 // page and read in full (refill(), B-329); its checkpoint says so, so a resume reads it in full too.
 
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  ftruncateSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { retryFs } from "../lock.js";
 import { MASK_VERSION } from "../mask/index.js";
 import { sysIdAfter, type DatasetSpec, type DatasetState, type InstanceInfo, type PageTarget, type SysIdOrder } from "./extract.js";
+import { openRegular, readRegular } from "./regular.js";
 import type { Watermark } from "./store.js";
 
 export const STAGING_DIR = "staging";
@@ -70,7 +58,7 @@ export function tsvLine(row: readonly string[]): string {
 
 /** The lines of a file, read in 256 KB chunks so a large file never sits in memory whole. */
 export function* readLines(file: string): Generator<string> {
-  const fd = openSync(file, "r");
+  const fd = openRegular(file);
   try {
     const buffer = Buffer.allocUnsafe(CHUNK);
     const decoder = new StringDecoder("utf8");
@@ -200,7 +188,7 @@ export function stagedMode(root: string): "full" | "incremental" | undefined {
 
 function readCheckpoint(dir: string): Checkpoint | undefined {
   try {
-    const value = JSON.parse(readFileSync(path.join(dir, CHECKPOINT_FILE), "utf8")) as Checkpoint;
+    const value = JSON.parse(readRegular(path.join(dir, CHECKPOINT_FILE))) as Checkpoint;
     return value?.format === CHECKPOINT_FORMAT && typeof value.datasets === "object" && value.datasets !== null ? value : undefined;
   } catch {
     return undefined;
@@ -287,6 +275,15 @@ export function discardStaging(root: string): boolean {
   return !existsSync(dir);
 }
 
+/** Whether something other than a regular file is in the place of `file`, or what is there cannot be told, as of a link to itself. */
+function notRegular(file: string): boolean {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() === false;
+  } catch {
+    return true;
+  }
+}
+
 /** The raw rows of a discover in progress; a PageTarget that survives an interruption. */
 export class Staging implements PageTarget {
   /** Datasets merged into a base build's raw rows: the merged file. */
@@ -308,7 +305,7 @@ export class Staging implements PageTarget {
     const specs = specsHash(options.datasets);
     if (options.resume) {
       const found = readCheckpoint(dir);
-      const why = !found
+      let why = !found
         ? "nothing to resume"
         : (maskingReason(found.masking ?? 1) ??
           (found.host !== options.host ? `the checkpoint is of host ${found.host}` : undefined) ??
@@ -324,12 +321,14 @@ export class Staging implements PageTarget {
                 : undefined));
       if (!why && found) {
         const staging = new Staging(dir, found);
-        if (staging.trim()) {
+        const broken = staging.trim(options.datasets);
+        if (broken === undefined) {
           const next = options.datasets.find((spec) => !found.datasets[spec.file]?.done && !found.datasets[spec.file]?.skipped);
           return { staging, ...(next ? { resumed: { dataset: next.file, page: (found.datasets[next.file]?.pages ?? 0) + 1 } } : {}) };
         }
+        why = broken;
       }
-      const notice = `cannot resume: ${why ?? "the staged rows are shorter than the checkpoint"}; starting from the first page`;
+      const notice = `cannot resume: ${why}; starting from the first page`;
       return { staging: Staging.fresh(dir, options, specs), notice };
     }
     return { staging: Staging.fresh(dir, options, specs) };
@@ -355,8 +354,11 @@ export class Staging implements PageTarget {
     return staging;
   }
 
-  /** Cuts every staged file back to its checkpointed length; false when one is shorter. */
-  private trim(): boolean {
+  /** Cuts every staged file back to its checkpointed length; why the rows cannot be continued with `datasets`, or undefined when they can. */
+  private trim(datasets: readonly DatasetSpec[]): string | undefined {
+    // The next page and the merged rows are written by name: a write to a pipe there would wait for its reader (FIX-318).
+    const names = new Set([...datasets.map((spec) => spec.file), ...Object.keys(this.checkpoint.datasets)]);
+    if ([...names].some((file) => notRegular(this.file(file)) || notRegular(this.mergedFile(file)))) return "a staged file is not a regular file";
     for (const [file, state] of Object.entries(this.checkpoint.datasets)) {
       if (state.skipped) continue;
       const name = this.file(file);
@@ -366,7 +368,7 @@ export class Staging implements PageTarget {
       } catch {
         size = 0;
       }
-      if (size < state.bytes) return false;
+      if (size < state.bytes) return "the staged rows are shorter than the checkpoint";
       if (size > state.bytes) {
         const fd = openSync(name, "r+");
         try {
@@ -376,11 +378,15 @@ export class Staging implements PageTarget {
         }
       }
     }
-    return true;
+    return undefined;
   }
 
   private file(dataset: string): string {
     return path.join(this.dir, `${dataset}.tsv`);
+  }
+
+  private mergedFile(dataset: string): string {
+    return path.join(this.dir, `${dataset}.merged.tsv`);
   }
 
   private save(): void {
@@ -491,7 +497,7 @@ export class Staging implements PageTarget {
   merge(file: string, base: string, id: number, order?: SysIdOrder): { rows: number; ambiguous?: true } {
     const staged = this.rawFile(file);
     if (staged === undefined) return { rows: 0 };
-    const target = path.join(this.dir, `${file}.merged.tsv`);
+    const target = this.mergedFile(file);
     const idOf = (line: string): string => unescapeTsv(line.split("\t", id + 1)[id] ?? "");
     /** One pass in order `by`: each merged line to `emit`; returns a hash of the sequence of their sys_ids. */
     const pass = (by: SysIdOrder, emit: (line: string) => void): string => {

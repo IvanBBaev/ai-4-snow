@@ -10,7 +10,7 @@
 // A line holds no value of the instance but its identity and the names of datasets and tables. It is append-only but for
 // one thing: a discover drops the names from the lines of builds that an older masking version masked (OD-36).
 
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 import { appendLine } from "../fs/append.js";
 import { writeFileAtomic } from "../fs/atomic.js";
@@ -18,6 +18,7 @@ import { NOFOLLOW, NONBLOCK } from "../fs/ops.js";
 import { instanceKey } from "../identity.js";
 import { TABLE_NAME, type Changed } from "./content.js";
 import { GLIDE_DATE_TIME, SYS_ID_ORDERS, type SysIdOrder } from "./extract.js";
+import { readRegular } from "./regular.js";
 import type { KnowledgeMeta, RefreshMeta, Watermark } from "./store.js";
 
 export const LINEAGE_FILE = "builds.jsonl";
@@ -218,7 +219,7 @@ export interface Confirmed {
 export function readConfirmed(root: string, id: string): Confirmed | undefined {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(path.join(root, CONFIRMED_FILE), "utf8"));
+    value = JSON.parse(readRegular(path.join(root, CONFIRMED_FILE)));
   } catch {
     return undefined;
   }

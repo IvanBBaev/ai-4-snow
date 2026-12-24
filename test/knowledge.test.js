@@ -1,7 +1,20 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import fs, { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs, {
+  closeSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
@@ -2563,15 +2576,15 @@ for (let i = 0; i < 30; i++) writeKnowledge("dev", "dev1", x, i);`;
  */
 async function pausedAcrossTwoSwaps(paused, read) {
   const meta = path.join(paused.dir, "meta.json");
-  const { readFileSync: realRead, rmSync: realRm } = fs;
+  const { openSync: realOpen, rmSync: realRm } = fs;
   let swapped = false;
-  fs.readFileSync = function (file, ...rest) {
+  fs.openSync = function (file, ...rest) {
     if (!swapped && file === meta) {
       swapped = true;
       writeKnowledge("dev", DEV_HOST, next, 11);
       writeKnowledge("dev", DEV_HOST, next, 12);
     }
-    return realRead.call(this, file, ...rest);
+    return realOpen.call(this, file, ...rest);
   };
   fs.rmSync = function (file, ...rest) {
     return file === paused.dir ? realRm.call(this, meta) : realRm.call(this, file, ...rest);
@@ -2580,7 +2593,7 @@ async function pausedAcrossTwoSwaps(paused, read) {
   try {
     return await read();
   } finally {
-    fs.readFileSync = realRead;
+    fs.openSync = realOpen;
     fs.rmSync = realRm;
     syncBuiltinESMExports();
     assert.ok(swapped, "the reader read the paused build's meta.json");
@@ -2879,4 +2892,94 @@ test("B-022 AC 3: a discover killed mid-build frees the instance lock at its TTL
   const late = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, lock: { ...unseen, now: () => expires } });
   assert.equal(late.ok, true, late.message);
   assert.match(late.warnings[0], new RegExp(`took over a stale lock of a discover started ${held.startedAt} \\(process ${child.pid} on `));
+});
+
+// FIX-318: an open that waits for a pipe's other end blocks its whole process, so each runs in one of its own with a time limit.
+const POSIX_ONLY = { skip: process.platform === "win32" };
+function inTime(what, code, input) {
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+    env: uninstrumentedEnv(),
+    input: JSON.stringify(input),
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+    encoding: "utf8",
+  });
+  assert.equal(child.error, undefined, `${what} waits for a pipe`);
+  assert.equal(child.status, 0, child.stderr);
+  return JSON.parse(child.stdout);
+}
+const built = (file) => JSON.stringify(new URL(`../build/${file}`, import.meta.url).href);
+const INPUT = `import { readFileSync } from "node:fs";\nconst input = JSON.parse(readFileSync(0, "utf8"));\n`;
+
+test("a pipe in the place of the staged checkpoint: no discover waits for it, and a plain one publishes (FIX-318)", POSIX_ONLY, async () => {
+  const code = `${INPUT}const { discover } = await import(${built("knowledge/discover.js")});
+const fetchImpl = async () => { throw new Error("no network"); };
+const { ok } = await discover(input.profile, { fetchImpl, ...input.options });
+console.log(JSON.stringify({ ok }));`;
+  const file = path.join(knowledgeDir("dev"), STAGING_DIR, CHECKPOINT_FILE);
+  for (const options of [{}, { resume: true }, { incremental: true }]) {
+    rmSync(path.dirname(file), { recursive: true, force: true });
+    mkdirSync(path.dirname(file), { recursive: true });
+    execFileSync("mkfifo", [file]);
+    assert.deepEqual(inTime(`discover ${JSON.stringify(options)}`, code, { profile: PROFILE, options }), { ok: false });
+    const done = await discover(PROFILE, { fetchImpl: fakeInstance(extracted).fetchImpl, datasets: small(25), ...options });
+    assert.equal(done.ok, true, done.message);
+    assert.deepEqual(
+      (done.warnings ?? []).filter((line) => line.startsWith("cannot resume")),
+      options.resume ? ["cannot resume: nothing to resume; starting from the first page"] : [],
+    );
+  }
+});
+
+test("a pipe in the place of a staged file: a resume starts over and its next page does not wait (FIX-318)", POSIX_ONLY, () => {
+  const root = tempDir("ai4snow-staged-");
+  const options = { host: "dev1.service-now.com", info: extracted.info, datasets: small(25).map(({ file, table, pageSize }) => ({ file, table, pageSize })) };
+  Staging.open(root, options);
+  execFileSync("mkfifo", [path.join(root, STAGING_DIR, "scopes.tsv")]);
+  const code = `${INPUT}const { Staging } = await import(${built("knowledge/staging.js")});
+const { staging, notice } = Staging.open(input.root, { ...input.options, resume: true });
+staging.page("scopes", [["a", "b"]], { pages: 1, rows: 1, cursor: "" });
+console.log(JSON.stringify({ notice, rows: [...staging.rows("scopes")] }));`;
+  assert.deepEqual(inTime("the next page", code, { root, options }), {
+    notice: "cannot resume: a staged file is not a regular file; starting from the first page",
+    rows: [["a", "b"]],
+  });
+});
+
+test("a resume starts over for a staged file that is a link to itself, and goes on beside a folder that no dataset names (FIX-318)", POSIX_ONLY, () => {
+  const options = { host: "dev1.service-now.com", info: extracted.info, datasets: small(25) };
+  const staged = () => {
+    const root = tempDir("ai4snow-staged-");
+    Staging.open(root, options).staging.page("scopes", [["a", "b"]], { pages: 1, rows: 1, cursor: "" });
+    return { root, at: (name) => path.join(root, STAGING_DIR, name) };
+  };
+  const rowsOf = ({ staging }) => [...(staging.rows("scopes") ?? [])];
+  // A dataset with rows, one not yet begun, and the file of merged rows.
+  for (const name of ["scopes.tsv", "fields.tsv", "fields.merged.tsv"]) {
+    const { root, at } = staged();
+    rmSync(at(name), { force: true });
+    symlinkSync(at(name), at(name));
+    const opened = Staging.open(root, { ...options, resume: true });
+    assert.equal(opened.notice, "cannot resume: a staged file is not a regular file; starting from the first page", name);
+    assert.deepEqual([opened.resumed, rowsOf(opened)], [undefined, []], name);
+  }
+  const { root, at } = staged();
+  mkdirSync(at("notes"));
+  writeFileSync(path.join(at("notes"), "mine.txt"), "x");
+  const opened = Staging.open(root, { ...options, resume: true });
+  assert.equal(opened.notice, undefined);
+  assert.deepEqual([opened.resumed, rowsOf(opened)], [{ dataset: "scopes", page: 2 }, [["a", "b"]]]);
+  assert.ok(existsSync(path.join(at("notes"), "mine.txt")));
+});
+
+test("a pipe in the place of a raw file that a build is made from: the publish fails and does not wait (FIX-318)", POSIX_ONLY, () => {
+  const pipe = path.join(tempDir("ai4snow-raw-"), "tables.tsv");
+  execFileSync("mkfifo", [pipe]);
+  const code = `${INPUT}const { writeKnowledgeFrom } = await import(${built("knowledge/store.js")});
+const { datasets, ...rest } = input.extracted;
+let said = "";
+try { writeKnowledgeFrom("dev", "dev1.service-now.com", { ...rest, rows: (file) => datasets[file], raw: { tables: input.pipe } }, 1); } catch (error) { said = error.message; }
+console.log(JSON.stringify({ said }));`;
+  assert.deepEqual(inTime("the publish", code, { extracted, pipe }), { said: "tables.tsv is not a regular file" });
+  assert.equal(currentBuild("dev"), undefined);
 });

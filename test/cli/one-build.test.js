@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveOnce } from "../../build/flags/build.js";
+import { resolveOnce, unreadKnowledge } from "../../build/flags/build.js";
 import { LIVE_FILE, STALE_FILE } from "../../build/knowledge/identity.js";
 import { LINEAGE_FILE } from "../../build/knowledge/lineage.js";
 import { RowIndex } from "../../build/knowledge/row-index.js";
@@ -35,11 +35,11 @@ const kb = ({ tag = OLD_TAG, fields = [], domainSeparated = false, domains } = {
   });
 const FRESH = ["incident", "u_fresh", "Fresh", "string", "", "40", "0", "0", "1", "0", "global"];
 
-function setup(extracted = kb()) {
+function setup(extracted = kb(), host = HOST) {
   const env = testEnv();
   writeInstance(env, "dev");
   const home = dataDir(env);
-  const write = (what, at, host = HOST) => writeKnowledge("dev", host, what, 1, home, { now: () => new Date(at) }).buildId;
+  const write = (what, at, on = host) => writeKnowledge("dev", on, what, 1, home, { now: () => new Date(at) }).buildId;
   const build = write(extracted, FIXED_NOW - DAY);
   const root = knowledgeDir("dev", home);
   return { env, home, write, build, root, dir: (id) => path.join(root, BUILDS_DIR, id) };
@@ -186,26 +186,28 @@ const insertOf = (table) => `var r = new GlideRecord('${table}');\nr.initialize(
 const readOf = (table) => `var r = new GlideRecord('${table}');\nr.setLimit(1);\nr.query();\nreturn r.getRowCount();\n`;
 const codeOf = (json) => json.analysis.findings.filter((f) => f.rule === "WRITE-CODE").map((f) => [f.table, f.action, f.unlock]);
 const refusedCode = (table) => [[table, "block", "--allow WRITE-CODE"]];
+const codeMessage = (json) => json.analysis.findings.find((f) => f.rule === "WRITE-CODE")?.message;
 const UNREAD_FIELDS = /may have a script field: the fields of the instance's knowledge build could not be read\. .*ai-4-snow discover/;
 const fieldsFile = (ctx) => path.join(ctx.dir(ctx.build), "fields.tsv");
 const BIN = fileURLToPath(new URL("../../build/bin.js", import.meta.url));
-/**
- * Puts a pipe in the place of `file`, then checks a read and a write in a process of their own with a time limit: a
- * read that waits for the pipe's writer blocks its whole process, where no test timeout ends it.
- */
+/** Runs `check` in a process of its own with a time limit: a read that waits for a pipe's writer blocks its whole process, where no test timeout ends it. */
+function checkInTime(ctx, what, input, ...flags) {
+  const child = spawnSync(process.execPath, [BIN, "check", "-", "-i", "dev", ...flags], {
+    env: uninstrumentedEnv(ctx.env),
+    input,
+    timeout: 20_000,
+    killSignal: "SIGKILL",
+    encoding: "utf8",
+  });
+  assert.equal(child.error, undefined, `check waits for ${what}`);
+  return child;
+}
+/** Puts a pipe in the place of `file`, then checks a read and a write in time. */
 function pipeAt(ctx, file) {
-  rmSync(file);
+  rmSync(file, { force: true });
   execFileSync("mkfifo", [file]);
-  for (const args of [[readOf(RULE_TABLE)], [insertOf(RULE_TABLE), ...REASON]]) {
-    const [input, ...flags] = args;
-    const child = spawnSync(process.execPath, [BIN, "check", "-", "-i", "dev", ...flags], {
-      env: uninstrumentedEnv(ctx.env),
-      input,
-      timeout: 20_000,
-      killSignal: "SIGKILL",
-    });
-    assert.equal(child.error, undefined, `check waits for ${path.basename(file)}`);
-  }
+  checkInTime(ctx, path.basename(file), readOf(RULE_TABLE));
+  checkInTime(ctx, path.basename(file), insertOf(RULE_TABLE), ...REASON);
 }
 /** index.db could answer for a file that cannot be read: each such case runs with it and without it. */
 const UNREAD = [
@@ -309,7 +311,9 @@ test("a build whose meta counts no field rows does not miss its fields.tsv, gone
     writeFileSync(meta, JSON.stringify({ ...stored, counts: { ...stored.counts, fields: 0 } }));
     damage(fieldsFile(ctx));
     const { exit, json } = await judge(ctx, insertOf(RULE_TABLE), ...REASON);
-    assert.deepEqual([exit, codeOf(json), json.warnings.length], [0, [], 1]);
+    // Such a meta.json makes the whole build unread, whatever its fields (FIX-318).
+    assert.deepEqual([exit, codeOf(json), json.warnings.length], [3, refusedCode(RULE_TABLE), 1]);
+    assert.match(codeMessage(json), /could not be read \(the meta\.json of build \S+ cannot be used\)/);
     assert.match(json.warnings[0], /cannot be used \(its meta\.json does not read/);
     // The store takes such a meta for none; resolveOnce itself goes by the count too.
     const build = { id: ctx.build, dir: ctx.dir(ctx.build) };
@@ -340,6 +344,293 @@ test("no fields to miss: an instance without knowledge, and a build of another h
   const moved = other.write(kb(), FIXED_NOW, "dev2.service-now.com");
   rmSync(path.join(other.dir(moved), "fields.tsv"));
   assert.deepEqual(codeOf((await judge(other, insertOf(RULE_TABLE), ...REASON)).json), []);
+});
+
+// FIX-318: the pointer and the files without which no build can be used. Each way to lose one that the platform can show.
+const POSIX = process.platform !== "win32";
+const NOT_READ = [
+  ["a folder in its place", (file) => (rmSync(file), mkdirSync(file))],
+  ...(POSIX ? [["a pipe in its place", (file, ctx) => pipeAt(ctx, file)]] : []),
+  ...(POSIX && process.getuid?.() !== 0 ? [["closed", (file) => chmodSync(file, 0)]] : []),
+];
+const pointer = (ctx) => path.join(ctx.root, CURRENT_FILE);
+const inBuild = (name) => (ctx) => path.join(ctx.dir(ctx.build), name);
+const ID = "\\d{8}T\\d{6}Z-[0-9a-f]{6}";
+const newerMeta = (file) => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), format: 99 }));
+/** [the file, how it is lost, the damage, the reason in the message, whether --allow WRITE-CODE alone lets the write through] */
+const LOST = [
+  ...NOT_READ.map(([how, damage]) => ["current.txt", how, (ctx) => damage(pointer(ctx), ctx), "its current\\.txt cannot be read"]),
+  ["current.txt", "empty", (ctx) => writeFileSync(pointer(ctx), ""), "its current\\.txt cannot be read"],
+  ["meta.json", "gone", (ctx) => rmSync(inBuild("meta.json")(ctx)), `build ${ID} has no meta\\.json`],
+  ...NOT_READ.map(([how, damage]) => ["meta.json", how, (ctx) => damage(inBuild("meta.json")(ctx), ctx), `the meta\\.json of build ${ID} cannot be used`]),
+  ["meta.json", "cut short", (ctx) => writeFileSync(inBuild("meta.json")(ctx), "{"), `the meta\\.json of build ${ID} cannot be used`],
+  ["meta.json", "without an object", (ctx) => writeFileSync(inBuild("meta.json")(ctx), "null"), `the meta\\.json of build ${ID} cannot be used`],
+  ["the build", "gone", (ctx) => rmSync(ctx.dir(ctx.build), { recursive: true }), `build ${ID} is gone`],
+  ["tables.tsv", "gone", (ctx) => rmSync(inBuild("tables.tsv")(ctx)), `build ${ID} has no tables\\.tsv`, false],
+  ...NOT_READ.map(([how, damage]) => [
+    "tables.tsv",
+    how,
+    (ctx) => damage(inBuild("tables.tsv")(ctx), ctx),
+    `build ${ID} has a tables\\.tsv that cannot be read`,
+  ]),
+  [
+    "tables.tsv",
+    "a folder in its place, without index.db",
+    (ctx) => (NOT_READ[0][1](inBuild("tables.tsv")(ctx)), rmSync(inBuild("index.db")(ctx), { force: true })),
+    `build ${ID} has a tables\\.tsv that cannot be read`,
+  ],
+];
+
+for (const [file, how, damage, why, allowed = true] of LOST) {
+  test(`${file} ${how}: a write of any table is WRITE-CODE for check and run, nothing is sent, and a read keeps its verdict (FIX-318)`, async () => {
+    const ctx = setup();
+    const whole = await judge(ctx, readOf(RULE_TABLE));
+    damage(ctx);
+    const message = new RegExp(
+      `may have a script field: the instance's knowledge could not be read \\(${why}\\)\\. Ask the user whether to rebuild it with ai-4-snow discover`,
+    );
+    for (const table of [RULE_TABLE, ORDER_TABLE]) {
+      const script = insertOf(table);
+      const checked = await judge(ctx, script, ...REASON);
+      assert.equal(checked.exit, 3, table);
+      assertSchema(checked.json, 3);
+      assert.deepEqual(codeOf(checked.json), refusedCode(table));
+      assert.match(codeMessage(checked.json), message);
+      assert.deepEqual(codeOf((await judge(ctx, script)).json), refusedCode(table), "without --write the analyzer finds the write");
+      assert.equal((await judge(ctx, script, ...REASON, "--force")).exit, 3, "--force is no approval of it");
+      assert.equal((await judge(ctx, script, ...REASON, "--allow", "WRITE-CODE")).exit, allowed ? 0 : 3);
+
+      const fake = instance(OLD_TAG);
+      const ran = await runCli(["run", "-", "-i", "dev", ...REASON], { env: ctx.env, stdin: script, fetchImpl: fake.fetchImpl });
+      assert.deepEqual([ran.exit, ran.json.failure, fake.calls.length], [3, "blocked", 0], table);
+      assert.deepEqual(codeOf(ran.json), refusedCode(table));
+    }
+    const read = await judge(ctx, readOf(RULE_TABLE));
+    assert.deepEqual(
+      [read.exit, read.json.decision, read.json.mode, read.json.analysis.findings],
+      [0, whole.json.decision, "read", whole.json.analysis.findings],
+    );
+    const sent = await runCli(["run", "-", "-i", "dev"], { env: ctx.env, stdin: readOf(RULE_TABLE), fetchImpl: instance(OLD_TAG).fetchImpl });
+    assert.equal(sent.exit, 0);
+  });
+}
+
+test("a build that a newer version wrote: a write is WRITE-CODE, and its message names the upgrade before discover (FIX-318)", async () => {
+  const ctx = setup();
+  newerMeta(inBuild("meta.json")(ctx));
+  const { exit, json } = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+  assert.deepEqual([exit, codeOf(json)], [3, refusedCode(ORDER_TABLE)]);
+  assert.match(codeMessage(json), /\(a newer version of ai-4-snow wrote build \S+\)\. Ask the user to upgrade ai-4-snow first, or else .*ai-4-snow discover/);
+});
+
+test("current.txt is gone, or a complete build takes the named one's place: writes are judged by that build, as a whole one (FIX-318)", async () => {
+  const whole = setup();
+  const expected = codeMessage((await judge(whole, insertOf(RULE_TABLE), ...REASON)).json);
+  for (const lose of [
+    (ctx) => rmSync(pointer(ctx)),
+    (ctx) => rmSync(path.join(ctx.dir(ctx.write(kb({ fields: [FRESH] }), FIXED_NOW)), "meta.json")),
+    (ctx) => rmSync(ctx.dir(ctx.write(kb({ fields: [FRESH] }), FIXED_NOW)), { recursive: true }),
+  ]) {
+    const ctx = setup();
+    lose(ctx);
+    const data = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+    assert.deepEqual([data.exit, codeOf(data.json)], [0, []]);
+    assert.equal(codeMessage((await judge(ctx, insertOf(RULE_TABLE), ...REASON)).json), expected);
+  }
+});
+
+test("a build that takes the named one's place and cannot be used either: the write is WRITE-CODE (FIX-318)", async () => {
+  for (const [damage, why] of [
+    [(ctx) => writeFileSync(inBuild("meta.json")(ctx), "{"), /could not be read \(build \S+ is gone\)/],
+    [(ctx) => rmSync(inBuild("tables.tsv")(ctx)), /could not be read \(build \S+ has no tables\.tsv\)/],
+  ]) {
+    const ctx = setup();
+    rmSync(ctx.dir(ctx.write(kb({ fields: [FRESH] }), FIXED_NOW)), { recursive: true });
+    damage(ctx);
+    assert.match(codeMessage((await judge(ctx, insertOf(ORDER_TABLE), ...REASON)).json), why);
+  }
+  // The only build left is of another host, and the lost one was this host's.
+  const ctx = setup();
+  const foreign = ctx.write(kb(), FIXED_NOW, "dev2.service-now.com");
+  const own = ctx.write(kb({ fields: [FRESH] }), FIXED_NOW + DAY);
+  rmSync(ctx.dir(ctx.build), { recursive: true, force: true });
+  rmSync(ctx.dir(own), { recursive: true });
+  const { json } = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+  assert.match(json.warnings[1], new RegExp(`^knowledge build ${foreign} .* describes another host`));
+  assert.match(codeMessage(json), new RegExp(`could not be read \\(build ${own} is gone\\)`));
+});
+
+test("a damaged build of another host, or of another instance, is judged as before: no write turns WRITE-CODE (FIX-318)", async () => {
+  const OTHER = "dev2.service-now.com";
+  const instanceOf = (id) =>
+    JSON.stringify({ format: 1, at: new Date(FIXED_NOW + DAY).toISOString(), host: HOST, build: OLD_TAG, instanceName: "dev1", instanceId: id });
+  const damages = [
+    ["whole", () => {}],
+    ["no tables.tsv", (ctx) => rmSync(inBuild("tables.tsv")(ctx))],
+    ["a folder for tables.tsv", (ctx) => (rmSync(inBuild("tables.tsv")(ctx)), mkdirSync(inBuild("tables.tsv")(ctx)))],
+    ["no meta.json", (ctx) => rmSync(inBuild("meta.json")(ctx))],
+    ["a newer meta.json", (ctx) => newerMeta(inBuild("meta.json")(ctx))],
+    ["no meta.json and no instance.json", (ctx) => ["meta.json", "instance.json"].forEach((name) => rmSync(inBuild(name)(ctx)))],
+    ["no folder", (ctx) => rmSync(ctx.dir(ctx.build), { recursive: true })],
+    ["a folder for current.txt", (ctx) => (rmSync(pointer(ctx)), mkdirSync(pointer(ctx)))],
+  ];
+  for (const [what, damage] of damages) {
+    const moved = setup(kb(), OTHER);
+    damage(moved);
+    const clone = setup();
+    writeFileSync(path.join(clone.root, LIVE_FILE), instanceOf("id-2"));
+    damage(clone);
+    for (const [kind, ctx] of [
+      ["host", moved],
+      ["instance", clone],
+    ]) {
+      const { exit, json } = await judge(ctx, insertOf(RULE_TABLE), ...REASON);
+      assert.deepEqual([exit, codeOf(json)], [0, []], `another ${kind}, ${what}`);
+    }
+    // The same damage where the last run met the build's own instance.
+    if (what === "whole") continue;
+    const same = setup();
+    writeFileSync(path.join(same.root, LIVE_FILE), instanceOf("id-1"));
+    damage(same);
+    assert.deepEqual(codeOf((await judge(same, insertOf(ORDER_TABLE), ...REASON)).json), refusedCode(ORDER_TABLE), what);
+  }
+});
+
+test("a build without a usable meta.json is another instance's only where something dates it before the last run (FIX-318)", async () => {
+  const cut = "{";
+  const ownId = JSON.stringify({ identity: { instanceId: "id-1" } });
+  const dated = JSON.stringify({ identity: { instanceId: "id-1" }, discoveredAt: new Date(FIXED_NOW - DAY).toISOString() });
+  // [meta.json, whether instance.json is left, when the last run met instance id-2, whether the build counts as another's]
+  for (const [meta, identity, at, another] of [
+    // instance.json alone names the instance and the time.
+    [cut, true, FIXED_NOW + DAY, true],
+    [cut, true, FIXED_NOW - 2 * DAY, false],
+    // meta.json alone names the instance: without a time, no run is known to be later.
+    [ownId, false, FIXED_NOW + DAY, false],
+    [dated, false, FIXED_NOW + DAY, true],
+    // Nothing names the instance, with a time and without one.
+    [JSON.stringify({ discoveredAt: new Date(FIXED_NOW - DAY).toISOString() }), false, FIXED_NOW + DAY, false],
+    [cut, false, FIXED_NOW + DAY, false],
+  ]) {
+    const ctx = setup();
+    writeFileSync(inBuild("meta.json")(ctx), meta);
+    if (!identity) rmSync(inBuild("instance.json")(ctx));
+    rmSync(path.join(ctx.root, LINEAGE_FILE));
+    writeFileSync(
+      path.join(ctx.root, LIVE_FILE),
+      JSON.stringify({ format: 1, at: new Date(at).toISOString(), host: HOST, build: OLD_TAG, instanceName: "dev1", instanceId: "id-2" }),
+    );
+    const { exit, json } = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+    assert.deepEqual([exit, codeOf(json)], another ? [0, []] : [3, refusedCode(ORDER_TABLE)], `${meta} ${identity} ${new Date(at).toISOString()}`);
+    if (!another) assert.match(codeMessage(json), /\(the meta\.json of build \S+ cannot be used\)/);
+  }
+});
+
+test("a host that gives no instance key shows no build to be another's: the damaged build counts as unread (FIX-318)", () => {
+  const ctx = setup();
+  writeFileSync(inBuild("meta.json")(ctx), "{");
+  const context = { home: ctx.home };
+  const resolved = resolveOnce(context, "dev", undefined);
+  const unread = { id: ctx.build, why: `the meta.json of build ${ctx.build} cannot be used` };
+  assert.deepEqual(unreadKnowledge(context, "dev", "---", resolved, false), unread);
+  assert.deepEqual(unreadKnowledge(context, "dev", HOST, resolved, false), unread);
+  assert.equal(unreadKnowledge(context, "dev", "dev2.service-now.com", resolved, false), undefined, "a host with another key does");
+});
+
+test("current.txt cannot be read and a build here was this host's: the write is WRITE-CODE, though the build taken is another host's (FIX-318)", async () => {
+  const ctx = setup();
+  ctx.write(kb(), FIXED_NOW, "dev2.service-now.com");
+  writeFileSync(pointer(ctx), "");
+  for (const gone of [false, true]) {
+    // Once its folder is gone, builds.jsonl still lists it.
+    if (gone) rmSync(ctx.dir(ctx.build), { recursive: true });
+    assert.match(codeMessage((await judge(ctx, insertOf(ORDER_TABLE), ...REASON)).json), /could not be read \(its current\.txt cannot be read\)/);
+  }
+});
+
+test("current.txt cannot be read: a build on disk that builds.jsonl does not list counts, and so does a folder without any build (FIX-318)", async () => {
+  const unread = async (ctx, what) =>
+    assert.match(codeMessage((await judge(ctx, insertOf(ORDER_TABLE), ...REASON)).json) ?? "", /could not be read \(its current\.txt cannot be read\)/, what);
+  const ctx = setup();
+  const foreign = ctx.write(kb(), FIXED_NOW, "dev2.service-now.com");
+  const list = path.join(ctx.root, LINEAGE_FILE);
+  const lines = readFileSync(list, "utf8")
+    .split("\n")
+    .filter((line) => line.includes(`"id":"${foreign}"`));
+  assert.equal(lines.length, 1);
+  writeFileSync(list, `${lines[0]}\n`);
+  writeFileSync(pointer(ctx), "");
+  await unread(ctx, "this host's build is on disk only");
+
+  const none = setup();
+  rmSync(path.join(none.root, BUILDS_DIR), { recursive: true });
+  rmSync(path.join(none.root, LINEAGE_FILE));
+  writeFileSync(pointer(none), "");
+  await unread(none, "no build at all");
+});
+
+test("current.txt is a link to nothing: it is there and cannot be read, with a complete build and without one (FIX-318)", { skip: !POSIX }, async () => {
+  for (const left of [true, false]) {
+    const ctx = setup();
+    rmSync(pointer(ctx));
+    symlinkSync(path.join(ctx.root, "nowhere"), pointer(ctx));
+    if (!left) rmSync(path.join(ctx.root, BUILDS_DIR), { recursive: true });
+    const { exit, json } = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+    assert.equal(exit, 3);
+    assert.match(codeMessage(json), /could not be read \(its current\.txt cannot be read\)/);
+  }
+});
+
+test("the lost named build is another host's: this host's build taken in its place counts as unread when damaged, and as before when whole (FIX-318)", async () => {
+  const folder = (file) => (rmSync(file), mkdirSync(file));
+  for (const [damage, why] of [
+    [() => {}, undefined],
+    [(ctx) => folder(inBuild("tables.tsv")(ctx)), /\(build \S+ has a tables\.tsv that cannot be read\)/],
+    [(ctx) => rmSync(inBuild("tables.tsv")(ctx)), /\(build \S+ has no tables\.tsv\)/],
+    [(ctx) => writeFileSync(inBuild("meta.json")(ctx), "{"), /\(the meta\.json of build \S+ cannot be used\)/],
+    [(ctx) => newerMeta(inBuild("meta.json")(ctx)), /\(a newer version of ai-4-snow wrote build \S+\)\. Ask the user to upgrade/],
+  ]) {
+    const ctx = setup();
+    rmSync(ctx.dir(ctx.write(kb(), FIXED_NOW, "dev2.service-now.com")), { recursive: true });
+    damage(ctx);
+    const { exit, json } = await judge(ctx, insertOf(ORDER_TABLE), ...REASON);
+    assert.deepEqual([exit, codeOf(json)], why ? [3, refusedCode(ORDER_TABLE)] : [0, []], String(why));
+    if (why) assert.match(codeMessage(json), why);
+  }
+});
+
+test("run --kb, and stale knowledge, on a build whose tables.tsv or meta.json cannot be used: the write is WRITE-CODE as well (FIX-318)", async () => {
+  for (const name of ["tables.tsv", "meta.json"]) {
+    const ctx = setup();
+    const file = inBuild(name)(ctx);
+    rmSync(file);
+    mkdirSync(file);
+    const args = ["run", "-", "-i", "dev", "--dry-run", ...REASON];
+    const kbRun = await runCli([...args, "--kb", ctx.build], { env: ctx.env, stdin: insertOf(ORDER_TABLE) });
+    assert.deepEqual([kbRun.exit, codeOf(kbRun.json)], [3, refusedCode(ORDER_TABLE)], name);
+    writeFileSync(
+      path.join(ctx.root, LIVE_FILE),
+      JSON.stringify({ format: 1, at: new Date(FIXED_NOW).toISOString(), host: HOST, build: NEW_TAG, instanceName: "dev1", instanceId: "id-1" }),
+    );
+    const stale = await runCli(args, { env: ctx.env, stdin: insertOf(ORDER_TABLE) });
+    assert.deepEqual([stale.exit, codeOf(stale.json)], [3, refusedCode(ORDER_TABLE)], name);
+  }
+});
+
+test("a pipe in the place of any file of the knowledge: check does not wait for it (FIX-318)", { skip: !POSIX }, () => {
+  const inRoot = [CURRENT_FILE, LIVE_FILE, STALE_FILE, LINEAGE_FILE, "capabilities.json", "confirmed.json", "deleted-builds.json"];
+  const files = ["meta", "instance"].map((name) => `${name}.json`);
+  const rows = ["tables", "fields", "choices", "scopes", "script_includes", "domains"].map((name) => `${name}.tsv`);
+  const index = ["index.db", "index.db-journal", "index.db-wal", "index.db-shm", "fields.idx.json", "choices.idx.json"];
+  for (const name of [...inRoot, ...files, ...rows, ...index]) {
+    const ctx = setup();
+    const file = inRoot.includes(name) ? path.join(ctx.root, name) : inBuild(name)(ctx);
+    // The row indexes are read where index.db does not answer.
+    if (name.endsWith(".idx.json")) rmSync(inBuild("index.db")(ctx), { force: true });
+    rmSync(file, { force: true });
+    execFileSync("mkfifo", [file]);
+    checkInTime(ctx, name, WRITE, ...REASON, "--scope", "x_acme_app");
+  }
 });
 
 test("a build without script_includes.tsv is named, and its names are unknown, not missing", async () => {

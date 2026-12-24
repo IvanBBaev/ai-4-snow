@@ -8,12 +8,13 @@
 // record also does not count while live.json holds such a marker of its host (one per instance,
 // FIX-020).
 
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { ES_LEVELS, ES_PROBE_RESULT, type GlobalCapability } from "../analyzer.js";
 import type { EsLevel } from "../analyzer/types.js";
 import type { LiveIdentity } from "../protocol.js";
 import { differs, instanceKey, liveFor, readLive, writeAtomic, type LiveRecord } from "./identity.js";
+import { readRegular } from "./regular.js";
 
 export const CAPABILITIES_FILE = "capabilities.json";
 export const CAPABILITIES_FORMAT = 1;
@@ -61,7 +62,7 @@ export function judgeProbe(exec: {
 export function readCapabilities(root: string): CapabilityRecord | undefined {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(path.join(root, CAPABILITIES_FILE), "utf8"));
+    value = JSON.parse(readRegular(path.join(root, CAPABILITIES_FILE)));
   } catch {
     return undefined;
   }

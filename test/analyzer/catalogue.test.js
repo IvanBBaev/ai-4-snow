@@ -589,12 +589,15 @@ test("the table map (B-259): named groups give their rule IDs, all tier X; the s
   // The knowledge spells a table in lower case: its script field is found for another spelling too.
   for (const name of otherSpellings("x_acme_rule")) assert.deepEqual(rules(name, { hasScriptField }), ["WRITE-CODE"], JSON.stringify(name));
   // Fields that could not be read (FIX-255) only add WRITE-CODE: a named group's rule and the sys_* catch-all stay.
-  const unread = { hasScriptField: () => "unread" };
-  assert.deepEqual(rules("x_acme_request", unread), ["WRITE-CODE"]);
-  assert.deepEqual(rules("sys_security_acl", unread), ["WRITE-CODE", "WRITE-SECURITY-TABLE"]);
   assert.deepEqual(rules("sys_acme_other"), ["WRITE-SECURITY-TABLE"]);
-  assert.deepEqual(rules("sys_acme_other", unread), ["WRITE-CODE", "WRITE-SECURITY-TABLE"]);
-  assert.equal(codeTableEntry("sp_widget", unread).id, "code:sp_widget");
+  // So does knowledge that no build could be read of (FIX-318).
+  for (const answer of ["unread", { why: "the build is gone" }]) {
+    const unread = { hasScriptField: () => answer };
+    assert.deepEqual(rules("x_acme_request", unread), ["WRITE-CODE"]);
+    assert.deepEqual(rules("sys_security_acl", unread), ["WRITE-CODE", "WRITE-SECURITY-TABLE"]);
+    assert.deepEqual(rules("sys_acme_other", unread), ["WRITE-CODE", "WRITE-SECURITY-TABLE"]);
+    assert.equal(codeTableEntry("sp_widget", unread).id, "code:sp_widget");
+  }
   // A script field found under either spelling outweighs the spelling that could not be read.
   assert.equal(codeTableEntry("X_Acme_Rule", { hasScriptField: (table) => (table === "x_acme_rule" ? true : "unread") }).id, "code:knowledge");
   // The script types are the dictionary's internal_type names; a string is none.

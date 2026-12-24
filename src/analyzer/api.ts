@@ -389,9 +389,17 @@ const CODE_ENTRIES: readonly TableEntry[] = CODE_TABLES.tables.map((t) => codeEn
 
 /**
  * Whether the knowledge gives a table a field of a script type, its own or inherited (B-259);
- * "unread" where its fields could not be read, so it cannot say (FIX-255).
+ * "unread" where its fields could not be read, so it cannot say (FIX-255), and why where no build could be (FIX-318).
  */
-export type ScriptFieldAnswer = boolean | "unread";
+export type ScriptFieldAnswer = boolean | "unread" | UnreadKnowledge;
+
+/** Why the instance's knowledge, which was built, cannot say which tables hold code (FIX-318). */
+export interface UnreadKnowledge {
+  /** The file or the build that cannot be used, for the finding's message: no text of the instance. */
+  why: string;
+  /** A newer version of ai-4-snow wrote the build: an upgrade comes before a rebuild. */
+  newer?: true;
+}
 
 /** What the table map asks of the knowledge of the instance (B-259). */
 export interface TableMapOptions {
@@ -400,8 +408,12 @@ export interface TableMapOptions {
 
 /** The code-table entry of a table whose fields the knowledge could not read: any table may hold code (FIX-255). */
 const UNREAD_FIELDS_ID = "code:unread";
-const UNREAD_FIELDS_EFFECT =
-  "may have a script field: the fields of the instance's knowledge build could not be read. " + "Ask the user whether to rebuild it with ai-4-snow discover";
+const REBUILD = "Ask the user whether to rebuild it with ai-4-snow discover";
+const UNREAD_FIELDS_EFFECT = `may have a script field: the fields of the instance's knowledge build could not be read. ${REBUILD}`;
+/** The same where no build of the instance could be used as its pointer names it (FIX-318). */
+const unreadEffect = ({ why, newer }: UnreadKnowledge): string =>
+  `may have a script field: the instance's knowledge could not be read (${why}). ` +
+  (newer ? "Ask the user to upgrade ai-4-snow first, or else whether to rebuild the knowledge with ai-4-snow discover" : REBUILD);
 
 /**
  * The code-table entry of `table`: from code-tables.json, in any letter case as the catalogue's
@@ -422,6 +434,8 @@ function codeEntryOf(table: string, name: string, options: TableMapOptions): Tab
   const lower = name.toLowerCase();
   const answers = lower !== table ? [known(table), known(lower)] : [known(table)];
   if (answers.includes(true)) return codeEntry(table, "changes a table with a script field (the knowledge's dictionary)", true, "code:knowledge");
+  const unread = answers.find((answer) => typeof answer === "object");
+  if (unread) return codeEntry(table, unreadEffect(unread), false, UNREAD_FIELDS_ID);
   return answers.includes("unread") ? codeEntry(table, UNREAD_FIELDS_EFFECT, false, UNREAD_FIELDS_ID) : undefined;
 }
 

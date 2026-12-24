@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import fs, { chmodSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { runCli, writeInstance } from "./support/cli.mjs";
@@ -22,6 +22,7 @@ import {
   instanceKey,
   kbFullEveryDays,
   kbMaxAgeWarning,
+  knowledgeAgeDays,
   nextFullReadAt,
   liveFor,
   liveRecord,
@@ -30,6 +31,7 @@ import {
   recordLive,
   recordProduction,
   saveLive,
+  staleAdvice,
   staleMarkdown,
 } from "../build/knowledge/identity.js";
 import { acquireLock } from "../build/lock.js";
@@ -220,6 +222,9 @@ test("a missing, corrupt or unknown-format instance.json reads as no identity", 
     JSON.stringify({ ...JSON.parse(good), format: 2 }),
     JSON.stringify({ ...JSON.parse(good), profiles: "dev" }),
     JSON.stringify({ ...JSON.parse(good), fingerprint: { build: "x" } }),
+    JSON.stringify({ ...JSON.parse(good), key: "" }),
+    JSON.stringify({ ...JSON.parse(good), updated: 1 }),
+    JSON.stringify({ ...JSON.parse(good), fingerprint: { ...JSON.parse(good).fingerprint, instanceId: 7 } }),
   ]) {
     writeFileSync(file, body);
     assert.equal(readIdentity("dev"), undefined, body);
@@ -355,6 +360,19 @@ test("staleness ignores a marker older than the build, from another host, or a v
   assert.equal(judge(seen({ instanceId: "id1" }), { meta: { ...snapshot, host: "acme1" } }), false, "a bare stored host is the same instance");
 });
 
+test("a build without a date is never stale and has no age; one without an id is still named in the detail", () => {
+  const clone = seen({ instanceId: "id2" });
+  assert.equal(judge(clone, { meta: { ...snapshot, discoveredAt: "unknown" } }), false);
+  assert.equal(knowledgeAgeDays("unknown", TAKEN), undefined);
+  assert.equal(knowledgeAgeDays(snapshot.discoveredAt, TAKEN + 2.5 * DAY), 2);
+  assert.match(judge(clone, { meta: { ...snapshot, buildId: "" } }).detail, /; knowledge the build was taken from instance_name "acme_dev", instance_id id1:/);
+});
+
+test("staleAdvice: only a changed instance says stop; a changed dictionary asks for a rebuild", () => {
+  assert.match(staleAdvice("identity", "acme"), /: stop, tell the user .*ai-4-snow discover -i acme$/);
+  assert.match(staleAdvice("schema", "acme"), /^the instance's dictionary changed .*: ask the user whether to rebuild it: ai-4-snow discover -i acme$/);
+});
+
 test("kbFullEveryDays: a positive number under either name, else 30; the new name counts when both are set", () => {
   assert.equal(kbFullEveryDays({}), 30);
   for (const name of ["AI4SNOW_KB_FULL_EVERY_DAYS", "AI4SNOW_KB_MAX_AGE_DAYS"]) {
@@ -426,6 +444,72 @@ test("FIX-020: each build is judged by its own instance's record, wherever live.
   assert.equal(judge({ ...seen({ instanceId: "id2" }), others: [other()] }, { meta: otherBuild }), false, "acme1's clone never makes acme2's build stale");
 });
 
+test("a live.json record whose host gives no key is no instance's, and does not hide the one kept beside it", () => {
+  const live = { ...seen({ host: "---" }), others: [seen({ instanceId: "id2" })] };
+  assert.equal(liveFor(live, snapshot.host), live.others[0]);
+  assert.equal(liveFor(live, "---"), undefined);
+  assert.equal(judge(live).reason, "identity");
+});
+
+test("a live.json record of another shape reads as none; among others it alone is dropped", () => {
+  const root = tempDir("ai4snow-live-");
+  const reads = (value) => (writeFileSync(path.join(root, LIVE_FILE), JSON.stringify(value)), readLive(root));
+  for (const bad of [{ format: 2 }, { at: 1 }, { at: "soon" }, { host: null }, { build: 1 }, { instanceId: {} }]) {
+    assert.equal(reads(seen(bad)), undefined, JSON.stringify(bad));
+    assert.deepEqual(reads({ ...seen(), others: [seen(bad), other()] }), { ...seen(), others: [other()] }, JSON.stringify(bad));
+  }
+  assert.equal(reads([seen()]), undefined);
+  // A time that does not parse is dropped, and the flag it stood beside stays.
+  assert.deepEqual(reads(seen({ production: "true", productionAt: "soon", productionAnsweredAt: "soon" })), seen({ production: "true" }));
+});
+
+test("a mark changes the record of its own host only, and a true without a request time gives none", () => {
+  const root = tempDir("ai4snow-mark-");
+  const flag = { production: "false", productionAt: seen().at };
+  writeFileSync(path.join(root, LIVE_FILE), JSON.stringify({ ...seen(flag), others: [other(flag)] }));
+  const mark = { format: 1, host: "acme2.service-now.com", production: "true", at: new Date(TAKEN + 5000).toISOString() };
+  writeFileSync(path.join(root, `${LIVE_FILE}.mark-0123456789abcdef`), JSON.stringify(mark));
+  assert.deepEqual(readLive(root), { ...seen(flag), others: [other({ production: "true", productionAnsweredAt: mark.at })] });
+});
+
+test("a mark that is no regular file counts as unknown for every host, so --raw stays refused (FIX-318)", () => {
+  const root = tempDir("ai4snow-mark-");
+  const flag = { production: "false", productionAt: seen().at };
+  writeFileSync(path.join(root, LIVE_FILE), JSON.stringify({ ...seen(flag), others: [other(flag)] }));
+  assert.equal(rawProductionRefusal(readLive(root), snapshot.host, "dev"), undefined);
+  mkdirSync(path.join(root, `${LIVE_FILE}.mark-0123456789abcdef`));
+  const live = readLive(root);
+  assert.deepEqual([live.production, live.others[0].production], [undefined, undefined]);
+  for (const { host } of [live, live.others[0]]) assert.equal(rawProductionRefusal(live, host, "dev")?.details?.precondition?.kind, "production-unknown", host);
+});
+
+test("a folder whose marks cannot be listed: a stored false reads as unknown, so --raw stays refused", () => {
+  const root = tempDir("ai4snow-mark-");
+  saveLive(root, seen({ production: "false", productionAt: seen().at }));
+  assert.equal(readLive(root).production, "false");
+  const { readdirSync: realList } = fs;
+  fs.readdirSync = function (name, ...rest) {
+    if (name === root) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    return realList.call(this, name, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(readLive(root), seen({ productionAnsweredAt: seen().at }));
+    assert.equal(rawProductionRefusal(readLive(root), snapshot.host, "dev")?.details?.precondition?.kind, "production-unknown");
+  } finally {
+    fs.readdirSync = realList;
+    syncBuiltinESMExports();
+  }
+});
+
+test("a reading without a flag keeps a stored true that names no read time, at the time of its record", () => {
+  const root = tempDir("ai4snow-live-");
+  writeFileSync(path.join(root, LIVE_FILE), JSON.stringify(seen({ production: "true" })));
+  const next = seen({}, TAKEN + 9000);
+  saveLive(root, next, undefined, true);
+  assert.deepEqual(readLive(root), { ...next, production: "true", productionAt: seen().at, productionAnsweredAt: seen().at });
+});
+
 test("FIX-020: an old single-record live.json reads for its own host only; a run against another host keeps it and its STALE.md", () => {
   writeKnowledge("acme", "acme1.service-now.com", extracted, 1);
   const root = knowledgeDir("acme");
@@ -457,16 +541,17 @@ test("FIX-020: recordLive never removes a STALE.md it could not read", () => {
   const root = knowledgeDir("acme");
   const file = path.join(root, STALE_FILE);
   writeFileSync(file, staleMarkdown("acme", "acme1", "acme1.service-now.com", snapshot.buildId, judge(seen({ instanceId: "id2" }))));
-  const { readFileSync: realRead } = fs;
-  fs.readFileSync = function (name, ...rest) {
+  // The knowledge's files are opened, then read by their handle (FIX-318).
+  const { openSync: realOpen } = fs;
+  fs.openSync = function (name, ...rest) {
     if (name === file) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
-    return realRead.call(this, name, ...rest);
+    return realOpen.call(this, name, ...rest);
   };
   syncBuiltinESMExports();
   try {
     recordLive(root, seen({}, TAKEN + 3000), undefined);
   } finally {
-    fs.readFileSync = realRead;
+    fs.openSync = realOpen;
     syncBuiltinESMExports();
   }
   assert.ok(readdirSync(root).includes(STALE_FILE));

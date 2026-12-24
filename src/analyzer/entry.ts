@@ -5,6 +5,7 @@
 export { analyzerFailed, inWriteMode, judgeScript, queryBodyUnread, readOnlyNext, type Verdict } from "./verdict.js";
 export { ANALYZER_INTERNAL } from "./fallback.js";
 export { SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
+export type { UnreadKnowledge } from "./api.js";
 export { createSource } from "./source.js";
 export { suggest } from "./suggest.js";
 export { ES_LEVELS, ES_PROBE_RESULT, ES_PROBE_SCRIPT, isGlobalScope, resolveTarget, type GlobalCapability, type ScopeLookup, type Target } from "./target.js";

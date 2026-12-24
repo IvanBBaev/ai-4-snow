@@ -20,7 +20,7 @@ import { NEVER_RECORD_KEYS_MAX } from "../never/index.js";
 import { perfRule } from "./rules/perf.js";
 import { queryGrowthRule, queryScriptRule, type QueryGrowth } from "./rules/query-script.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
-import { knowledgeHooks, recordTracker } from "./rules/records.js";
+import { knowledgeHooks, recordTracker, type KnowledgeHooks } from "./rules/records.js";
 import { trailerFindings } from "./rules/trailer.js";
 import { holdTrimmed, unresolvedTableRules } from "./rules/unresolved-table.js";
 import { unmodeledRule, withoutRepeatedNever, type UnmodeledReader } from "./rules/unmodeled.js";
@@ -52,7 +52,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const parsed = parseSource(source, { raw: options.raw });
     if (parsed.ok) ({ comments, program } = parsed);
     const es = options.es ?? DEFAULT_ES_LEVEL;
-    const hooks = options.knowledge ? knowledgeHooks(options.knowledge) : {};
+    const { unread } = options;
+    const hooks: KnowledgeHooks = { ...(options.knowledge ? knowledgeHooks(options.knowledge) : {}), ...(unread ? { hasScriptField: () => unread } : {}) };
     const sink: TargetsSink = {};
     // Two rules read what the script does with its records; correctnessRule runs the tracker. Both
     // only report, so they judge a record that may be anything else too (FIX-142).

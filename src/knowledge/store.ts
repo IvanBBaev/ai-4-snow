@@ -43,7 +43,6 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -80,6 +79,7 @@ import {
   writeConfirmed,
   type LineageEntry,
 } from "./lineage.js";
+import { openRegular, readRegular } from "./regular.js";
 import { INDEXED_DATASETS, RowRuns, storeRowIndex } from "./row-index.js";
 import { escapeTsv, FileWriter, tsvLine, unescapeTsv } from "./staging.js";
 
@@ -239,14 +239,15 @@ const complete = (dir: string): boolean => existsSync(path.join(dir, "meta.json"
 
 function readPointer(root: string): string | undefined {
   try {
-    const id = readFileSync(path.join(root, CURRENT_FILE), "utf8").trim();
+    const id = readRegular(path.join(root, CURRENT_FILE)).trim();
     return BUILD_ID.test(id) ? id : undefined;
   } catch {
     return undefined;
   }
 }
 
-function listBuilds(root: string): string[] {
+/** The ids of the builds on disk in a knowledge root, complete or not, oldest first. */
+export function listBuilds(root: string): string[] {
   try {
     return readdirSync(path.join(root, BUILDS_DIR))
       .filter((name) => BUILD_ID.test(name))
@@ -291,7 +292,7 @@ export function findAcceptedBuild(instance: string, id: string, home?: string): 
  */
 function migrateFlat(root: string): Snapshot | undefined {
   try {
-    const metaRaw = readFileSync(path.join(root, "meta.json"), "utf8");
+    const metaRaw = readRegular(path.join(root, "meta.json"));
     let discoveredAt: unknown;
     try {
       discoveredAt = (JSON.parse(metaRaw) as { discoveredAt?: unknown }).discoveredAt;
@@ -397,7 +398,7 @@ function prune(root: string, keep: string[], now = Date.now()): void {
 /** The masking version of the build in `dir` (1 before B-250 recorded it), read whatever its meta format; undefined without a readable meta.json. */
 function buildMasking(dir: string): number | undefined {
   try {
-    const masking = (JSON.parse(readFileSync(path.join(dir, "meta.json"), "utf8")) as { masking?: unknown }).masking;
+    const masking = (JSON.parse(readRegular(path.join(dir, "meta.json"))) as { masking?: unknown }).masking;
     return typeof masking === "number" ? masking : 1;
   } catch {
     return undefined;
@@ -446,7 +447,7 @@ interface DeletedBuild {
 function readDeleted(root: string): DeletedBuild[] {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(path.join(root, DELETED_FILE), "utf8"));
+    value = JSON.parse(readRegular(path.join(root, DELETED_FILE)));
   } catch {
     return [];
   }
@@ -714,7 +715,7 @@ function readBuildMeta(build: Snapshot): KnowledgeMeta | undefined {
   const file = path.join(build.dir, "meta.json");
   if (!existsSync(file)) return undefined;
   try {
-    const meta = JSON.parse(readFileSync(file, "utf8")) as KnowledgeMeta;
+    const meta = JSON.parse(readRegular(file)) as KnowledgeMeta;
     if (!READABLE_FORMATS.includes(meta.format) || !usableMeta(meta)) return undefined;
     return meta.format === 1 ? fromV1(meta, build) : meta;
   } catch {
@@ -761,7 +762,7 @@ export function metaHint(instance: string): string {
 export function readIdentity(instance: string, home?: string, build: Snapshot | undefined = currentBuild(instance, home)): InstanceIdentity | undefined {
   if (!build) return undefined;
   try {
-    return parseIdentity(readFileSync(path.join(build.dir, IDENTITY_FILE), "utf8"));
+    return parseIdentity(readRegular(path.join(build.dir, IDENTITY_FILE)));
   } catch {
     return undefined;
   }
@@ -795,7 +796,7 @@ export function readTsv(instance: string, file: string, home?: string, build: Sn
   if (!build) return [];
   const full = path.join(build.dir, `${file}.tsv`);
   if (!existsSync(full)) return [];
-  const lines = readFileSync(full, "utf8")
+  const lines = readRegular(full)
     .split("\n")
     .filter((line) => line.length > 0);
   const header = (lines.shift() ?? "").split("\t");
@@ -1525,7 +1526,7 @@ function alreadyCurrent(
   try {
     if (factsOf(meta) !== factsOf(staged.meta) || readIdentity(instance, home, build)?.key !== staged.meta.identity.key) return false;
     const index = indexMarkdown({ ...staged.meta, buildId: meta.buildId, discoveredAt: meta.discoveredAt });
-    if (readFileSync(path.join(build.dir, "INDEX.md"), "utf8") !== index) return false;
+    if (readRegular(path.join(build.dir, "INDEX.md")) !== index) return false;
     if (sqliteStatus().sqlite) {
       const db = IndexDb.open(build.dir);
       if (!db) return false;
@@ -1646,7 +1647,11 @@ function writeBuild(
     const { counts, hashes, tableNames } = writeFiles(source, staging, host);
     if (source.raw) {
       mkdirSync(path.join(staging, RAW_DIR), { mode: 0o700 });
-      for (const [name, file] of Object.entries(source.raw)) copyFileSync(file, path.join(staging, RAW_DIR, `${name}.tsv`));
+      for (const [name, file] of Object.entries(source.raw)) {
+        // A copy opens with a wait: what is no regular file is refused before it (FIX-318).
+        closeSync(openRegular(file));
+        copyFileSync(file, path.join(staging, RAW_DIR, `${name}.tsv`));
+      }
     }
     const { info } = source;
     const violations = invariantViolations(info, counts, tableNames);

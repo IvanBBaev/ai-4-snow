@@ -4,6 +4,7 @@
 // code units, as acorn and most editors do. Offsets are 0-based UTF-16 offsets into the
 // normalised source text (see source.ts).
 
+import type { UnreadKnowledge } from "./api.js";
 import type { AnalyzerKnowledge } from "./rules/kb.js";
 
 /** `block` stops the run, `warn` runs and reports, `info` is shown only by `check`/`--verbose`. */
@@ -94,6 +95,8 @@ export interface AnalyzeOptions {
   write?: boolean;
   /** The knowledge build of the target instance: the KB-* rules run only with it (B-315). */
   knowledge?: AnalyzerKnowledge;
+  /** The instance's knowledge was built and cannot be used: a write of any table is WRITE-CODE, with or without `knowledge` (FIX-318). */
+  unread?: UnreadKnowledge;
   /** The target is a scoped application (CORR-GS-PRINT-SCOPED); the CLI runs in global only. */
   scoped?: boolean;
   /** The script runs inside a story frame: FRAME-READ-STRICT judges it (B-967). */

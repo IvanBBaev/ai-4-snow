@@ -57,6 +57,7 @@ import { authorisationText, authorisationView, parseAuthRecord, type Authorisati
 import { inventoryKeys, STATE_DIR, STORIES_DIR } from "./keys.js";
 import { historyResultsWarning } from "./history.js";
 import { assessStaleness, liveFor, readLive, staleAdvice, type PolicyRecord } from "./knowledge/identity.js";
+import { readRegular } from "./knowledge/regular.js";
 import { BUILD_ID, BUILDS_DIR, CURRENT_FILE, knowledgeDir, readCurrent, readIdentity, replacedBuilds } from "./knowledge/store.js";
 import { checkNodeVersion, MIN_NODE } from "./node-guard.js";
 import type { IoDetail } from "./output.js";
@@ -1092,7 +1093,7 @@ function unreadableKnowledge(root: string): string | undefined {
   }
   for (const file of [path.join(root, CURRENT_FILE), ...all.map((dir) => path.join(dir, "meta.json"))]) {
     try {
-      if (entryAt(file)) readFileSync(file);
+      if (entryAt(file)) readRegular(file);
     } catch (error) {
       return `${file} (${fileErrorCode(error) ?? "error"})`;
     }

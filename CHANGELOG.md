@@ -3017,6 +3017,15 @@ EXEC-DYNAMIC-MEMBER` alone sent it, with no `--write`, no reason and no rollback
   held a script that looks a field up for good.
   Before, a write of a table whose script field only the knowledge names went with `--write` alone.
   Reads, a build whose file reads and an instance without knowledge are judged as before (FIX-255).
+- Knowledge that was built and cannot be used counts as unread, not as absent: a write of any table is
+  `WRITE-CODE` (tier X), refused without `--allow WRITE-CODE`, where the build that `current.txt` names is gone
+  or has no usable `meta.json` and no complete build was taken in its place, where its `tables.tsv` is gone or
+  cannot be read, and where `current.txt` is there and cannot be read. The message says why and names
+  `discover`, and an upgrade first for a build that a newer version wrote. Before, such a write was judged as on
+  an instance never discovered. Reads, an instance never discovered, a build of another host or instance and a
+  complete build taken in the named one's place are judged as before. Every file of the knowledge is now opened
+  without a wait and only as a regular file: a pipe in the place of one held the command for good, `discover`
+  too, whose staged files are now looked at first (FIX-318).
 - A write of `ecc_queue` or `ecc_agent*`, and the MID probe helper `JavascriptProbe`, are
   `EXEC-REMOTE-MID` (tier X), and `GlideUpdateManager2.saveRecord` is `WRITE-UPDATESET-ADD` (tier
   X); all were W. Table writes get the rule of their named group, each X: `WRITE-SECURITY-TABLE`,

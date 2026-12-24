@@ -9,16 +9,19 @@
 // TSVs it was built from (sizes and mtimes are checked on open). Both paths give the same
 // rows in the same order, so every view renders the same bytes.
 
-import { closeSync, openSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { domainNames } from "./domains.js";
 import { tokens } from "./find.js";
+import { openRegular } from "./regular.js";
 import { unescapeTsv } from "./staging.js";
 import { currentBuild, domainNamesKept, isSeparatedBuild, type Row, type Snapshot } from "./store.js";
 import { CODE_DATASETS, loadKnowledge, type Knowledge, type KnowledgeIndex } from "./view.js";
 
 export const INDEX_DB_FILE = "index.db";
+/** What SQLite looks for beside a database file. */
+const SIDE_FILES = ["-journal", "-wal", "-shm"];
 /** PRAGMA user_version of a complete index.db; a reader ignores any other. */
 export const INDEX_DB_FORMAT = 1;
 
@@ -113,7 +116,7 @@ const CHUNK = 1 << 20;
 
 /** The lines of a TSV file, read in chunks (never the whole file), decoded as UTF-8; empty lines are skipped as readTsv does. */
 function* tsvLines(file: string): Generator<string> {
-  const fd = openSync(file, "r");
+  const fd = openRegular(file);
   try {
     const chunk = Buffer.allocUnsafe(CHUNK);
     let rest: Buffer = Buffer.alloc(0);
@@ -330,7 +333,11 @@ export class IndexDb implements KnowledgeIndex {
     const file = path.join(dir, INDEX_DB_FILE);
     let indexMtime: number;
     try {
-      indexMtime = statSync(file).mtimeMs;
+      // SQLite opens by path and with a wait, and a journal or a log beside the file too: a build has none (FIX-318).
+      if (SIDE_FILES.some((side) => statSync(`${file}${side}`, { throwIfNoEntry: false })?.isFile() === false)) return undefined;
+      const stat = statSync(file);
+      if (!stat.isFile()) return undefined;
+      indexMtime = stat.mtimeMs;
     } catch {
       return undefined;
     }

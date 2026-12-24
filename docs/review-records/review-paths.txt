@@ -95,6 +95,8 @@ schemas/**                                                             contract
 src/knowledge/{store,index-db,staging}.ts                              contract
 # The row indexes the analyzer's knowledge (src/knowledge/schema.ts) reads fields and choices through (FIX-060)
 src/knowledge/row-index.ts                                             contract
+# How every reader of the knowledge opens its files: without a wait, and only regular ones (FIX-318)
+src/knowledge/regular.ts                                               contract
 # The only ways `run` and `probe` reach the runner, with the single flight around a POST (B-233, B-023)
 src/flags/timeout.ts                                                   contract
 # OD-38 (C16): doctor, incremental discover, the goldens, the skill, the coverage floors and the scripts that hold them (B-130)

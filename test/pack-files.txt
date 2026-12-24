@@ -86,6 +86,7 @@ build/knowledge/pages/scope.js
 build/knowledge/pages/si.js
 build/knowledge/pages/table.js
 build/knowledge/paths.js
+build/knowledge/regular.js
 build/knowledge/replaced.js
 build/knowledge/row-index.js
 build/knowledge/schema.js

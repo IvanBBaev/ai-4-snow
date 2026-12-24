@@ -5,9 +5,10 @@
 // made by an older version shows no less masked value and the pattern never sees one (B-250).
 // The pattern sees the whole line; a hit over HIT_MAX code points is cut, with a pointer.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { maskColumn, type MaskContext, type MaskRule } from "../mask/index.js";
+import { readRegular } from "./regular.js";
 import { escapeTsv, STORED_RULES, unescapeTsv, type Snapshot } from "./store.js";
 
 export const DEFAULT_MAX_HITS = 50;
@@ -61,7 +62,7 @@ export function grepKnowledge(build: Snapshot, key: string, pattern: RegExp, opt
   const hits: string[] = [];
   let more = 0;
   for (const name of searched) {
-    const lines = readFileSync(path.join(build.dir, `${name}.tsv`), "utf8").split("\n");
+    const lines = readRegular(path.join(build.dir, `${name}.tsv`)).split("\n");
     const header = (lines[0] ?? "").split("\t");
     const rules = header.map((column) => STORED_RULES[name]?.[column] ?? "text");
     const id = header.indexOf("sys_id");

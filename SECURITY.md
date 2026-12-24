@@ -2826,12 +2826,18 @@ Further limits:
 - A table is known as a code table by the knowledge's script fields (`WRITE-CODE`, B-259) only as far
   as the build can be read. Where its `fields.tsv` is gone or cannot be read though its `meta.json`
   counts field rows, or the lookup of a table's fields fails, a write of any table is `WRITE-CODE`,
-  refused without its `--allow` (FIX-255). Only the fixed list and the catalogue's groups hold where
-  no knowledge is used: an instance without any, and a build `check` and `run` warn that they did not
-  use (another host, a clone, a `meta.json` or a `tables.tsv` that cannot be read). On a build without
-  `tables.tsv` a write is refused for its unknown table instead, which `--force`, stale knowledge or a
-  guard of the table can lift. A `fields.tsv` that is there but short is not noticed (FIX-257).
+  refused without its `--allow` (FIX-255). The same holds where the knowledge was built and cannot be
+  used: the build `current.txt` names is gone or has no usable `meta.json` and no complete build was
+  taken in its place, a newer version wrote it, its `tables.tsv` is gone or cannot be read, or
+  `current.txt` is there, a link to nothing included, and cannot be read (FIX-318). Only the fixed
+  list and the catalogue's groups hold where no knowledge is used: an instance without any, and a build
+  shown to be of another host or of another instance (a clone, a reset). A `fields.tsv` or a `tables.tsv` that is there but short is not
+  noticed (FIX-257), and a missing `current.txt` leaves the newest complete build in use without a word.
   When a warning names a build that is not whole or was not used, run `discover` again before any write.
+- Each file of the knowledge, the staged checkpoint of a `discover` included, is opened without waiting
+  for a pipe's writer and read only as a regular file (FIX-255, FIX-318); `index.db`, which SQLite opens
+  by its path, is looked at just before it is opened. A pipe put there between the two can still hold
+  the command: `check` and `run` before anything is sent.
 - Knowledge-backed rules (unknown tables and fields, choice values; B-315) judge against the
   knowledge build bound to the run and drop to info when it is stale, except a certain finding,
   which write mode refuses whatever the knowledge's state (`--write`, or a write or tier-X

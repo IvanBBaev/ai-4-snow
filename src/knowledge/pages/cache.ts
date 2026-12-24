@@ -16,13 +16,14 @@
 // only the tables whose card inputs changed are rendered again. Other pages are left to be
 // rendered when asked for.
 
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { domainNames } from "../domains.js";
 import { pagePath } from "../paths.js";
 import { RowIndex } from "../row-index.js";
 import { domainNamesKept, isSeparatedBuild, readTsv, type Row, type Snapshot } from "../store.js";
 import { closeKnowledge, IndexDb, openKnowledge } from "../index-db.js";
+import { readRegular } from "../regular.js";
 import { ancestry, byCodePoint, CODE_DATASETS, type Knowledge } from "../view.js";
 import {
   MANIFEST_FORMAT,
@@ -144,7 +145,7 @@ function cachedBody(dir: string, manifest: Manifest | undefined, context: PageCo
   if (entry.path !== relative || entry.template !== expected) return undefined;
   let text: string;
   try {
-    text = readFileSync(path.join(dir, ...relative.split("/")), "utf8");
+    text = readRegular(path.join(dir, ...relative.split("/")));
   } catch {
     return undefined;
   }
@@ -517,7 +518,7 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
     if (!entry || entry.path !== pagePath(`${id}.md`) || entry.template !== expected) return undefined;
     let text: string;
     try {
-      text = readFileSync(path.join(fromDir, ...entry.path.split("/")), "utf8");
+      text = readRegular(path.join(fromDir, ...entry.path.split("/")));
     } catch {
       return undefined;
     }

@@ -8,8 +8,9 @@
 // order: one run when the file is ordered by table, one run per row when it is not (discover
 // stores rows in sys_id order). The content depends only on the TSV's bytes.
 
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { openRegular, readRegular } from "./regular.js";
 import { FileWriter, unescapeTsv } from "./staging.js";
 
 /** The datasets with an index: those read per table. */
@@ -18,26 +19,6 @@ export const ROW_INDEX_FORMAT = 1;
 const CHUNK = 256 * 1024;
 /** Rows of one key closer than this are fetched with one read. */
 const READ_GAP = 16 * 1024;
-
-/** An open waits for no pipe's writer. Windows has no such flag, and no such pipe in a folder. */
-const NONBLOCK = constants.O_NONBLOCK ?? 0;
-/** What is no regular file (a folder, a pipe, a device) in the place of a file of the build. */
-const notAFile = (file: string): Error => Object.assign(new Error(`${path.basename(file)} is not a regular file`), { code: "EISDIR" });
-
-/**
- * Opens a file of a build to read it, without waiting for a pipe's writer. The handle is judged, not the path: what is
- * no regular file (a folder, a pipe, a link to a device) is refused, as its read may never end or give no rows (FIX-255).
- */
-export function openRegular(file: string): number {
-  const fd = openSync(file, constants.O_RDONLY | NONBLOCK);
-  try {
-    if (!fstatSync(fd).isFile()) throw notAFile(file);
-  } catch (error) {
-    closeSync(fd);
-    throw error;
-  }
-  return fd;
-}
 
 export const rowIndexFile = (dataset: string): string => `${dataset}.idx.json`;
 
@@ -226,14 +207,7 @@ function load(dir: string, dataset: string, tsvSize: number, tsvMtimeMs: number)
   const file = path.join(dir, rowIndexFile(dataset));
   try {
     if (statSync(file).mtimeMs < tsvMtimeMs) return undefined;
-    const fd = openRegular(file);
-    let text: string;
-    try {
-      text = readFileSync(fd, "utf8");
-    } finally {
-      closeSync(fd);
-    }
-    const data = JSON.parse(text) as IndexData;
+    const data = JSON.parse(readRegular(file)) as IndexData;
     const sound =
       data.format === ROW_INDEX_FORMAT &&
       data.file === `${dataset}.tsv` &&

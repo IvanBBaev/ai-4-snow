@@ -11,13 +11,14 @@
 // see it too; a run against another host leaves it.
 
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { instanceKey } from "../identity.js";
 import { acquireLock, LockBusyError, retryFs, type LockOptions } from "../lock.js";
 import { policySeenOf, type PolicyKey, type PolicySeen } from "../prelude/policy.js";
 import type { LiveIdentity } from "../protocol.js";
 import type { InstanceInfo } from "./extract.js";
+import { readRegular } from "./regular.js";
 import type { KnowledgeMeta } from "./store.js";
 
 export const IDENTITY_FILE = "instance.json";
@@ -402,7 +403,7 @@ function readStoredLive(root: string, marks: LiveMark[] = readMarks(root), stric
 function readStoredFile(root: string, strict = false): LiveRecord | undefined {
   let text: string;
   try {
-    text = strict ? retryFs(() => readFileSync(path.join(root, LIVE_FILE), "utf8")) : readFileSync(path.join(root, LIVE_FILE), "utf8");
+    text = strict ? retryFs(() => readRegular(path.join(root, LIVE_FILE))) : readRegular(path.join(root, LIVE_FILE));
   } catch (error) {
     if (strict && (error as { code?: unknown } | undefined)?.code !== "ENOENT") throw error;
     return undefined;
@@ -540,7 +541,7 @@ function readMarks(root: string): LiveMark[] {
   }
   const marks = names.map((name) => {
     try {
-      return parseMark(name, readFileSync(path.join(root, name), "utf8"));
+      return parseMark(name, readRegular(path.join(root, name)));
     } catch {
       return parseMark(name, "");
     }
@@ -776,7 +777,7 @@ export function recordLive(root: string, live: LiveRecord | undefined, staleText
   const file = path.join(root, STALE_FILE);
   let previous: string | undefined;
   try {
-    previous = readFileSync(file, "utf8");
+    previous = readRegular(file);
   } catch {
     /* none, or not readable */
   }

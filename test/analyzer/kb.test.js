@@ -1402,6 +1402,29 @@ test("a write is WRITE-CODE where the build's fields are unread or their lookup 
   assert.equal(judged(insert("x_acme_wo_order"), {}).decision, "warn");
 });
 
+test("a write is WRITE-CODE where the instance's knowledge is unread, with a build and without one; a read is judged as before (FIX-318)", () => {
+  const insert = "var r = new GlideRecord('x_acme_wo_order');\nr.initialize();\nr.setValue('sys_id', 'x');\nr.insert();";
+  const read = "var r = new GlideRecord('x_acme_wo_rule');\nr.setLimit(1);\nr.query();\nreturn r.next();";
+  const judged = (script, extra, write = true) =>
+    judgeScript(script, { flags: flags(write ? { write: true, reason: "r" } : {}), context: { protected: false }, ...extra });
+  for (const base of [{}, { knowledge }, { knowledge: { ...knowledge, stale: "older" } }]) {
+    assert.deepEqual(
+      judged(insert, base).findings.filter((f) => f.rule === "WRITE-CODE"),
+      [],
+    );
+    for (const [unread, end] of [
+      [{ why: "the file" }, /could not be read \(the file\)\. Ask the user whether to rebuild it with ai-4-snow discover\.$/],
+      [{ why: "the file", newer: true }, /could not be read \(the file\)\. Ask the user to upgrade ai-4-snow first, or else .* with ai-4-snow discover\.$/],
+    ]) {
+      const verdict = judged(insert, { ...base, unread });
+      const code = verdict.findings.filter((f) => f.rule === "WRITE-CODE");
+      assert.deepEqual([verdict.decision, code.map((f) => [f.action, f.table])], ["block", [["block", "x_acme_wo_order"]]]);
+      assert.match(code[0].message, end);
+      assert.deepEqual(judged(read, { ...base, unread }, false), judged(read, base, false));
+    }
+  }
+});
+
 // B-253: the wrapper checks every name the knowledge does not list, whatever the policy did with the finding.
 test("every flagged name is asserted with its did-you-mean, current or stale, warned, forced or suppressed; never with --raw", () => {
   const read = "var gr = new GlideRecord('incident');\ngr.addQuery('u_missing', 'x');\ngr.setLimit(1);\ngr.query();\nreturn gr.next();";

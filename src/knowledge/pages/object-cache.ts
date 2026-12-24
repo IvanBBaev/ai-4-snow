@@ -5,9 +5,9 @@
 // sys_id only (or with another slug) is served under the object's canonical id. A page over its
 // hard token cap is served as built and never cached, as serveRendered serves one (FIX-003).
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pagePath } from "../paths.js";
+import { readRegular } from "../regular.js";
 import { readTsv, type Row } from "../store.js";
 import type { PageSource } from "./cache.js";
 import {
@@ -64,7 +64,7 @@ function cachedBody(dir: string, manifest: Manifest | undefined, context: PageCo
   if (entry.path !== relative || entry.template !== template) return undefined;
   let text: string;
   try {
-    text = readFileSync(path.join(dir, ...relative.split("/")), "utf8");
+    text = readRegular(path.join(dir, ...relative.split("/")));
   } catch {
     return undefined;
   }

@@ -8,13 +8,14 @@
 // instance strings.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { retryFs } from "../../lock.js";
 import { MASK_VERSION } from "../../mask/index.js";
 import { looksLikeInstructions, UNTRUSTED_BANNER, visibleText } from "../../untrusted.js";
 import type { InstanceIdentity, StaleReason } from "../identity.js";
 import { pagePath, PathRegistry, type Part } from "../paths.js";
+import { readRegular } from "../regular.js";
 import type { KnowledgeMeta } from "../store.js";
 import { byCodePoint } from "../view.js";
 
@@ -452,7 +453,7 @@ export function storeManifest(dir: string, manifest: Manifest): Manifest {
  */
 export function readManifest(dir: string): Manifest | undefined {
   try {
-    const value = JSON.parse(readFileSync(path.join(dir, MANIFEST_FILE), "utf8")) as Partial<Manifest> | null;
+    const value = JSON.parse(readRegular(path.join(dir, MANIFEST_FILE))) as Partial<Manifest> | null;
     if (!value || value.format !== MANIFEST_FORMAT || typeof value.build_id !== "string" || value.masking !== MASK_VERSION) return undefined;
     if (typeof value.pages !== "object" || value.pages === null || Array.isArray(value.pages)) return undefined;
     return value as Manifest;

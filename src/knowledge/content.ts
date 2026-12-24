@@ -3,8 +3,9 @@
 // and read one file at a time, line by line: no row stays in memory.
 
 import { createHash, hash } from "node:crypto";
-import { closeSync, openSync, readdirSync, readSync } from "node:fs";
+import { closeSync, readdirSync, readSync } from "node:fs";
 import path from "node:path";
+import { openRegular } from "./regular.js";
 import { readLines } from "./staging.js";
 
 /** 32-bit words of a sha512. */
@@ -86,7 +87,7 @@ export function asPublished(dir: string, hashes: Readonly<Record<string, string>
 function fileHash(file: string): string {
   const digest = createHash("sha256");
   const chunk = Buffer.allocUnsafe(64 * 1024);
-  const fd = openSync(file, "r");
+  const fd = openRegular(file);
   try {
     for (let read = readSync(fd, chunk); read > 0; read = readSync(fd, chunk)) digest.update(chunk.subarray(0, read));
   } finally {

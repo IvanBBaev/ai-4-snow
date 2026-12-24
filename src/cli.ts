@@ -14,7 +14,6 @@ import {
   instancesDir,
   loadInstance,
   loadProfileFlags,
-  normalizeBaseUrl,
   pathsFor,
   permissionWarnings,
   profileHost,
@@ -54,7 +53,17 @@ import {
   type ApproveInput,
 } from "./flags/approve.js";
 import { notBuiltFlag } from "./flags/not-built.js";
-import { currentMeta, kbCurrent, liveKnowledge, NOT_CHECKED, rebuildAdvice, resolveOnce, type ResolvedBuild } from "./flags/build.js";
+import {
+  currentMeta,
+  kbCurrent,
+  liveKnowledge,
+  NOT_CHECKED,
+  rebuildAdvice,
+  resolveOnce,
+  sameHost,
+  unreadKnowledge,
+  type ResolvedBuild,
+} from "./flags/build.js";
 import { reportedFloors, unheldFloors } from "./class-record.js";
 import { maxStdout, outProfile, outTarget, ranProfile, writeRunFile, type OutProfile } from "./flags/out.js";
 import { discoverHooks, sendProbe, sendRun, type SentRun, TIMEOUT_HELP, timeoutSeconds, UNRESOLVED_HELP } from "./flags/timeout.js";
@@ -1388,15 +1397,6 @@ function warnNoDiscover(ctx: Context): void {
   }
 }
 
-/** A stored host in the profile's normal form; a host without a dot is compared as stored (FIX-245): discover stores the full host. */
-function sameHost(stored: string): string {
-  try {
-    return new URL(normalizeBaseUrl(stored, { customDomain: true })).host;
-  } catch {
-    return stored;
-  }
-}
-
 /** `check` analyses for the named (or default) instance when there is one; it never needs a profile. */
 function checkTargetFlags(ctx: Context): { protected: boolean; ticketWaiver?: string; perfAllow?: string[] } {
   const name = ctx.values.instance ?? defaultInstanceName(ctx.deps.env);
@@ -2648,6 +2648,7 @@ const COMMANDS: readonly Command[] = [
       const notices = [...resolved.warnings];
       const target = judgeTarget(ctx, name, host, resolved, READ_ONLY);
       const usable = name && host ? analyzerKnowledge(ctx, name, host, resolved.known, notices, READ_ONLY) : undefined;
+      const unread = name && host ? unreadKnowledge(ctx, name, host, resolved, usable !== undefined) : undefined;
       const verdict = judgeWith(usable, { ...resolved, write: Boolean(ctx.values.write) }, (knowledge) =>
         judgeScript(script, {
           target,
@@ -2663,6 +2664,7 @@ const COMMANDS: readonly Command[] = [
           },
           ...(knowledge ? { knowledge } : {}),
           ...(targetFlags.perfAllow ? { perfAllow: targetFlags.perfAllow } : {}),
+          ...(unread ? { unread } : {}),
           ...(files ? { files: files.params } : {}),
           includeInfo: true,
           all: Boolean(ctx.values.all),
@@ -3508,6 +3510,8 @@ const COMMANDS: readonly Command[] = [
       const host = new URL(profile.baseUrl).host;
       const target = judgeTarget(ctx, profile.name, host, resolved);
       const usable = analyzerKnowledge(ctx, profile.name, host, known, notices);
+      // FIX-318: knowledge that was built and cannot be used is unread, not absent.
+      const unread = unreadKnowledge(ctx, profile.name, host, resolved, usable !== undefined);
       const verdict = judgeWith(usable, { ...resolved, write: policyFlags.write }, (schemaKnowledge) =>
         judgeScript(script, {
           target,
@@ -3523,6 +3527,7 @@ const COMMANDS: readonly Command[] = [
           },
           ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
           ...(profile.perfAllow ? { perfAllow: profile.perfAllow } : {}),
+          ...(unread ? { unread } : {}),
           ...(fileParams ? { files: fileParams.params } : {}),
           includeInfo: Boolean(values.verbose),
         }),

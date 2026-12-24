@@ -26,6 +26,7 @@ import { DATA_RULES, REDACTION_NOTE } from "./rules/data.js";
 import { ES_RULE_DEFS } from "./rules/es.js";
 import { FRAME_RULE_DEFS, frameNext } from "./rules/frame.js";
 import { HIDDEN_CHAR_RULES } from "./rules/hidden.js";
+import type { UnreadKnowledge } from "./api.js";
 import { KB_RULES, SCHEMA_NAME, type AnalyzerKnowledge } from "./rules/kb.js";
 import { NEVER_RULE_DEFS, PROPERTY_NAME_FIX, PROPERTY_ROW_FIX } from "./rules/never.js";
 import { FULL_SCAN_CONSENT, PERF_RULES } from "./rules/perf.js";
@@ -199,6 +200,8 @@ export interface JudgeOptions {
   all?: boolean;
   /** The knowledge build of the target instance, for the KB rules (B-315). Stale knowledge sets `context.knowledgeStale`. */
   knowledge?: AnalyzerKnowledge;
+  /** The instance's knowledge was built and cannot be used: a write of any table is WRITE-CODE (FIX-318). */
+  unread?: UnreadKnowledge;
   /** The resolved target (target.ts); es5 in the global scope when absent. */
   target?: { es: EsLevel; scope: string };
   /** The text of each `--file` by its parameter's name, for the never list (FIX-064). */
@@ -546,6 +549,7 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
       ...(options.rollback ? { rollback: true } : {}),
       ...(write ? { write: true } : {}),
       ...(knowledge ? { knowledge } : {}),
+      ...(options.unread ? { unread: options.unread } : {}),
       ...(target ? { es: target.es, scope: target.scope } : {}),
       ...(options.context.frame !== undefined ? { frame: true } : {}),
       ...(options.files ? { files: options.files } : {}),

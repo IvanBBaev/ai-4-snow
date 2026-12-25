@@ -29,8 +29,11 @@ Specification: [BACKLOG.md](../BACKLOG.md#chore-017--the-cold-start-budgets-scal
   leg over its budget below it.
 - `cold-calibration.test.js` pins the clamp's edge and the CI leg that failed: 39.4 ms against 13.3 gives 2.96, and budgets
   of 741 and 2,962 ms.
-- **Pending:** no slow CI runner has run it yet. The branch gate does not time the cold start, so the next nightly after the
-  merge is the first to print its factors under this clamp.
+- **Figures from the nightly** (OD-81 E21-Q1):
+  - Run 51735808219 (2026-12-25, on c08a7d63): the first figure over budget since this item. macOS with Node 26.x had a factor of 1.24, and at
+    1,000 lines the best of 20 was 314.1 ms of 309.7, 1.4 % over. macOS with Node 22.13.0 and 22.x got no runner, and with 24.x it ended at its limit.
+  - Run 51808876013 (2026-12-25, on 2f6878ba): macOS with Node 22.x was within its budget; the other three macOS legs got no runner.
+  - No budget changes on one figure. The next nightly run with a leg over its budget at a factor below 3 is the second and reopens the question.
 - **Limit:** on a machine busy with other work the timed tests can still fail, as before: the factor measures a short
   workload's best, which load slows less than it slows the analyzer. A run at a load average of 55 on ten cores had a
   factor of 1.01 and took 338.7 ms of 252.1.

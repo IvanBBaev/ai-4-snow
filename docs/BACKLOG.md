@@ -25215,7 +25215,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   open points: "a `next` that names `--write` does not say to drop `--no-history`, `--no-rollback`
   or, for a script that parsed, `--raw` …; it lists the flags still missing, not an `--allow`
   already given; and under `--raw` it can offer `--force --write` for a script that names a wrapper
-  internal, which then blocks." FIX-033's: "A run that the analyzer refuses (exit 3 `blocked`,
+  internal, which then blocks." (That a `next` with `--write` does not say to drop `--raw` is FIX-330's.) FIX-033's: "A run that the analyzer refuses (exit 3 `blocked`,
   `protected`) prints no warnings"; "A file that is there but cut short is not noticed: its hash in
   `meta.json` is not checked." FIX-018's: "Node reads `NODE_USE_SYSTEM_CA=1` only from 22.19 and
   24.6 …; on an older one the `ca` check still names the system store"; "An installation key or salt
@@ -25251,8 +25251,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   `test/runner.test.js`, `test/knowledge.test.js`, `test/cli/stderr.test.js`,
   `test/cli/signals.test.js`.
 - **What to do:**
-  1. The run path. A `next` that names `--write` also says to drop `--no-history`, `--no-rollback`
-     and, for a script that parsed, `--raw`; it keeps an `--allow` already given; and under `--raw`
+  1. The run path. A `next` that names `--write` also says to drop `--no-history` and
+     `--no-rollback` (to drop `--raw` is FIX-330's step 3); it keeps an `--allow` already given; and under `--raw`
      it offers no `--force --write` for a script that names a wrapper internal. A refusal with exit
      3 (`blocked`, `protected`) carries the warnings of the build it was judged with, as `check`
      does. A rule file whose content differs from its hash in `meta.json` (`datasetHashes`) counts
@@ -26362,23 +26362,47 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Tests to add:** the three cases; each mutant is checked once and named in the Outcome.
 
 ### FIX-297 — The `--reason` flag help and discover's resume hints name `--all-domains`
-- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** FIX-193 · **Effort:** S · **Review:** standard · **Stability:** stable ·
+- **Wave:** FIX · **Lane:** KNOWLEDGE · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** FIX-193, FIX-323 · **Effort:** S · **Review:** contract · **Stability:** stable ·
   **Needs owner / live instance:** no
-- **Sources:** FIX-193's review, round 1, its draft `reason-help-all-domains` (older than FIX-193, from
-  B-340; class other by the lead's call of 00:28, 2026-12-18: help wording only). The `--reason` line of
-  the flag help in `src/cli.ts` says a reason is required with `--write` and on protected instances,
-  and does not name `discover --all-domains`, which requires one too. Folded in by the lead's call of
-  02:57, 2026-12-18: FIX-282's review, round 1, its draft `resume-hint-all-domains` (class other):
-  discover's own resume hints (`src/knowledge/discover.ts`) leave out `--all-domains`, so after an
-  interrupted every-domain read on a domain-separated instance the hinted command starts over.
-- **Files:** `src/cli.ts` (the flag help), `src/knowledge/discover.ts` (the resume hints), their tests.
-- **What to do:** the `--reason` line names `discover --all-domains` among the uses that require a reason,
-  and a resume hint after an interrupted every-domain read names `--all-domains`. An earlier item that
-  edits either line may fold its part in.
-- **Acceptance criteria:** the help line names `discover --all-domains`; the resume hint after an
-  interrupted every-domain read names `--all-domains` and resumes the read; a test pins each.
-- **Tests to add:** the help line and the resume hint.
+- **Sources:** FIX-193's review, round 1, its draft `reason-help-all-domains` (from B-340); FIX-282's review, round 1, its draft
+  `resume-hint-all-domains`; FIX-319's and FIX-323's Outcomes, "Limits"; FIX-323's review, round 1. It was help wording
+  at priority 2; what following the hint does, the journal and the two tests came with FIX-323's review.
+  - `failed()` in `src/knowledge/discover.ts` writes the hint of a discover that can be resumed: `--resume`, with `--incremental`
+    where the rows are such a refresh's. It never names `--all-domains --reason`. Without them the domain scope differs, so the
+    staged rows are dropped, a discover of the session's domains starts, and at its end that build takes the place of the
+    every-domain one with exit 0. README says to add the two flags; the hint does not.
+  - `lostLock()` in the same file writes such a command a second time, into the message of a discover that lost its instance lock
+    (`failure: "busy"`), and leaves `--all-domains --reason` out as well.
+  - Where the failure brings a hint of its own, that one is kept. The hint for a session that ended (`session_expired` in
+    `src/runner.ts`) says to run the same command again, and for a discover that starts over; the sign-in reasons' hints name no
+    `--resume`. Only `resumable: true` tells that the read can go on.
+  - The journal's `finished` line of a discover takes `ran: "no"` for every failure that gives no `ran` (`src/cli.ts`). So a discover
+    that ended at a page answered as `unknown`, or whose connection was lost, is recorded as not run, though its scripts before
+    that page ran and that page's own may have.
+  - The `--reason` line of the flag help names `--write` and protected instances, not `discover --all-domains`, which needs one too.
+  - Two behaviours of FIX-323 have no test: the lock is renewed before the failed page is recorded, and an incremental refresh
+    that kept the base build's views says nothing of missing views.
+- **Files:** `src/knowledge/discover.ts` (`failed()`, `lostLock()`), `src/runner.ts` (the hint of an ended session), `src/cli.ts` (the flag help, the
+  `finished` line of a discover), `test/cli/discover-lost.test.js` and the help's test, README.md, SECURITY.md (the known issue), CHANGELOG.md.
+- **What to do:**
+  1. One function gives the command that resumes a discover, for `failed()` and for `lostLock()`: the profile, `--resume`, `--incremental` where the staged rows are such a
+     refresh's, and `--all-domains --reason "<why>"` where the read was of every domain. The reason is a placeholder: the user's
+     own text is not put into a command.
+  2. Where a discover can be resumed and the failure has its own hint, that hint stays first and the command follows it. For a session
+     that ended, the command takes the place of "running the same command again". `run`'s hints do not change.
+  3. The journal says `ran: "no"` for a failed discover only where none of its scripts was sent. Else it says `unknown`, unless the
+     result gives `ran` itself.
+  4. The `--reason` line names `discover --all-domains`. README's sentence on adding the flags by hand goes.
+- **Acceptance criteria:** after each failure that leaves staged rows (a refusal by the check, `csrf`, a sign-in page, `unknown`, a lost
+  connection, an ended session), plain, `--incremental` and `--all-domains`, the command in `hint` with a reason filled in continues at the failed
+  page, and the build has the scope of the one interrupted; so does the command in the message of a discover that lost its lock; a discover that lost its session after a page is journaled `unknown`, and one refused
+  before its first script `no`; the help line names `discover --all-domains`.
+- **Tests to add:** those cases, the lost lock among them, each by running the hinted command; the journal line for each kind; the help line; the two untested
+  behaviours above, each failing when its line in the source is taken out.
+- **Known issue (the cut):** after a failed `discover --all-domains`, the command in `hint` starts a discover of the session's domains only, and
+  its build replaces the one of every domain. Workaround: add `--all-domains --reason "<why>"` to it. After a sign-in page or an ended session,
+  use `--resume`, not the same command again.
 
 ### FIX-298 — The ordinary scripts FIX-152 never-blocks that FIX-243 and FIX-292 leave are narrowed where the reader can tell what text they give
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
@@ -26466,12 +26490,13 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   **Needs owner / live instance:** no
 - **Sources:** FIX-282's review, round 1, its draft `staging-files-trusted` (older than FIX-282; class
   other by the lead's call of 02:57, 2026-12-18: it needs write access to the data folder, and no
-  never-cut control, credential, unmasked value or mix of instances is at stake). FIX-318, on which this item depends, does a part:
-  the checkpoint is read only as a regular file and without a wait, and a resume starts over where a
-  staged file is no regular file. Left in `src/knowledge/staging.ts`: `readCheckpoint` follows a link to
-  a regular file, and so does `trim()`, which opens staged files for writing; and `trim()` builds their
-  paths from the dataset names that the checkpoint gives, so an altered checkpoint can cut a `.tsv` file
-  outside the staging folder (FIX-318's review).
+  never-cut control, credential, unmasked value or mix of instances is at stake). FIX-318 has done a part: the
+  checkpoint is read only as a regular file and without a wait, and a resume starts over where a staged file is no
+  regular file. Left in `src/knowledge/staging.ts`, and older than FIX-318: the checkpoint and the staged files are opened through a
+  link, and the dataset names in the checkpoint are not checked against the specs before a path is built from them. So who
+  can write in the data folder can make a resume read, or cut short, a file outside the staging folder that the user may write.
+  The priority stays 2 for what is left: it takes write access to the user's own data folder, which already reaches the builds themselves,
+  and nothing is sent by it.
 - **Files:** `src/knowledge/staging.ts`, its tests.
 - **What to do:** the checkpoint is read, and the staged files are cut, as `src/lock.ts` reads a lock:
   no link is followed; a dataset name the checkpoint gives counts only if it is one of the specs'
@@ -27002,7 +27027,7 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 
 ### FIX-327 — A text that the analyzer folds has a bound, so a script cannot exhaust its memory
 - **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Depends on:** — · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-80; FIX-321's search for slow forms. A text put together with `+` from known parts is folded whole, without a bound, and
   the union of a variable's values (`describeValue` in `src/analyzer/values.ts`) copies it. A short script whose texts double at each step
@@ -27010,15 +27035,23 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   refuses the length, and the script is refused (`ANALYZER-INTERNAL`, exit 3, no flag sends it); at 40 the process runs out of
   memory and is ended by the engine (exit 134) with no document on stdout. `run` judges a script before its first
   request and its journal line, so nothing is sent and nothing is recorded: the failure is closed, but an agent gets no answer to go by.
-- **Files:** `src/analyzer/values.ts`, the places that join texts, `src/analyzer/rules/never.ts` (its scan of the script's texts), a memory
+  - With a small heap both commands end without a document at fewer steps.
+  - FIX-309's budget does not cover this: it counts the reader's steps, and a doubled text is one step.
+  - The stack has no bound of its own either. One `+` chain of 2,000 terms is judged; at 3,000 and 5,000 it overflows the stack and is refused as
+    `ANALYZER-INTERNAL`, which calls it a bug in ai-4-snow; at 8,000 the parser stops first, and `ES-SYNTAX` calls a correct script a syntax
+    error to fix (Node 24, the default stack). Nothing is sent without a flag.
+- **Files:** `src/analyzer/values.ts`, the places that join texts, `src/analyzer/rules/never.ts` (its scan of the script's texts), `src/analyzer/parse.ts` (the parser's stop), a memory
   test, CHANGELOG.md.
 - **What to do:** a folded text has one bound, above the longest text a script can hold as a literal and below what a check can
   scan; `value-growth.ts` has such a bound already (`MAX_GROWTH_TEXT`). Past it the value is a text that the analyzer cannot read, and
   each rule judges it as one built at run time. The start of a text that is cut is never taken for the whole.
+  A chain of `+` that is too long for the stack is refused with a message that names its length and how to split it, by the parser's stop as by the
+  analyzer's; the verdict stays a refusal, and what `--force` may do is as today.
 - **Acceptance criteria:** 64 doublings end within a second and 300 MB with a document and an exit of the table, by `check` and by
-  `run`; a listed name put together from parts is still found; no verdict of FIX-138's comparison is lower.
+  `run`; a listed name put together from parts is still found; a `+` chain of 3,000 and one of 8,000 terms
+  are refused with that message; no verdict of FIX-138's comparison is lower.
 - **Tests to add:** the doublings in a process of its own with a small heap; a text just inside and just past the bound; a
-  text past it that reaches a query, a property's name and a table's name.
+  text past it that reaches a query, a property's name and a table's name; the two chains.
 - **Known issue (the cut):** `check` and `run` may end without a document (exit 134) on a script that joins a text with itself many times
   over. Nothing is sent. Workaround: build such a text in a loop.
 
@@ -27027,8 +27060,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   **Depends on:** FIX-318 · **Effort:** M · **Review:** security · **Stability:** stable ·
   **Needs owner / live instance:** no
 - **Sources:** OD-80; FIX-318's work. FIX-318, on which this item depends, opens every file of the knowledge without a wait and only as a regular
-  file. Of the other files that a command reads by name, the attempt guard's state, the record of failed sign-ins, the profiles and
-  doctor's CA file are opened with one, so a pipe in the place of one holds the command until it is stopped. The spill objects,
+  file. Of the other files that a command reads by name, the attempt guard's state, the record of failed sign-ins, the profiles,
+  the default instance's name (`defaultInstanceName` in `src/config.ts`) and doctor's CA file are opened with one, so a pipe in the place of one holds the command until it is stopped. The spill objects,
   `stores.ts`'s files and the installed ones are asked first whether they are regular files, so there only a change between the
   question and the open is left. Confirmed for the attempt guard's state (a `run` whose script is refused) and for a profile (`check -i`).
   Nothing is sent meanwhile.
@@ -27038,13 +27071,14 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **What to do:**
   1. Each of these reads goes through `readRegular`. What is no regular file counts there as a file that cannot be read does
      today: the guard's state starts over, a spill object is gone, doctor reports it.
-  2. A profile that is no regular file is a config error that names the file (exit 64), before any request.
+  2. A profile that is no regular file is a config error that names the file (exit 64), before any request; so is the file of the default
+     instance's name, where no instance is given.
   3. A test lists the reads by name that are left in `src`, each with its reason (files of the package itself), so that a new
      one is seen.
 - **Acceptance criteria:** with a pipe in the place of each file, every command that reads it ends within seconds, with the answer for
   an unreadable file, and sends nothing it would not send for that; regular files are read as before, byte for byte.
 - **Tests to add:** a pipe for each file, first in a process of its own with a time limit, as FIX-318's; the list of step 3.
-- **Known issue (the cut):** a command may wait for good where its attempt state, its sign-in record, a profile or the CA file was replaced by a pipe. Nothing is
+- **Known issue (the cut):** a command may wait for good where its attempt state, its sign-in record, a profile, the default instance's name or the CA file was replaced by a pipe. Nothing is
   sent meanwhile. Workaround: stop it and remove the pipe.
 - **Open points:** some password managers offer a `.env` file as a pipe. Today such a profile works while its writer answers; step 2 ends that.
   If a user needs it, a profile gets a read with a time limit instead.
@@ -27068,6 +27102,65 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   write at each read, with cycles, the depth and the count of variables.
 - **Known issue (the cut):** `check` and `run` take seconds on a script that writes and reads one variable thousands of times. Nothing is
   sent meanwhile. Workaround: split the script, or give the parts variables of their own.
+
+### FIX-330 — CORR-UPDATE-UNLOADED names the call that handed the record on, and `next` never asks for `--write` beside `--raw`
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-315 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-315's work; confirmed with `check` on c8ce81fb.
+  - `unloadedFinding` and `unreadFinding` in `src/analyzer/rules/correctness.ts` have one text for every uncertain write: no tested `get()`, no `next()` in a
+    loop or an `if`, no `insert()` and no `isValidRecord()` test guards it. Where the write stands in a `while (gr.next())` and the
+    record was given to other code between the two, by a function of the script, that is not so: the loop is there, and the call after it is
+    the reason. The writer is told to add what the script has.
+  - With `--raw` the top level's variables and functions are members of the global object, so a list kept there counts as other code's
+    (FIX-315). The same script without `--raw` has no finding, and the message does not say so.
+  - `--raw` is refused with `--write` (exit 64). For a script that the analyzer parsed, `next` under `--raw` still says to rerun
+    with `--write --reason`, without a word on `--raw`; only the text for one it could not parse adds "without --raw"
+    (`src/analyzer/verdict.ts`). FIX-009 left it open and FIX-257 had it; this item takes it over. FIX-257 keeps `next`'s other points:
+    `--no-history`, `--no-rollback`, an `--allow` already given, and `--force --write` for a script that names a wrapper internal.
+- **Files:** `src/analyzer/rules/correctness.ts` (the two texts and what hands them the call), `src/analyzer/verdict.ts` (`next`), their tests, CHANGELOG.md.
+- **What to do:**
+  1. Where a load guards the write and a later call took that away, the message names the load, that call and its line, and
+     says that the call may leave the record on another row or on none. Where nothing loads the record, the text stays.
+  2. Where the finding is there only because of `--raw`, the message says that without `--raw` the script's own variables are its own and
+     the finding goes. That is found by the same judgement of the class, not by a second analysis.
+  3. Whenever `next` names `--write` under `--raw`, it says "without --raw".
+  4. The rule, its action, its line and what lifts it do not change: a tested `isValidRecord()` right before the write still does.
+- **Acceptance criteria:** a loop with such a call gets a message with the call's line and without "no next()"; a write with no load keeps
+  today's text; every `next` that names `--write` under `--raw` names dropping `--raw`, and the command it gives is accepted; no
+  verdict, rule or line of FIX-138's comparison (`test/support/verdict-compare.mjs`) differs.
+- **Tests to add:** the call in a loop, after a tested `get()`, in a function of the script and by a name that cannot be read; the same script
+  with and without `--raw`; `next` under `--raw` for a parsed and an unparsed write.
+
+### FIX-331 — A key or a profile that cannot be cleaned up is named with its real cause, and the same command can finish it
+- **Wave:** FIX · **Lane:** CORE · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-322, B-025 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-322's work and review; the first two confirmed on c8ce81fb by calling `destroySalt`, the others read in the source.
+  - `notRemoved` in `src/keys.ts` gives one cause for every failure: a program has the file open. In a folder that does not
+    let its files be removed (`EACCES`), or with a folder at the key's name (`EPERM` on macOS, `EISDIR` on Linux), no program has it open, and the reader looks for one.
+  - `removeEntry` refuses where the folder holds more than 4,096 names (`COUNT_MAX`), since a temporary copy of the key may be among those not
+    read. Where the other names are no copies, each later call counts to the same limit: the key is never destroyed. A
+    full discover of a changed instance then does not bind the new one, and its fingerprints stay left out.
+  - `journalKeyOf` in `src/cli.ts` catches every error and gives no key, and `deriveKey` gives none where the salt or the installation key cannot be
+    read or made. The run goes on, and its journal line has no fingerprints,
+    without a word on why.
+  - `add` in `src/flags/add.ts` removes the new profile where its class record cannot be written. That removal is not tried again where Windows
+    still holds the file, and when it fails, its error takes the first one's place. The profile file then stays, and the next `add` of
+    that name is refused as "already exists". No secret is in it: its `SN_PASSWORD` is empty.
+- **Files:** `src/keys.ts` (`notRemoved`, `clearTemps`, `removeEntry`), `src/cli.ts` (`journalKeyOf`), `src/flags/add.ts`, their tests, CHANGELOG.md.
+- **What to do:**
+  1. The message goes by what is there: a folder in the key's place, a folder that does not let its files be removed, or, for a
+     code that a busy file gives (Windows), the program that has it open. Each says what the user does. A code with no case is named as it is.
+  2. The names of the key's folder are read to their end when a key is destroyed, one at a time and with only the key's own temporary names
+     kept. The limit stays for what `doctor` counts. A folder that cannot be read whole refuses as today.
+  3. A failure in `journalKeyOf`, or no key from `deriveKey`, becomes one warning, by its errno code or its own text, on stderr and in `warnings`. The run goes on, as today.
+  4. `add` removes the profile through `removeTemp` of `src/lock.ts`. The first error is the one reported; where the profile file stays, the
+     message adds its name and that the user removes it before the next `add`.
+- **Acceptance criteria:** each cause of step 1 gives its own text; a key beside 5,000 other names is destroyed by one call, and one of its
+  temporary copies among them goes with it; a run without a usable key warns once and has the exit code and the result of today; an `add` that
+  fails at the class record leaves no profile, or names the one it left. No message holds an absolute path of the data folder, or a key.
+- **Tests to add:** those cases, with `test/support/file-faults.mjs` for the errors of Windows.
 
 ### FIX-437 — Parse the packaged skill description as YAML
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -27488,7 +27581,8 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
      above today's. `check` also runs `test:perf` on the `full` tier, so its limit comes from the longest time of either tier,
      with at least three `full` runs in it. `coverage-merge` keeps its 15 unless its own times ask for another.
   4. The `full` tier's Windows and Linux legs run the whole of `npm run check` in the same `test` job, so they keep 50 and
-     35: the lower limits are for `test:shard` only. The macOS limits and the nightly's stay.
+     35: the lower limits are for `test:shard` only. The macOS limits and the nightly's stay
+     here; the nightly's and the `full` tier's whole legs are CHORE-021's.
 - **Acceptance criteria:** the Outcome has both medians and each job's longest time, with the run ids; the median is
   shorter than before, or the shards are two; the pins check each new limit, and that a whole leg keeps its own.
 - **Tests to add:** none beyond the changed pins.
@@ -27522,6 +27616,84 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   4. The records agree with the `coverage-measured` line of a `coverage-merge` job on Linux.
 - **Tests to add:** the join in every order of a few processes; the merge and a whole run on code that no process ran, which Node's own
   joining reports as covered; that no order raises a record.
+
+### CHORE-020 — A growth test measures a small size that a clock can measure, and prints every measurement when it fails
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** CHORE-015, FIX-135 · **Effort:** M · **Review:** standard · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** OD-81 (step 5); two failures of growth tests on Windows runners, where `costOf` in `test/support/timing.mjs` goes by the wall clock, since
+  CPU time moves there in steps of 16 ms. Both on 2026-12-25, on windows-latest with Node 24.x.
+  - `test/analyzer/shared-passes.test.js`, "one variable's values, read back": 27.2 times as much, over an allowed 24 (run 51774939162, on 668af4ca, shard 2/2). The small size
+    costs about 1.2 ms and the large one about 34, so a fraction of a millisecond decides.
+  - `test/never-list.test.js`, "a preference record handed through thousands of the script's functions": 736.2 ms against 9.0, 81.9 times as much
+    (run 51775282847, on 7354815f, shard 1/2).
+    Other runs have a ratio of 9 to 11. No cause was found, and the failure's text holds only the best of the measurements, so nothing in it tells
+    a pause of the runner from one slow path of the code.
+  - `test/support/stopped-children.mjs` lets signal 0 through, which only asks whether a program runs. On Windows with Node 22.13
+    `child.kill(0)` ends it. Nothing is lost by it today; a new test that asks so under coverage would cut a coverage file short unseen.
+- **Files:** `test/support/timing.mjs`, the two test files and the others whose small size is too small, `test/support/stopped-children.mjs`, a
+  test of both helpers, CONTRIBUTING.md (its text on growth tests).
+- **What to do:**
+  1. `assertCostRatio` runs the small size as often as it takes to reach a floor that the platform's clock can measure, and counts the time of one
+     run. The floor stands in one place with its reason. The bounds stay: none is widened by this item.
+  2. On a failure the message has every measurement of both sizes in order, with the clock used, so that one slow run and an even rise can be told
+     apart.
+  3. The jump in `test/never-list.test.js` is looked at with these numbers: 20 runs of the file on a Windows runner. A cause in the
+     analyzer becomes an item of its own; else the Outcome has the numbers and says that none was found.
+  4. On Windows `ChildProcess.prototype.kill` with signal 0 counts as a stop in the guard. `process.kill(pid, 0)` is looked at on the same runner and
+     follows what is found.
+  5. The comment on `COLD_REFERENCE` in `timing.mjs` follows OD-81: two nightly runs over a budget go back to a decision, not one.
+- **Acceptance criteria:** no growth test has a small measurement under the floor, or its reason stands beside it; a planted quadratic pass still
+  fails each of the two tests; a failure prints all its measurements; 20 runs of the two files on Windows pass, or each failure
+  is explained by its numbers.
+- **Tests to add:** the helper with a clock of the test's own: a small size below the floor, one slow run, an even rise; the guard with signal 0
+  on Windows.
+
+### CHORE-021 — Each nightly leg runs to its end
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-internal · **Priority:** 1 ·
+  **Depends on:** CHORE-014 · **Effort:** M · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** nightly run 51735808219 (2026-12-25, on c08a7d63), in which four legs gave no result. macOS with Node 24.x ended at its limit of 45
+  minutes and Windows with Node 22.x at 50; macOS with Node 22.13.0 and 22.x got no runner. In run 51808876013 (the same day, on 2f6878ba) macOS
+  with Node 22.x passed whole, and the other three macOS legs got no runner.
+  - A leg runs the whole of `npm run check`: the coverage run, then the perf tests. One that ends at its limit says nothing of either.
+  - No other item covers it. CHORE-014 raised the Linux legs to 50 "until its own runs say otherwise" (OD-79 E19-Q8); CHORE-016 splits only
+    `ci.yml`'s jobs, and CHORE-018 lowers only those; B-129 moves the perf tests to a job of their own, not the coverage run.
+  - The `full` tier's legs in `ci.yml` that run `npm run check` have the same limits, 45 minutes on macOS and 50 on Windows, and the cut needs that
+    tier green on its SHA too (B-513, step 8).
+  - B-513's step 7 still gives the nightly's Linux legs 35 minutes; CHORE-014 made it 50.
+- **Files:** `.github/workflows/nightly.yml` and `.github/workflows/ci.yml` (the limits, or the split), `scripts/ci-tier.mjs` and `scripts/ci-audit.mjs`
+  with `test/ci-tier.test.js` where legs are split (the one plans the legs, the other finds jobs by name), `test/repo-hygiene.test.js` (the pins),
+  CONTRIBUTING.md (the limits, "Nightly"), docs/DECISIONS.md (the entry of step 2), docs/BACKLOG.md (B-513's step 7).
+- **What to do:**
+  1. For each leg of the nightly runs since CHORE-014: its running time, how it ended and, for the two that a limit ended, the step and the last test
+     file they were in. A file that hangs is an item of its own; the limit is then not the cause.
+  2. Where a leg is only slow, it gets a limit of at least one and a half times its longest whole run, rounded up to 5 minutes; a leg with no whole
+     run is first dispatched with a higher limit. Where the limit would pass 60 minutes, the coverage run and the rest become two jobs. One and a
+     half times anything over 40 minutes passes 60, so the Windows leg that ran past 50 is split in any case, unless a file hung.
+     The `full` tier's legs that run `npm run check` get the same limits or the same split. macOS keeps at most two jobs at a time in the nightly
+     (FIX-052), since each more asks for a runner. An entry with these figures writes the numbers, as it amends OD-73 (E13-Q1) and OD-77 (E17-Q3) with
+     their 45 for macOS, and OD-79 (E19-Q8) with the nightly's 50.
+  3. B-513's step 7 gives the limits then in force, the nightly's Linux legs among them.
+- **Acceptance criteria:** in the first nightly and the first `full` tier with this item every leg that got a runner runs to its end; the pins check
+  each limit; B-513's step 7 agrees with the workflows; the skip check still asks for a full matrix that passed, so a leg without a result never
+  counts as one.
+- **Tests to add:** the changed pins; where legs are split, the plan's and the skip check's cases with the new jobs.
+
+### CHORE-022 — The nightly says why a leg has no result
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** CHORE-021 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** nightly runs 51735808219 and 51808876013 (2026-12-25), in which five macOS legs got no runner and two legs of the first ended at
+  their limits. A leg that no runner took is GitHub's to mend (OD-73 E13-Q10). But the run shows it like one that a limit cancelled or a test failed,
+  and only the job's page or the API tells them apart.
+- **Files:** `.github/workflows/nightly.yml` (a last job), `scripts/ci-audit.mjs` (which reads a run's jobs already), `test/ci-tier.test.js` (its
+  tests), `test/repo-hygiene.test.js` (the pins), CONTRIBUTING.md ("Nightly").
+- **What to do:** a last job, which runs always, lists each leg in the run's summary: passed, failed, ended at its limit, or got no runner (it ended
+  with no step started). It has `actions: read` beside `contents: read`, as `fresh` has, starts nothing again, and never turns a red run green.
+- **Acceptance criteria:** the summary of the first nightly with this item names each leg with its result; a run whose jobs cannot be read says so
+  and keeps its colour; the skip check's answer does not change.
+- **Tests to add:** the list on recorded answers of the API: a leg of each kind, and a run whose jobs cannot be read; the job's pins.
 
 ---
 

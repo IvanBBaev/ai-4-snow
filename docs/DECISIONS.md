@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-78` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-81` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -39,8 +39,10 @@ wins.
     `E12-Q1`…`E12-Q3` those of decision epoch E12 (OD-72), `E13-Q1`…`E13-Q11` those of
     decision epoch E13 (OD-73), `E14-Q1` and `E14-Q2` those of decision epoch E14 (OD-74),
     `E15-Q1`…`E15-Q14` those of decision epoch E15 (OD-75), `E16-Q1` and `E16-Q2` those of
-    decision epoch E16 (OD-76), `E17-Q1`…`E17-Q9` those of decision epoch E17 (OD-77), and
-    `E18-Q1` that of decision epoch E18 (OD-78).
+    decision epoch E16 (OD-76), `E17-Q1`…`E17-Q9` those of decision epoch E17 (OD-77),
+    `E18-Q1` that of decision epoch E18 (OD-78), `E19-Q1`…`E19-Q11` those of decision epoch
+    E19 (OD-79), `E20-Q1`…`E20-Q3` those of decision epoch E20 (OD-80), and `E21-Q1` that of
+    decision epoch E21 (OD-81).
 - **Status values:**
   - `accepted (lead)` — binding for the backlog; Ivan may overturn it.
   - `decided (owner)` — the owner's own decision. `decided (owner-delegated decision panel …)` —
@@ -7209,7 +7211,8 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-80 — Decision epoch E20: the policy's levers are written `no`; what judging costs since 2026-12-16 is accepted; the cold-start budgets scale up to three times
 - **Status:** decided (the lead on the owner's instruction of 2026-12-24, decision epoch E20:
-  E20-Q1…E20-Q3, with no panel convened), 2026-12-24: binding, and the owner may overrule any line
+  E20-Q1…E20-Q3, with no panel convened), 2026-12-24: binding, and the owner may overrule any line;
+  amended by OD-81 (E21-Q1: two nightlies reopen E20-Q2 and E20-Q3, not one figure)
 - **Amends:** OD-31 (E20-Q1, C13: the values of the levers `knowledgeChecks` and `code`), OD-33
   (E20-Q1, C7: the owner's switch), OD-61 (E20-Q1, E1-B-335: the lever's value), OD-75 (E20-Q3,
   E15-Q5: the factor's clamp) and OD-79 (E20-Q3, E19-Q7: the scaling it kept). What each lever stops is unchanged.
@@ -7238,7 +7241,7 @@ or an earlier entry disagrees, the entry here wins.
     criterion would cost a check. Rejected: to drop or narrow one for time, and to raise the budgets,
     which E19-Q7 allows only for a named gain and which would hide the next growth.
   - E20-Q2 is reopened if the nightly's cold-start test stays red after FIX-317 on a leg whose factor the
-    clamp does not cut.
+    clamp does not cut. [amended by OD-81 (E21-Q1)]
   - E20-Q3: nightly run 51646139578 (2026-12-24, on 222748eb, which holds FIX-317) failed the test on one
     of its seven Ubuntu and Windows legs, Ubuntu with Node 22.x: 518.8 ms of 500 and 2,131.5 ms of 2,000.
     Its workload's best was 39.4 to 39.5 ms against 13.3, a factor of 2.96 cut to 2, so the budget
@@ -7248,6 +7251,7 @@ or an earlier entry disagrees, the entry here wins.
     loosen every leg; and no clamp, with which a broken calibration would pass anything. The wider clamp
     hides no regression: the other legs keep their factors, and the reference machine is not scaled.
   - E20-Q3 is reopened if a leg is over its budget at a factor below 3, or if a factor of 3 is reached.
+    [amended by OD-81 (E21-Q1)]
 - **Affects:** OD-31, OD-33, OD-61, OD-75 and OD-79 (amended); B-988, B-989, B-321, B-335, B-619 and FIX-302
   (their specs); FIX-317 (its Outcome records E20-Q2); FIX-321, FIX-322, FIX-323, FIX-324, FIX-325,
   FIX-326, FIX-327, FIX-328 and CHORE-017 (filed); OPEN-QUESTIONS.md (Q-022); the ROADMAP's work-item
@@ -7255,6 +7259,45 @@ or an earlier entry disagrees, the entry here wins.
 - **Source:** the owner's instruction in the chat of 2026-12-24; the epoch's analysis; B-966's Outcome;
   FIX-317's measurements; the reviews of FIX-318, FIX-319 and FIX-320; the work on FIX-315 and FIX-321;
   a Windows test leg and nightly run 51646139578 of 2026-12-24.
+
+### OD-81 — Decision epoch E21: one cold-start figure over its budget changes no budget; two nightlies do reopen it
+- **Status:** decided (the lead on the owner's instruction of 2026-12-24, decision epoch E21:
+  E21-Q1, with no panel convened), 2026-12-25: binding, and the owner may overrule any line
+- **Amends:** OD-80 (E21-Q1: what reopens E20-Q3, and what "stays red" means in E20-Q2). The budgets, the factor's clamp and the
+  reference machine are unchanged.
+- **Decision:**
+  - The first figure over budget since FIX-317 and CHORE-017 (E21-Q1): the budgets of 250 ms at 1,000 lines and 1 s at 10,000,
+    their scaling and the clamp to [1, 3] stay. The figure is recorded in CHORE-017's Outcome.
+  - A leg over its budget at a factor below 3 reopens E20-Q3, and E20-Q2 with it, when it happens in two nightly runs on commits that hold
+    FIX-317, on the same leg or on two. A factor of 3 reopens E20-Q3 at once, as before.
+  - The count stands at one. Nightly run 51735808219 is the first of the two. Run 51808876013, the next, has no leg known to be over its
+    budget, so it is not the second. A run within budget does not set the count back, so the next one over is the second, whenever it comes.
+  - Then the first step is to find what judging gained since FIX-317, as that item did, and not a higher budget (E19-Q7).
+  - No failure is excused: the leg stays red, and a nightly on the cut's commit that fails so keeps the cut's CI line unmet.
+- **Reason:**
+  - The owner's instruction in the chat of 2026-12-24: where an item needs the owner's decision, analyse it in depth and take
+    the decision from the analysis.
+  - Run 51735808219 (2026-12-25, on c08a7d63, which holds FIX-317 and CHORE-017) failed on macos-latest with Node 26.x: at 1,000 lines
+    the best of 20 was 314.1 ms of 309.7, at a factor of 1.24. Of the other macOS legs, those with Node 22.13.0 and 22.x got no runner and the one
+    with 24.x ended at its limit of 45 minutes.
+  - E20-Q3's condition is met to the letter: a leg over its budget at a factor below 3.
+  - E20-Q2's can be read as met too. This leg was over before: 256.8 ms of an unscaled 250 on 2026-12-15 (FIX-138), and 3 to 5 % over
+    its scaled budget on 2026-12-23 (FIX-317's Sources). Between the two it passed, in FIX-138's run 9. After FIX-317 it is over again, at a
+    factor that the clamp does not cut. FIX-317's own first criterion reopens on the same words.
+  - Both are answered here, and the answer is to wait for a second run, because what they reopen is a search in the analyzer or a change of a budget,
+    and one figure gives neither anything to go by. It is 1.4 % over, where it was 3 to 5 % before FIX-317. The factor is itself a
+    measurement, of a short workload on the same shared runner, so this cannot tell a slower analyzer from a runner that slowed between the two.
+  - Run 51808876013 (2026-12-25, on 2f6878ba) speaks for waiting: macOS with Node 22.x passed whole, the cold-start test included. It does not
+    clear the leg with 26.x, which got no runner there, as those with 22.13.0 and 24.x.
+  - Both commits are older than FIX-321, FIX-324 and FIX-329, which change how much is read for a script, so a later nightly measures other code.
+  - Rejected: a higher budget, or a larger factor for macOS, on one figure: it loosens every later run, and E19-Q7 allows it only for a named
+    gain. Rejected: a cut in the analyzer now, with nothing that names what to cut. Rejected: a tolerance of a few percent, which is a
+    higher budget under another name. Rejected: to run the leg again until it passes, which would hide the second figure this waits for.
+  - E21-Q1 is reopened if macOS with Node 26.x gives no figure in five nightly runs, counted from the first one after run 51808876013, since then the
+    wait decides nothing. A run that skips the matrix does not count.
+- **Affects:** OD-80 (amended); CHORE-017 and FIX-317 (their Outcomes point here); CHORE-020 (its step 5, the comment in `timing.mjs`).
+- **Source:** the owner's instruction in the chat of 2026-12-24; nightly runs 51735808219 and 51808876013 of 2026-12-25; the Outcomes of
+  FIX-138, FIX-317 and CHORE-017; OD-80.
 
 ---
 

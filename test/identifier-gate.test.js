@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { denyListMatcher } from "./support/fixture-guard.mjs";
@@ -733,7 +733,7 @@ test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in ev
     for (const [id, job] of workflowJobs(text)) {
       const tests =
         /^ {6}- run: npm run (?:check|test:coverage:shard|\$\{\{ matrix\.script \}\})\n {8}env:\n {10}AI4SNOW_DENYLIST_REQUIRED: \$\{\{ vars\.AI4SNOW_DENYLIST_REQUIRED \}\}$/m;
-      if (!/^ {6}- run: npm (?:test|run (?:check|test|\$\{\{ matrix))/m.test(job)) continue;
+      if (!/^ {6}- run: npm (?:test|run (?:check|test(?!:story$)|\$\{\{ matrix))/m.test(job)) continue;
       testing.push(`${name} ${id}`);
       assert.match(job, tests, `${name} ${id}: the tests get the switch`);
       assert.match(job, /^ {6}DENYLIST_SET: \$\{\{ secrets\.AI4SNOW_DENYLIST != '' \}\}$/m, `${name} ${id}`);
@@ -748,6 +748,11 @@ test("CI writes the AI4SNOW_DENYLIST secret to a file outside the checkout in ev
     }
   }
   assert.deepEqual(testing, ["ci.yml coverage", "ci.yml test", "nightly.yml check"]);
+  // The story job runs test/story/** alone (B-159), which never runs this gate, so it gets no secret.
+  assert.doesNotMatch(workflowJobs(ci).get("story"), /secrets\.|DENYLIST/);
+  const stories = readdirSync(path.join(REPO_ROOT, "test", "story"), { recursive: true }).filter((name) => /\.m?js$/.test(String(name)));
+  for (const name of stories)
+    assert.doesNotMatch(readFileSync(path.join(REPO_ROOT, "test", "story", String(name)), "utf8"), /identifier-gate|DENYLIST/, String(name));
   const step = (text, name) => text.slice(text.indexOf(`- name: ${name}\n`)).split(/\n {6}- /)[0];
   // ci.yml: the coverage shards have every commit and ref, for the test of the range in one of them (CHORE-016).
   assert.match(workflowJobs(ci).get("coverage"), /^ {10}fetch-depth: 0$/m);

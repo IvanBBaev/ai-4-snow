@@ -71,10 +71,12 @@ test("a shard whose files are not its share is wrong: a file that did not run, o
   assert.deepEqual(shareProblems([], files, { index: 4, total: 4 }), ["it has no test file"]);
 });
 
-test("npm run test:shard runs what test:unit runs, and check stays whole", () => {
+test("npm run test:shard runs what test:unit and test:story run together, and check stays whole", () => {
   const { scripts } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   const quoted = [...PRELOAD, ...TEST_ARGS].map((arg) => (arg.includes("*") ? `"${arg}"` : arg)).join(" ");
-  assert.equal(scripts["test:unit"], `npm run build && node ${quoted}`);
+  // test/ci-tier.test.js holds that the two sets of files are apart and together the whole of TEST_ARGS (B-159).
+  assert.equal(scripts["test:unit"], `npm run build && node ${quoted.replace('"test/**/*.test.js"', '"test/*.test.js" "test/!(story)/**/*.test.js"')}`);
+  assert.equal(scripts["test:story"], `npm run build && node ${quoted.replace('"test/**/', '"test/story/**/')}`);
   assert.equal(scripts["test:shard"], "npm run build && node scripts/ci-shards.mjs test");
   assert.equal(scripts["test:coverage"], "npm run build && node scripts/coverage.mjs");
   assert.equal(scripts["test:coverage:shard"], "npm run build && node scripts/coverage.mjs shard");

@@ -92,9 +92,10 @@ the CLI does not start: run `npm run build`, not tsc alone.
 | `npm run lint` | ESLint: no unused variables (prefix `_` for an intended one), no floating promises in `src/`, no `console` in `src/` outside `output.ts`. |
 | `npm run format` | Prettier over the TypeScript/JavaScript sources only (`npm run format:check` checks). Golden files, fixtures, the analyzer corpus and `vendor/` are never formatted (`.prettierignore`). |
 | `npm run test:coverage` | `scripts/coverage.mjs`: the offline tests under Node's V8 coverage, failing below 80 % lines over `src/` or 90 % for `protocol.ts`, `page.ts`, `runner.ts` and `config.ts`; the analyzer's modules count, not their bundle; the lcov report is in `coverage/`. On Linux with the floor Node version (CI's `coverage-merge` job, over all shards) it also fails below 95 % lines or 85 % branches over `src/`, when a safety module is more than 2 points below its record in `scripts/coverage-floors.json` or has no record or no data, and when a file the branch changes is more than 1 point below its record (B-130). To raise or add records, take the log of a `coverage-merge` job, which runs once every test has passed, in the checkout: `gh run view --job <job-id> --log \| node scripts/coverage-ratchet.mjs --update --from -`; any change to that file, a raise too, needs a review record. A run that left no coverage data fails as that, with no threshold checked ([Missing coverage data](#missing-coverage-data)). Wall-clock budgets in tests are relaxed under coverage (`test/support/timing.mjs`). |
-| `npm test` | `npm run test:unit`, then `npm run test:perf`. |
-| `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs on a branch run the same tests, a Windows and a Linux leg as two shards (`test:shard`) and a macOS leg whole; on the `full` tier they run `npm run check` ([CI](#ci)). |
-| `npm run test:shard`, `npm run test:coverage:shard` | One shard of `test:unit`, or of the coverage run, for CI ([The shards](#the-shards)). `TEST_SHARD` holds its number, such as `1/2`, and no other script reads it: `npm test` and `npm run check` are always whole. |
+| `npm test` | `npm run test:unit`, `npm run test:story`, then `npm run test:perf`. |
+| `npm run test:unit` | Build, then `node --test` over `test/**/*.test.js` except `test/story/**` with `test/support/no-network.mjs` preloaded: any request a test did not fake fails, every `AI4SNOW_*`/`XDG_*` variable (except the [identifier gate](#identifier-gate)'s `AI4SNOW_DENYLIST` and `AI4SNOW_DENYLIST_REQUIRED`), `LOCALAPPDATA` and `APPDATA` are removed and `HOME` is a temporary folder (B-256), and a test that hangs fails after 3 minutes. CI's `test` legs on a branch run the same tests and the story tests, a Windows and a Linux leg as two shards (`test:shard`) and a macOS leg whole, without the story tests (the `story` job runs them on macOS); on the `full` tier they run `npm run check` ([CI](#ci)). |
+| `npm run test:story` | Build, then the offline story tests alone (`test/story/**/*.test.js`), under the same preload and limits. CI's `story` job runs it on three OSes ([CI](#ci)). `npm run check`, the coverage run and the shards include these tests too. |
+| `npm run test:shard`, `npm run test:coverage:shard` | One shard of `test:unit` and `test:story` together, or of the coverage run, for CI ([The shards](#the-shards)). `TEST_SHARD` holds its number, such as `1/2`, and no other script reads it: `npm test` and `npm run check` are always whole. |
 | `npm run test:perf` | The budget tests (`test/**/*.perf.js`: the analyzer's cold start, the discover memory peak), one file at a time after the main suite, so other test files do not compete for the machine while they are measured. The cold start's budgets scale by the runner's speed (OD-75): a fixed workload, a fresh child in which the vendored parser parses the test's 1,000-line script, alternates with the analyzer's runs, and the workload's best divided by its best on the reference machine (`COLD_REFERENCE` in `test/support/timing.mjs`), clamped to [1, 3] (OD-80), multiplies them; the factor is printed, one that reaches 3 or a leg over its budget below it goes back to a decision, and on Windows CI the budgets at least double. Part of `npm test` and `npm run check`; CI runs them in the nightly run and the `full` tier only. |
 | `npm run golden:update` | Rewrite `test/golden/` from the current build after an intended change to a script posted to the instance. Review the diff: every changed byte is sent to the instance. It prints the INSTANCE-FOOTPRINT rows that need a new hash and a reviewed text, and never edits that table ([Test tiers](#test-tiers)). It also rewrites the analyzer's golden `check` outputs (`test/analyzer/golden/*.json`) and the card goldens (`test/golden/cards/*.txt`, B-912): what the person reads, so review that diff too. |
 | `npm run analyzer:mutate` | The analyzer's mutation recall: renames, aliases, computed members, hoisted strings and wrappers applied to the positive fixtures, plus writes injected into the negative corpus; prints recall per block rule and operator (`-- --json` for JSON) and exits 1 when a block rule is below 98 %. `npm run check` enforces the same gate (`test/analyzer/mutation.test.js`). |
@@ -110,7 +111,7 @@ the CLI does not start: run `npm run build`, not tsc alone.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and to work branches (`wp/**`), on pull
+`.github/workflows/ci.yml` runs on pushes to `main`, to work branches (`wp/**`) and to merge trains (`train/**`), on pull
 requests and on manual dispatch, with read-only permissions. It is tiered (B-128; OD-38 C15,
 refined by OD-57, I4-U15): a push runs the legs its changed paths need. An item merges
 into `main` only once its exact SHA has a green **`gate`** from its pushed `wp/<id>` branch
@@ -124,9 +125,14 @@ The jobs:
 - **`plan`** (`scripts/ci-tier.mjs`) diffs the push against a base and sorts the changed paths
   with the globs of `scripts/ci-paths.json`. The base is the newest ancestor on the branch (first
   parents, at most 50) whose `gate` passed, else the merge base with `origin/main`; for a pull
-  request, the merge base with its base branch. When the check runs cannot be read, the base is
+  request, the merge base with its base branch; for a merge train, always the merge base with
+  `origin/main`. When the check runs cannot be read, the base is
   the merge base: more testing, never less. The run's summary shows the tier, the base and why.
-  A claim push (B-118) skips the plan, and with it every job.
+  A claim push (B-118) skips the plan, and with it every job; a new `train/**` branch never counts
+  as one. The plan also sets the `critical` flag (OD-57, I4-Q26): true when a changed path has
+  `story-critical` after its glob in
+  [review-paths.txt](docs/review-records/review-paths.txt), at HEAD or at the base, and also when that file
+  cannot be read or parsed. Only a `mutants` job (B-151) runs on it, so it costs nothing until there is one.
 - **`check`**, on every tier: Linux with Node 22.13.0 (the floor) and every commit and ref.
   `npm ci --ignore-scripts`, then `typecheck`, `lint`, `format:check` and `build` as separate steps
   (on the `full` tier `test:perf` too), the identifier gate's history range and the commit-trailer check
@@ -137,7 +143,9 @@ The jobs:
   runners like `check`'s, also with every commit and ref. **`coverage-merge`**, after all three, applies every
   threshold and the ratchet (B-130) to the coverage of all three ([The shards](#the-shards)).
 - **`test`**: the tests of `npm run test:unit` on the legs the plan picks (no perf tests), a Windows and a Linux
-  leg as two shards.
+  leg as two shards, which run the story tests too.
+- **`story`** (B-159), on `branch` and `full` when `test/story/` has a test: `npm run test:story` on Linux,
+  Windows and macOS with Node 24.x. Its test step, the build included, may run 3 minutes. It gets no secret.
 - **`pack-smoke`**, after `check`: `npm run pack:smoke` with Node 24.x in bash, zsh (macOS),
   PowerShell 7, Windows PowerShell 5.1 and cmd.exe, on the OSes the plan picks.
 - **`review`** (`scripts/review-gate.mjs`, B-120), on every tier: Linux with Node 24.x and every
@@ -150,14 +158,20 @@ The jobs:
 - **`gate`** passes only if `plan` passed and every other job passed or was left out by the plan:
   a job the plan wanted that did not run, for example a pack smoke after a failed `check`, fails
   it. So does a job that its `needs` does not name. It is the one check to read (B-119) and to require on `main`.
+  It names the tier it stands for in its log, its summary and a `CI tier` annotation on its check run; it fails without one.
 
 | Tier | When | Legs | Cost per push (private repository) |
 |---|---|---|---|
 | `docs` | Every changed path is documentation: `docs/**` or Markdown outside `skills/**`. `skills/**`, `src/**` (the recipes and help texts) and `schemas/**` never count. | `check`, `coverage` and `coverage-merge` | about $0.01–0.03 |
-| `branch` | Anything else. | those of `docs`; `test` on Linux 26.x and Windows 24.x | about $0.15–0.3 |
+| `branch` | Anything else. | those of `docs`; `test` on Linux 26.x and Windows 24.x; `story` on Linux, Windows and macOS 24.x | about $0.15–0.3 |
 | + platform | A path on the `platform` list: code that depends on the OS or the file system, the test support, the package and build files, and CI itself. | `test` also on Windows 22.13.0 and macOS 24.x | about +$0.5 |
 | + packaging | A path on the `packaging` list: what npm packs and how the installed CLI starts, and CI itself. | `pack-smoke` on Linux and Windows | about +$0.05 |
-| `full` | A dispatch with `tier: full`. | those of `docs` and `test` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x, each running the whole of `npm run check` with the perf tests; every pack smoke | about $1.1–2.6 |
+| `full` | A merge train (a push to `train/**`), unless its whole diff against `main` is documentation; a dispatch with `tier: full`. | those of `docs`, `story`, and `test` on Linux, macOS and Windows with Node 22.13.0, 22.x, 24.x and 26.x, each running the whole of `npm run check` with the perf tests; every pack smoke | about $1.1–2.6 |
+
+The full tier runs once per merge train, at its tip, and not once per item: the train's cost is one `full` row
+for all its items. A train that touches CI, has no merge base with `main` or has an empty diff is `full` too.
+The costs in the table were estimated before the `story` job. Its three short legs, at most 3 minutes of tests
+each, come on top on `branch` and `full`, and the macOS leg is the dearest of them.
 
 A dispatch (Actions → CI → Run workflow) takes a `tier`: `auto`, `branch` or `full`. It only ever
 raises the tier the paths need, so a dispatch never leaves a green `gate` on a SHA that was
@@ -165,8 +179,8 @@ tested less. Review paths (B-120) do not change the matrix. Every `src/**/*.ts` 
 `process.platform`, `win32`, `icacls`, `symlink`, `chmod`, `LOCALAPPDATA` or `XDG_` must be on
 the platform list (`test/ci-tier.test.js`).
 
-A platform path adds only Windows 22.13.0 on a branch (OD-71 as OD-73 amends it): macOS runs in
-the nightly, which also runs every 4 hours, in every `full` dispatch and on the cut SHA. It
+A platform path adds only Windows 22.13.0 on a branch (OD-71 as OD-73 amends it): apart from the
+`story` job's leg, macOS runs in the nightly, which also runs every 4 hours, in every `full` dispatch and on the cut SHA. It
 returns to the branch gates only by a new decision entry (`BRANCH_MACOS` in
 `scripts/ci-tier.mjs`). A macOS leg that no runner acquired is re-run. A Windows test
 leg may run 50 minutes and a Linux leg 35 in the test job (CHORE-013), and either 50 in the nightly (CHORE-014).

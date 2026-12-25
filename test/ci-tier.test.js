@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tempDir } from "./support/tmp.mjs";
@@ -12,8 +12,10 @@ import {
   NODES,
   OSES,
   GATED,
+  STORY_LEGS,
   classify,
   coverageLegs,
+  criticalGlobs,
   gateVerdict,
   legs,
   loadLists,
@@ -21,7 +23,8 @@ import {
   plan,
   selectBase,
 } from "../scripts/ci-tier.mjs";
-import { COVERAGE_SHARDS, TEST_SHARDS, parseShard } from "../scripts/ci-shards.mjs";
+import { COVERAGE_SHARDS, TEST_ARGS, TEST_SHARDS, parseShard, testFiles } from "../scripts/ci-shards.mjs";
+import { PATHS_FILE, readReviewPaths } from "../scripts/review-gate.mjs";
 import { findGate, main as auditMain, nightlyTested } from "../scripts/ci-audit.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -103,14 +106,21 @@ function fixtureRepo() {
   };
   git(["init", "--quiet", "-b", "main"]);
   const A = commit(
-    { "README.md": "# r\n", "src/lock.ts": "export {};\n", "src/cli.ts": "export {};\n", "package.json": "{}\n", "docs/ROADMAP.md": "# Roadmap\n" },
+    {
+      "README.md": "# r\n",
+      "src/lock.ts": "export {};\n",
+      "src/cli.ts": "export {};\n",
+      "package.json": "{}\n",
+      "docs/ROADMAP.md": "# Roadmap\n",
+      [PATHS_FILE]: "src/lock.ts security\n",
+    },
     "A",
   );
   git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
   git(["checkout", "--quiet", "-b", "wp/b-999"]);
   const X = commit({ "src/lock.ts": "export const x = 1;\n" }, "B-999: change the lock");
   const Y = commit({ "docs/backlog/B-999.md": "done\n", "docs/ROADMAP.md": "# Roadmap\n\nB-999 done\n" }, "B-999: mark done");
-  return { repo, git, A, X, Y };
+  return { repo, git, commit, A, X, Y };
 }
 const greenAt =
   (...shas) =>
@@ -180,7 +190,11 @@ test("CHORE-016: each Windows and Linux leg of a branch is every shard once, a m
 });
 
 test("the legs of each tier: docs runs no test leg, branch the unit tests, full every OS and Node version with `npm run check` and every pack smoke", () => {
-  assert.deepEqual(legs({ tier: "docs", platform: true, packaging: true }), { test: [], pack: [] });
+  assert.deepEqual(legs({ tier: "docs", platform: true, packaging: true, story: true }), { test: [], story: [], pack: [] });
+  for (const tier of ["branch", "full"]) {
+    assert.deepEqual(legs({ tier, story: true }).story, STORY_LEGS, tier);
+    assert.deepEqual(legs({ tier }).story, [], `${tier} without a story test`);
+  }
   const branch = legs({ tier: "branch", platform: true, packaging: true });
   assert.deepEqual(legNames(branch.test), PLATFORM);
   assert.ok(!branch.pack.some((leg) => leg.os === "macos-latest"), "the macOS pack smoke is for the full tier and the nightly run");
@@ -263,7 +277,7 @@ test("AC1: a record-and-status commit on top of a green SHA is docs; otherwise t
   assert.deepEqual([main.tier, main.base, main.platform], ["branch", X, false]);
   assert.match(main.summary, /^CI tier branch \(main gets at least the branch tier\); /);
   const untested = await plan({ env: pushTo("main"), git, lists, isGreen: greenAt() });
-  assert.deepEqual([untested.base, untested.paths, untested.platform, untested.packaging], [null, 6, true, true], "every tracked path");
+  assert.deepEqual([untested.base, untested.paths, untested.platform, untested.packaging], [null, 7, true, true], "every tracked path");
 
   const raised = await plan({ env: pushTo("wp/b-999", { GITHUB_EVENT_NAME: "workflow_dispatch", CI_TIER: "branch" }), git, lists, isGreen: greenAt(X) });
   assert.deepEqual([raised.tier, legNames(raised.test)], ["branch", BRANCH]);
@@ -309,13 +323,15 @@ test("plan writes one-line outputs and a one-line summary for the workflow, and 
     packaging: "false",
     floor: FLOOR,
     coverage: JSON.stringify(coverageLegs()),
+    critical: "false",
     test: "[]",
+    story: "[]",
     pack: "[]",
   });
   const summary = readFileSync(env.GITHUB_STEP_SUMMARY, "utf8");
   assert.match(
     summary,
-    /^CI tier docs \(every changed path is documentation\); base [0-9a-f]{12}, the newest ancestor with a green gate; 2 changed path\(s\); the static checks and the coverage run only\.\n$/,
+    /^CI tier docs \(every changed path is documentation\); base [0-9a-f]{12}, the newest ancestor with a green gate; 2 changed path\(s\); the static checks and the coverage run only; story-critical paths: no\.\n$/,
   );
   assert.equal(JSON.parse(out.text()).tier, "docs");
   assert.deepEqual(
@@ -328,7 +344,7 @@ test("plan writes one-line outputs and a one-line summary for the workflow, and 
 
 test("the gate passes only if the plan passed and every other job passed or was left out by the plan", async () => {
   const plan = (test, pack, result = "success") => ({ result, outputs: { tier: "branch", test, pack } });
-  const others = { coverage: { result: "success" }, "coverage-merge": { result: "success" }, review: { result: "success" } };
+  const others = { story: { result: "success" }, coverage: { result: "success" }, "coverage-merge": { result: "success" }, review: { result: "success" } };
   const needs = (planned, check, unit, pack) => ({
     plan: planned,
     check: { result: check },
@@ -352,11 +368,13 @@ test("the gate passes only if the plan passed and every other job passed or was 
     assert.equal(gateVerdict(needs(planned, check, unit, pack)).pass, pass, JSON.stringify([planned, check, unit, pack]));
   }
   assert.deepEqual(gateVerdict(needs(plan("[{}]", "[]"), "success", "skipped", "skipped")).rows, [
+    "tier: branch",
     "plan: success",
     "check: success",
     "coverage: success",
     "coverage-merge: success",
     "test: skipped, but the plan wanted it",
+    "story: success",
     "pack-smoke: skipped, left out by the plan",
     "review: success",
   ]);
@@ -389,9 +407,143 @@ test("the gate passes only if the plan passed and every other job passed or was 
   assert.equal(failed.code, 1);
   assert.match(
     failed.err,
-    /^::error::gate failed: plan: success; check: success; coverage: success; coverage-merge: success; test: failure; pack-smoke: skipped, left out by the plan; review: success\n$/,
+    /^::error::gate failed: tier: branch; plan: success; check: success; coverage: success; coverage-merge: success; test: failure; story: success; pack-smoke: skipped, left out by the plan; review: success\n$/,
   );
   assert.equal((await run()).code, 2);
+});
+
+test("B-159: the gate fails when the story job was planned and did not pass, and accepts it left out only when the plan left it out", () => {
+  const needs = (story, result, tier = "branch") => ({
+    ...Object.fromEntries(GATED.map((job) => [job, { result: "success" }])),
+    plan: { result: "success", outputs: { tier, test: "[{}]", pack: "[{}]", ...(story === undefined ? {} : { story }) } },
+    story: { result },
+  });
+  const planned = JSON.stringify(STORY_LEGS);
+  assert.equal(gateVerdict(needs(planned, "success")).pass, true);
+  assert.equal(gateVerdict(needs("[]", "skipped")).pass, true);
+  // GitHub gives a job past its time limit as cancelled or failed.
+  for (const result of ["failure", "cancelled", "skipped", "timed_out", undefined]) assert.equal(gateVerdict(needs(planned, result)).pass, false, result);
+  for (const story of [undefined, "", "[ ]"]) assert.equal(gateVerdict(needs(story, "skipped")).pass, false, `${story}: not left out by the plan`);
+  for (const result of ["failure", "cancelled"]) assert.equal(gateVerdict(needs("[]", result)).pass, false, result);
+});
+
+test("B-159 AC3: the gate names the tier in its log, its summary and an annotation, and passes no unknown one", async () => {
+  const dir = tempDir("ai4snow-ci-gate-");
+  let runs = 0;
+  const run = async (tier, result = "success") => {
+    const NEEDS = JSON.stringify({ ...Object.fromEntries(GATED.map((job) => [job, { result }])), plan: { result: "success", outputs: { tier } } });
+    const GITHUB_STEP_SUMMARY = path.join(dir, `summary-${runs++}`);
+    const [out, err] = [sink(), sink()];
+    const code = await tierMain(["gate"], { env: { NEEDS, GITHUB_STEP_SUMMARY }, out, err });
+    return { code, out: out.text(), err: err.text(), summary: readFileSync(GITHUB_STEP_SUMMARY, "utf8") };
+  };
+  for (const tier of ["docs", "branch", "full"]) {
+    const passed = await run(tier);
+    assert.equal(passed.code, 0, passed.err);
+    assert.match(passed.out, new RegExp(`^tier: ${tier}\n[^]*\n::notice title=CI tier::${tier}\n$`));
+    assert.match(passed.summary, new RegExp(`^Gate passed: tier: ${tier}; plan: success; `));
+  }
+  const failed = await run("full", "failure");
+  assert.equal(failed.code, 1);
+  assert.match(failed.err, /^::error::gate failed: tier: full; /);
+  for (const tier of [undefined, "most\n::set-output name=x::y"]) {
+    const { code, out } = await run(tier);
+    assert.equal(code, 1);
+    assert.match(out, /^tier: unknown\n[^]*\n::notice title=CI tier::unknown\n$/);
+    assert.ok(!out.includes("set-output"));
+  }
+});
+
+test("B-159 AC1: a train is full, or docs when its whole diff against main is documentation; one that cannot be sorted is full; wp/** keeps its tier", async () => {
+  const { git, commit, A, X } = fixtureRepo();
+  const never = () => assert.fail("a train diffs against main, without a gate lookup");
+  const on = (branch, extra = {}) => plan({ env: pushTo(branch, extra), git, lists, isGreen: branch.startsWith("train/") ? never : greenAt(X) });
+  assert.equal((await on("wp/b-999")).tier, "docs", "the record on top of a green commit");
+  const train = await on("train/2026-12-25-1");
+  assert.deepEqual([train.tier, train.base, train.paths, train.test.length, train.pack.length], ["full", A, 3, 11, 3], "the whole train, not the last commit");
+  assert.match(
+    train.summary,
+    /^CI tier full \(a merge train, not documentation: .*src\/lock\.ts\); base [0-9a-f]{12}, the merge base with main: a merge train; /,
+  );
+  assert.equal((await on("wp/train/x")).tier, "docs", "only refs/heads/train/ is a train");
+  assert.equal((await on("trains/x")).tier, "docs");
+
+  git(["update-ref", "refs/remotes/origin/main", X]);
+  const documentation = await on("train/2026-12-25-2");
+  assert.deepEqual([documentation.tier, documentation.base, documentation.test, documentation.story], ["docs", X, [], []]);
+  assert.equal((await on("train/2026-12-25-2", { GITHUB_EVENT_NAME: "workflow_dispatch", CI_TIER: "full" })).tier, "full", "a dispatch raises it");
+  assert.equal((await on("train/2026-12-25-2", { GITHUB_EVENT_NAME: "workflow_dispatch", CI_TIER: "auto" })).tier, "docs");
+
+  commit({ ".github/workflows/ci.yml": "name: CI\n" }, "change CI");
+  assert.equal((await on("train/2026-12-25-3")).tier, "full", "a train that touches CI");
+  // A dispatch cannot lower a train.
+  assert.equal((await on("train/2026-12-25-3", { GITHUB_EVENT_NAME: "workflow_dispatch", CI_TIER: "branch" })).tier, "full");
+
+  git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  const empty = await on("train/2026-12-25-4");
+  assert.deepEqual([empty.tier, empty.paths], ["full", 0]);
+  assert.match(empty.summary, /^CI tier full \(a merge train whose changes cannot be sorted\); /);
+  git(["update-ref", "-d", "refs/remotes/origin/main"]);
+  const lost = await on("train/2026-12-25-5");
+  assert.deepEqual([lost.tier, lost.base], ["full", null]);
+  assert.match(lost.summary, /no base, so every tracked path counts: a merge train without a merge base/);
+  // Without a base, not even a tree of documentation only is docs.
+  git(["rm", "--quiet", "-r", "src", ".github", "package.json", PATHS_FILE]);
+  commit({ "README.md": "# only\n" }, "documentation only");
+  assert.equal((await on("train/2026-12-25-6")).tier, "full");
+});
+
+test("B-159 AC1: with a story test, story is planned on branch and full and not on docs; without one it is left out", async () => {
+  const { git, commit, X, Y } = fixtureRepo();
+  const on = async (branch, ...green) => (await plan({ env: pushTo(branch), git, lists, isGreen: greenAt(...green) })).story;
+  assert.deepEqual(await on("wp/b-999"), [], "no test/story/");
+  commit({ "test/story/README.md": "# Stories\n" }, "a README is no story test");
+  assert.deepEqual(await on("wp/b-999"), []);
+  const S = commit({ "test/story/contract/a.test.js": "\n" }, "a story test");
+  assert.deepEqual(await on("wp/b-999", X, Y), STORY_LEGS);
+  assert.deepEqual(await on("train/x"), STORY_LEGS);
+  commit({ "docs/x.md": "x\n" }, "a record");
+  assert.deepEqual(await on("wp/b-999", S), []);
+});
+
+test("B-159 AC1: critical is true for a path marked story-critical at HEAD or at the base, false for any other, and true when the list cannot be read", async () => {
+  const { git, commit, X } = fixtureRepo();
+  const on = async (...green) => (await plan({ env: pushTo("wp/b-999"), git, lists, isGreen: greenAt(...green) })).critical;
+  assert.equal(await on(), false, "no path is marked");
+  const marked = commit({ [PATHS_FILE]: "src/lock.ts security story-critical # the lock\nsrc/{a,b}.ts story-critical\n" }, "mark");
+  assert.equal(await on(), true, "src/lock.ts changed since main");
+  assert.equal(await on(X), false, "only the list and records changed since the green commit");
+  commit({ "src/cli.ts": "export const c = 1;\n" }, "an unmarked path");
+  assert.equal(await on(marked), false);
+  const braces = commit({ "src/b.ts": "export {};\n" }, "a marked path");
+  assert.equal(await on(marked), true, "a glob with braces");
+  const unmarked = commit({ [PATHS_FILE]: "src/lock.ts security\n", "src/lock.ts": "export const y = 2;\n" }, "take the mark away and change the path");
+  assert.equal(await on(braces), true, "the mark at the base counts");
+  commit({ [PATHS_FILE]: "src/lock.ts security story-critcal\n" }, "a typing error");
+  assert.equal(await on(unmarked), true, "a line that cannot be parsed");
+  git(["rm", "--quiet", PATHS_FILE]);
+  commit({ "docs/x.md": "x\n" }, "no list");
+  assert.equal(await on(unmarked), true, "no list");
+});
+
+test("B-159: the repository's own review-paths.txt parses, with exactly its marked globs", () => {
+  const text = readFileSync(path.join(root, PATHS_FILE), "utf8");
+  const marked = text.split("\n").filter((line) => /\sstory-critical\b/.test(line.replace(/#.*$/, "")));
+  assert.equal(criticalGlobs(text).length, marked.length);
+  assert.ok(readReviewPaths(root).length > 0);
+  for (const bad of ["src/x.ts\n", "src/x.ts global\n", "src/x.ts security extra\n"]) assert.throws(() => criticalGlobs(bad), /a line is not/, bad);
+});
+
+test("B-159: test:unit and test:story share no file and together run every offline test, and npm test runs both", () => {
+  const { scripts } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const filesOf = (script) =>
+    [...scripts[script].matchAll(/"(test\/[^"]+)"/g)].flatMap(([, glob]) => globSync(glob, { cwd: root })).map((file) => file.split(path.sep).join("/"));
+  const [unit, story] = [filesOf("test:unit"), filesOf("test:story")];
+  assert.ok(story.length > 0);
+  assert.ok(story.every((file) => file.startsWith("test/story/")));
+  assert.deepEqual([...unit, ...story].sort(), [...testFiles(root)].sort(), "each file once");
+  assert.equal(scripts.test, "npm run test:unit && npm run test:story && npm run test:perf");
+  assert.equal(TEST_ARGS.at(-1), "test/**/*.test.js", "the shards and the coverage run keep the story tests");
 });
 
 test("every source file that names the OS or file-system specifics is a platform path, and every listed file exists", () => {
@@ -430,6 +582,9 @@ test("AC3: a green gate on the pushed tip passes; none, a failed, cancelled, ski
     const { fetch } = fakeGitHub({ [checkRunsPath(SHA_A)]: body });
     assert.equal((await findGate({ owner: "o", repo: "r", sha: SHA_A, token: TOKEN, fetch })).green, green, JSON.stringify(body.check_runs));
   }
+  // B-159: the gate of a train's tip is the gate of the SHA that lands on main.
+  const train = gateRun({ check_suite: { head_branch: "train/2026-12-25-1" }, output: { annotations_count: 1 } });
+  assert.equal((await findGate({ owner: "o", repo: "r", sha: SHA_A, token: TOKEN, ...fakeGitHub({ [checkRunsPath(SHA_A)]: checkRuns(train) }) })).green, true);
   const { fetch } = fakeGitHub({ [checkRunsPath(SHA_A)]: checkRuns(gateRun({ conclusion: "failure" }), gateRun({ app: { slug: "x\n::set-output" } })) });
   assert.equal((await findGate({ owner: "o", repo: "r", sha: SHA_A, token: TOKEN, fetch })).found, "gate failure; gate success (from the app x???set-output)");
 });
@@ -454,6 +609,9 @@ test("AC3: the audit reads the pushed tip only, so a two-commit push with a gate
     [[checkRunsPath(SHA_B), `Bearer ${TOKEN}`]],
   );
   assert.match(landed.calls[0].url, /\?check_name=gate&filter=all&per_page=100&page=1$/, "every run of the SHA, so a skipped gate on main hides nothing");
+
+  const train = gateRun({ check_suite: { head_branch: "train/2026-12-25-1" } });
+  assert.deepEqual((await audit(SHA_A, { [checkRunsPath(SHA_A)]: checkRuns(train) })).output, "green=true\n", "a gate that ran on train/** (B-159)");
 
   const red = await audit(SHA_A, twoCommits);
   assert.deepEqual([red.code, red.output], [1, "green=false\n"]);

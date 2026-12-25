@@ -1,7 +1,7 @@
 // `--approve <hash>` (B-931, APPROVE-HASH; OD-47 Q4, OD-53 I4-Q12; B-919's flag file, Variant B): a write
 // outside a story runs only with the approveHash of what it sends (src/approve-hash.ts), the hash that
-// `run --write --dry-run` and `check --write` print. `src/cli.ts` calls this file: refuseApprove in `dispatch`, for
-// `run` and `check`, before anything is read (FIX-178: before the profiles its checks read too); in their handlers,
+// `run --write --dry-run` and `check --write` print. `src/cli.ts` calls refuseApprove in `dispatch`, for `run` and
+// `check`, before anything is read (FIX-178: before the profiles its checks read too); src/commands/ calls the rest:
 // approveGate once B-017's input and the verdict exist, before anything is printed or sent; approveFields in the
 // dry run's and check's documents, from the same object.
 // `check --write` builds the run's input offline here (checkInput), as `run` builds it, so both print one hash.
@@ -37,7 +37,7 @@ import { postedScript } from "../runner.js";
 import { readParamFiles } from "../script-input.js";
 import { packageVersion } from "../version.js";
 
-/** `--approve`'s help line, which `src/cli.ts` lists in `OPTION_HELP`, so in `run --help` (as B-233's `TIMEOUT_HELP`). */
+/** `--approve`'s help line, which `src/cli/options.ts` lists in `OPTION_HELP`, so in `run --help` (as B-233's `TIMEOUT_HELP`). */
 export const APPROVE_HELP = "Send a write only if <hash> is the approveHash of what it sends (--dry-run prints it)";
 
 /** What `check --approve` is told (also by the parser, which refuses the flag for check). */

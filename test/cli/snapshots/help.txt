@@ -1,0 +1,1033 @@
+$ ai-4-snow --help
+exit 0
+ai-4-snow — human-controlled, instance-aware ServiceNow access for AI coding agents
+
+Usage (options follow the command; "ai-4-snow help <command>" lists them):
+  ai-4-snow --version                Print the version
+  ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
+  ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
+                                     (--capabilities: one compile test of the global ES level)
+  ai-4-snow instances                List configured instances
+  ai-4-snow add <name> --host <host> --user <user> [--data-class <class>] [--env <role>]
+                [--unprotected] [--custom-domain]
+                                     Create an instance file (fill in SN_PASSWORD yourself);
+                                     asks at a terminal what data the instance holds;
+                                     --custom-domain allows a host outside *.service-now.com
+  ai-4-snow class -i <name> --lower  Lower the data class, or confirm it again (a person)
+  ai-4-snow use <name>               Make <name> the default instance
+  ai-4-snow migrate                  Move files of the old single-folder layout
+  ai-4-snow doctor [-i name] [--online]
+                                     Check the local setup (offline unless --online)
+  ai-4-snow history list [-i name]   The local journal (also: show <id>, purge)
+  ai-4-snow guide [topic]            Print the guide for AI agents (Copilot, Claude, …);
+                                     a topic prints one of its topic files, e.g. glide:
+                                     the Glide and ES5 reference
+  ai-4-snow agent install [--project <dir>] [--dry-run]
+                                     Install the guide as a skill for coding agents
+                                     (user level by default; also: agent uninstall)
+
+Instance knowledge (metadata; built only by "discover", after the user agrees):
+  ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]
+                                     (Re)build the knowledge base of the instance;
+                                     --resume continues an interrupted discover,
+                                     --incremental reads only the changed rows and, in full,
+                                     the code metadata,
+                                     --all-domains every domain, not only the session's
+  ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
+  ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
+  ai-4-snow kb table <table> [-i name] [--part <part>]
+                                     The table card: every field, choices, references,
+                                     code; --part reads a part the card names
+  ai-4-snow kb page <page_id> [-i name]
+                                     One page by its id, e.g. index (start here), overview,
+                                     scopes/<scope>, glossary/itsm, tables/incident.fields,
+                                     integrations/index, diagrams/incident.inheritance,
+                                     processes/incident--state (script includes, flows: README)
+  ai-4-snow kb pages build [-i name] [--all]
+                                     Render and cache the core pages (--all: every table)
+  ai-4-snow kb find "<words>" [-i name]
+                                     Ranked tables and fields for the words (any order)
+  ai-4-snow kb field <table>.<field> [-i name]
+                                     One field: definition, type, choices, references
+  ai-4-snow kb grep <regex> [-i name]  Regex over the knowledge files (--in fields,choices)
+  ai-4-snow kb erd <table|scope> [-i name] [--part <n>]
+                                     Mermaid: inheritance and references of a table, or a
+                                     scope's data model (per cluster above 20 tables)
+  ai-4-snow kb process <table>[.<field>] [-i name]
+                                     State model of a choice field, with a state diagram
+  ai-4-snow kb logic <table> [-i name] [--diagrams]
+                                     Business rules in execution order per operation
+  ai-4-snow kb search <term> [-i name]
+                                     Tables and fields whose name or label contains <term>
+
+Stories (supervised changes; not available yet: each refuses, exit 3 and reason "not-built",
+once its arguments and instance are valid):
+  ai-4-snow story <verb> …           new, status, report, stop: no request; preview, apply,
+                                     verify: one POST each; frame, approve: the person's own,
+                                     in their own terminal ("story --help" lists the verbs)
+  ai-4-snow approval-key init|show   The person's approval key, in their own terminal
+  ai-4-snow scratch                  Create the .ai4snow/ scratch folder; no request
+  ai-4-snow history resolve <runId>  Settle an unknown outcome from the execution history
+
+Run options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --scope <sys_id>        Application scope sys_id (default: global)
+  --rollback              Record data changes for rollback
+  --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --no-history            Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation
+  --kb <build_id>         The knowledge build the script was written from; checked first
+
+Output options (every JSON command):
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+
+The script runs inside a function: "return" a JSON-serialisable value to get it
+back as "result". Thrown errors come back as "error" with the line number.
+
+Exit: 0 ok; 1 the script threw, or the run's nonce proved a compile or schema refusal (ran "no");
+2 not run, proven before the POST (busy: the same script is in flight; never start it again);
+3 not sent or refused (blocked, protected, precondition; unresolved: a write of it may still run);
+4 outcome unknown (ran "unknown": check the effects before any re-run); 64 usage, config, input.
+
+Instances live in <home>/instances/<name>.env; data in <home>/data
+
+$ ai-4-snow 
+exit 0
+ai-4-snow — human-controlled, instance-aware ServiceNow access for AI coding agents
+
+Usage (options follow the command; "ai-4-snow help <command>" lists them):
+  ai-4-snow --version                Print the version
+  ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
+  ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
+                                     (--capabilities: one compile test of the global ES level)
+  ai-4-snow instances                List configured instances
+  ai-4-snow add <name> --host <host> --user <user> [--data-class <class>] [--env <role>]
+                [--unprotected] [--custom-domain]
+                                     Create an instance file (fill in SN_PASSWORD yourself);
+                                     asks at a terminal what data the instance holds;
+                                     --custom-domain allows a host outside *.service-now.com
+  ai-4-snow class -i <name> --lower  Lower the data class, or confirm it again (a person)
+  ai-4-snow use <name>               Make <name> the default instance
+  ai-4-snow migrate                  Move files of the old single-folder layout
+  ai-4-snow doctor [-i name] [--online]
+                                     Check the local setup (offline unless --online)
+  ai-4-snow history list [-i name]   The local journal (also: show <id>, purge)
+  ai-4-snow guide [topic]            Print the guide for AI agents (Copilot, Claude, …);
+                                     a topic prints one of its topic files, e.g. glide:
+                                     the Glide and ES5 reference
+  ai-4-snow agent install [--project <dir>] [--dry-run]
+                                     Install the guide as a skill for coding agents
+                                     (user level by default; also: agent uninstall)
+
+Instance knowledge (metadata; built only by "discover", after the user agrees):
+  ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]
+                                     (Re)build the knowledge base of the instance;
+                                     --resume continues an interrupted discover,
+                                     --incremental reads only the changed rows and, in full,
+                                     the code metadata,
+                                     --all-domains every domain, not only the session's
+  ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
+  ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
+  ai-4-snow kb table <table> [-i name] [--part <part>]
+                                     The table card: every field, choices, references,
+                                     code; --part reads a part the card names
+  ai-4-snow kb page <page_id> [-i name]
+                                     One page by its id, e.g. index (start here), overview,
+                                     scopes/<scope>, glossary/itsm, tables/incident.fields,
+                                     integrations/index, diagrams/incident.inheritance,
+                                     processes/incident--state (script includes, flows: README)
+  ai-4-snow kb pages build [-i name] [--all]
+                                     Render and cache the core pages (--all: every table)
+  ai-4-snow kb find "<words>" [-i name]
+                                     Ranked tables and fields for the words (any order)
+  ai-4-snow kb field <table>.<field> [-i name]
+                                     One field: definition, type, choices, references
+  ai-4-snow kb grep <regex> [-i name]  Regex over the knowledge files (--in fields,choices)
+  ai-4-snow kb erd <table|scope> [-i name] [--part <n>]
+                                     Mermaid: inheritance and references of a table, or a
+                                     scope's data model (per cluster above 20 tables)
+  ai-4-snow kb process <table>[.<field>] [-i name]
+                                     State model of a choice field, with a state diagram
+  ai-4-snow kb logic <table> [-i name] [--diagrams]
+                                     Business rules in execution order per operation
+  ai-4-snow kb search <term> [-i name]
+                                     Tables and fields whose name or label contains <term>
+
+Stories (supervised changes; not available yet: each refuses, exit 3 and reason "not-built",
+once its arguments and instance are valid):
+  ai-4-snow story <verb> …           new, status, report, stop: no request; preview, apply,
+                                     verify: one POST each; frame, approve: the person's own,
+                                     in their own terminal ("story --help" lists the verbs)
+  ai-4-snow approval-key init|show   The person's approval key, in their own terminal
+  ai-4-snow scratch                  Create the .ai4snow/ scratch folder; no request
+  ai-4-snow history resolve <runId>  Settle an unknown outcome from the execution history
+
+Run options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --scope <sys_id>        Application scope sys_id (default: global)
+  --rollback              Record data changes for rollback
+  --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --no-history            Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation
+  --kb <build_id>         The knowledge build the script was written from; checked first
+
+Output options (every JSON command):
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+
+The script runs inside a function: "return" a JSON-serialisable value to get it
+back as "result". Thrown errors come back as "error" with the line number.
+
+Exit: 0 ok; 1 the script threw, or the run's nonce proved a compile or schema refusal (ran "no");
+2 not run, proven before the POST (busy: the same script is in flight; never start it again);
+3 not sent or refused (blocked, protected, precondition; unresolved: a write of it may still run);
+4 outcome unknown (ran "unknown": check the effects before any re-run); 64 usage, config, input.
+
+Instances live in <home>/instances/<name>.env; data in <home>/data
+
+$ ai-4-snow help
+exit 0
+ai-4-snow — human-controlled, instance-aware ServiceNow access for AI coding agents
+
+Usage (options follow the command; "ai-4-snow help <command>" lists them):
+  ai-4-snow --version                Print the version
+  ai-4-snow run [file|-] [options]   Run a script (file, or stdin when omitted / "-")
+  ai-4-snow probe [-i name]          Sign in and open Scripts - Background; runs nothing
+                                     (--capabilities: one compile test of the global ES level)
+  ai-4-snow instances                List configured instances
+  ai-4-snow add <name> --host <host> --user <user> [--data-class <class>] [--env <role>]
+                [--unprotected] [--custom-domain]
+                                     Create an instance file (fill in SN_PASSWORD yourself);
+                                     asks at a terminal what data the instance holds;
+                                     --custom-domain allows a host outside *.service-now.com
+  ai-4-snow class -i <name> --lower  Lower the data class, or confirm it again (a person)
+  ai-4-snow use <name>               Make <name> the default instance
+  ai-4-snow migrate                  Move files of the old single-folder layout
+  ai-4-snow doctor [-i name] [--online]
+                                     Check the local setup (offline unless --online)
+  ai-4-snow history list [-i name]   The local journal (also: show <id>, purge)
+  ai-4-snow guide [topic]            Print the guide for AI agents (Copilot, Claude, …);
+                                     a topic prints one of its topic files, e.g. glide:
+                                     the Glide and ES5 reference
+  ai-4-snow agent install [--project <dir>] [--dry-run]
+                                     Install the guide as a skill for coding agents
+                                     (user level by default; also: agent uninstall)
+
+Instance knowledge (metadata; built only by "discover", after the user agrees):
+  ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]
+                                     (Re)build the knowledge base of the instance;
+                                     --resume continues an interrupted discover,
+                                     --incremental reads only the changed rows and, in full,
+                                     the code metadata,
+                                     --all-domains every domain, not only the session's
+  ai-4-snow kb status [-i name]      Where it is, when it was built, row counts
+  ai-4-snow kb path [-i name]        The knowledge folders (JSON): root, current build, pages
+  ai-4-snow kb table <table> [-i name] [--part <part>]
+                                     The table card: every field, choices, references,
+                                     code; --part reads a part the card names
+  ai-4-snow kb page <page_id> [-i name]
+                                     One page by its id, e.g. index (start here), overview,
+                                     scopes/<scope>, glossary/itsm, tables/incident.fields,
+                                     integrations/index, diagrams/incident.inheritance,
+                                     processes/incident--state (script includes, flows: README)
+  ai-4-snow kb pages build [-i name] [--all]
+                                     Render and cache the core pages (--all: every table)
+  ai-4-snow kb find "<words>" [-i name]
+                                     Ranked tables and fields for the words (any order)
+  ai-4-snow kb field <table>.<field> [-i name]
+                                     One field: definition, type, choices, references
+  ai-4-snow kb grep <regex> [-i name]  Regex over the knowledge files (--in fields,choices)
+  ai-4-snow kb erd <table|scope> [-i name] [--part <n>]
+                                     Mermaid: inheritance and references of a table, or a
+                                     scope's data model (per cluster above 20 tables)
+  ai-4-snow kb process <table>[.<field>] [-i name]
+                                     State model of a choice field, with a state diagram
+  ai-4-snow kb logic <table> [-i name] [--diagrams]
+                                     Business rules in execution order per operation
+  ai-4-snow kb search <term> [-i name]
+                                     Tables and fields whose name or label contains <term>
+
+Stories (supervised changes; not available yet: each refuses, exit 3 and reason "not-built",
+once its arguments and instance are valid):
+  ai-4-snow story <verb> …           new, status, report, stop: no request; preview, apply,
+                                     verify: one POST each; frame, approve: the person's own,
+                                     in their own terminal ("story --help" lists the verbs)
+  ai-4-snow approval-key init|show   The person's approval key, in their own terminal
+  ai-4-snow scratch                  Create the .ai4snow/ scratch folder; no request
+  ai-4-snow history resolve <runId>  Settle an unknown outcome from the execution history
+
+Run options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --scope <sys_id>        Application scope sys_id (default: global)
+  --rollback              Record data changes for rollback
+  --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --no-history            Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation
+  --kb <build_id>         The knowledge build the script was written from; checked first
+
+Output options (every JSON command):
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+
+The script runs inside a function: "return" a JSON-serialisable value to get it
+back as "result". Thrown errors come back as "error" with the line number.
+
+Exit: 0 ok; 1 the script threw, or the run's nonce proved a compile or schema refusal (ran "no");
+2 not run, proven before the POST (busy: the same script is in flight; never start it again);
+3 not sent or refused (blocked, protected, precondition; unresolved: a write of it may still run);
+4 outcome unknown (ran "unknown": check the effects before any re-run); 64 usage, config, input.
+
+Instances live in <home>/instances/<name>.env; data in <home>/data
+
+$ ai-4-snow check --help
+exit 0
+Usage: ai-4-snow check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] [--file <name>=<path>] [--timeout <s>] [--max-result <KB>] [--ticket <id>] [--no-rollback]
+
+Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
+  --write                 The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback
+  --allow <RULE,…>        Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list
+  --allow-heavy           Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved
+  --force                 Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write
+  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --scope <sys_id>        Application scope sys_id (default: global)
+  --es <es5|es2021>       Target ES level of the analysis; es2021 in global needs probe --capabilities (default: resolved, es5)
+  --file <name>=<path>    Pass a local text file to the script as A4S.params.<name> (repeatable; 1 MB in total)
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
+  --max-result <KB>       A result whose JSON is longer stays on the instance; only its shape comes back (default 1024)
+  --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
+  --rollback              Record data changes for rollback
+  --no-rollback           Refused with --write, which always records rollback; no effect without it
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow migrate --help
+exit 0
+Usage: ai-4-snow migrate
+
+Move knowledge, history and spill files of the old single-folder layout to the data folder
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow story --help
+exit 0
+Usage: ai-4-snow story <verb> [<id>] [options]
+
+Supervised stories (story-v1): not available yet; each verb refuses with exit 3 and sends nothing until its item builds it
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+The refusal is one document: reason "not-built", notBuilt naming the item that builds the verb, next and await;
+nothing is sent or written. The verb comes right after "story". "story frame", "story approve" and "approval-key"
+are the person's own commands: nothing may come before them (exit 64); agent recipes deny them where the harness can.
+
+Verbs (tier: person = the person's own terminal; auto = no request; ask = one POST, the agent's harness asks):
+  ai-4-snow story frame <id> open|resume|close [--widen]
+      person, B-915: Open, resume or close the story's frame, signed in the person's own terminal; --widen opens a new revision
+  ai-4-snow story approve <id> [--card <hash>] [--decide <step> --as applied|failed|accepted|rolled-back --reason "…"]
+      person, B-914: Print the stored card, then sign it, or sign a decision, in the person's own terminal
+  ai-4-snow story new <id>
+      auto, B-906: Write a plan with its criteria and a change-set template into .ai4snow/stories/<id>/; no request
+  ai-4-snow story status [<id>]
+      auto, B-906: The story's state, budget and what needs repair, with next and await; offline, reads only
+  ai-4-snow story report <id> [--md|--json] [--rollback] [--out <file>]
+      auto, B-955: The story's report from its journal (--md: Markdown ending in ## Next; --out only into .ai4snow/); no request
+  ai-4-snow story stop <id> [--reason <text>]
+      auto, B-920: Stop the story: a local stop state the session's holder obeys; anyone may, no request
+  ai-4-snow story preview <id> --changes <file>
+      ask, B-911: One read-only POST: preview a change set and store its card for the person's signature
+  ai-4-snow story apply <id> --card <hash>
+      ask, B-916: One POST: apply a card the person signed
+  ai-4-snow story verify <id>
+      ask, B-918: One read-only POST: the read-back, capture, execution history and the evidence per criterion
+
+Removed verbs after `story` (exit 64):
+  audit           instead: story verify
+  rollback        instead: story report --rollback
+  show            instead: story status
+  resume          instead: story frame <id> resume
+  plan            instead: write the change set, then story preview
+  extend          instead: story frame <id> open --widen
+  narrow          instead: story frame <id> open --widen
+  widen           instead: story frame <id> open --widen
+  wait            instead: end the turn, then story status
+
+$ ai-4-snow approval-key --help
+exit 0
+Usage: ai-4-snow approval-key init|show
+
+The person's approval key: init creates it, show prints its fingerprint; only in the person's own terminal
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow scratch --help
+exit 0
+Usage: ai-4-snow scratch [<id>]
+
+Create the .ai4snow/ scratch folder for scripts and change sets; no request
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow doctor --help
+exit 0
+Usage: ai-4-snow doctor [-i name] [--online]
+
+Check Node, folders and permissions, TLS, proxy and CA settings, installed skills and profiles; contacts nothing unless --online
+
+Options:
+  --online                With -i: also sign in to the instance (a probe; runs nothing)
+  --offline               Contact nothing (the default)
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow instances --help
+exit 0
+Usage: ai-4-snow instances
+
+List configured instances
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow guide --help
+exit 0
+Usage: ai-4-snow guide [topic]
+
+Print the guide for AI agents (Copilot, Claude, …); a topic prints one of its topic files (glide: the Glide reference)
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow agent --help
+exit 0
+Usage: ai-4-snow agent install|uninstall [agents|claude|copilot|agents-md …] [--user | --project <dir>] [--dry-run]; agent recipe <claude-code|copilot-vscode|copilot-cli|copilot-coding-agent|codex|cursor|gemini-cli>
+
+Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet
+
+Options:
+  --user                  Into the user-level skill folders (the default)
+  --project <dir>         Into the repository <dir>: a skill folder and a marked AGENTS.md block
+  --dry-run               Show the changes as a diff; write nothing
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow add --help
+exit 0
+Usage: ai-4-snow add <name> --host <host> --user <user> [--data-class synthetic|internal|confidential] [--env dev|test|uat|staging|clone] [--unprotected] [--custom-domain]
+
+Create an instance file; the user fills in SN_PASSWORD
+
+Options:
+  --host <host>           Instance host, e.g. dev12345.service-now.com
+  --user <user>           User name of a local admin login
+  --data-class <class>    What data the instance holds: synthetic, internal or confidential (asked for at a terminal)
+  --env <role>            The environment: dev, test, uat, staging or clone
+  --protected             Mark the instance protected (the default)
+  --unprotected           Do not mark the instance protected (new profiles are protected)
+  --custom-domain         Allow a host outside *.service-now.com
+  --writes story-only     Keep run --write off the instance (not available yet)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow class --help
+exit 0
+Usage: ai-4-snow class -i <name> --lower [--data-class synthetic|internal|confidential] [--env dev|test|uat|staging|clone]
+
+Lower an instance's data class, or confirm its class and role again: for a person at a terminal
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --lower                 Lower the data class, or confirm the class and role again: a person at a terminal, who types the profile's name
+  --data-class <class>    What data the instance holds: synthetic, internal or confidential (asked for at a terminal)
+  --env <role>            The environment: dev, test, uat, staging or clone
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow use --help
+exit 0
+Usage: ai-4-snow use <name>
+
+Make <name> the default instance
+
+Options:
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow probe --help
+exit 0
+Usage: ai-4-snow probe [-i name] [--capabilities]
+
+Sign in and open Scripts - Background; runs nothing (--capabilities: one compile test)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --capabilities          Also post a compile test that tells whether the global scope accepts ES2021 syntax; records it
+  --no-history            Do not append the probe (its sign-in, or --capabilities) to the local history; refused on a protected instance
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow discover --help
+exit 0
+Usage: ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --reason <why>]
+
+(Re)build the knowledge base of the instance (read-only metadata)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --resume                Continue an interrupted discover from its last stored page
+  --incremental           Read only the rows changed since the current build, and code metadata in full (everything when that is not safe, or the last full discover was over 30 days ago; AI4SNOW_KB_FULL_EVERY_DAYS)
+  --all-domains           Read every domain of a domain-separated instance (needs --reason "<why>"; recorded; refused on protected profiles, and on confidential ones without domains= in the authorisation record)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow history --help
+exit 0
+Usage: ai-4-snow history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]
+
+The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --before <date>         Only remove runs started before this date (ISO 8601)
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+After run's exit 3 "unresolved" (a write of the script with an unknown outcome; B-023), until history resolve
+is built (B-921): the user checks on the instance, with a read-only script, whether that write applied, then
+the user removes its marker, state/<instance-key>/unresolved/<runId> in the data folder that ai-4-snow --help
+names. Never an agent.
+
+$ ai-4-snow run --help
+exit 0
+Usage: ai-4-snow run [file|-] [options]
+
+Run a script (file, or stdin when omitted / "-")
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --scope <sys_id>        Application scope sys_id (default: global)
+  --rollback              Record data changes for rollback
+  --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
+  --file <name>=<path>    Pass a local text file to the script as A4S.params.<name> (repeatable; 1 MB in total)
+  --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
+  --write                 The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback
+  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
+  --allow <RULE,…>        Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list
+  --allow-heavy           Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved
+  --force                 Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write
+  --dry-run               Analyse and show what would be sent; contacts nothing
+  --no-rollback           Refused with --write, which always records rollback; no effect without it
+  --allow-protected       Required to run on an instance marked SN_PROTECTED=true
+  --retry-auth            Sign in even within 15 minutes of a failed sign-in
+  --no-history            Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation
+  --kb <build_id>         The knowledge build the script was written from; checked first
+  --out <file>            Write the full JSON to <file>, on a confidential profile only in the data folder's out/; stdout gets a short summary
+  --max-stdout <bytes>    Spill larger output to a file (default 16384, AI4SNOW_MAX_STDOUT)
+  --max-result <KB>       A result whose JSON is longer stays on the instance; only its shape comes back (default 1024)
+  --es <es5|es2021>       Target ES level of the analysis; es2021 in global needs probe --capabilities (default: resolved, es5)
+  --approve <hash>        Send a write only if <hash> is the approveHash of what it sends (--dry-run prints it)
+  --show-wrapped          With --dry-run: also print wrapped, the exact text the run would post (--verbose does too); above the stdout budget it is in the file out names
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow agent install --help
+exit 0
+Usage: ai-4-snow agent install|uninstall [agents|claude|copilot|agents-md …] [--user | --project <dir>] [--dry-run]; agent recipe <claude-code|copilot-vscode|copilot-cli|copilot-coding-agent|codex|cursor|gemini-cli>
+
+Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet
+
+Options:
+  --user                  Into the user-level skill folders (the default)
+  --project <dir>         Into the repository <dir>: a skill folder and a marked AGENTS.md block
+  --dry-run               Show the changes as a diff; write nothing
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow agent uninstall --help
+exit 0
+Usage: ai-4-snow agent install|uninstall [agents|claude|copilot|agents-md …] [--user | --project <dir>] [--dry-run]; agent recipe <claude-code|copilot-vscode|copilot-cli|copilot-coding-agent|codex|cursor|gemini-cli>
+
+Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet
+
+Options:
+  --user                  Into the user-level skill folders (the default)
+  --project <dir>         Into the repository <dir>: a skill folder and a marked AGENTS.md block
+  --dry-run               Show the changes as a diff; write nothing
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow agent recipe --help
+exit 0
+Usage: ai-4-snow agent install|uninstall [agents|claude|copilot|agents-md …] [--user | --project <dir>] [--dry-run]; agent recipe <claude-code|copilot-vscode|copilot-cli|copilot-coding-agent|codex|cursor|gemini-cli>
+
+Install the agent guide as a skill where coding agents find it (and a marked AGENTS.md block with --project), or remove exactly that; recipe prints an agent's auto-approve settings snippet
+
+Options:
+  --user                  Into the user-level skill folders (the default)
+  --project <dir>         Into the repository <dir>: a skill folder and a marked AGENTS.md block
+  --dry-run               Show the changes as a diff; write nothing
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb status --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb path --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb table --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb page --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb pages --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb search --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb grep --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb find --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb field --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb erd --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb process --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow kb logic --help
+exit 0
+Usage: ai-4-snow kb status | kb path | kb find "<words>" | kb table <table> [--part <part>|--all] | kb page <page_id> | kb pages build [--all] | kb field <table>.<field> | kb search <term> | kb grep <regex> | kb erd <table|scope> | kb process <table>[.<field>] | kb logic <table>  [-i name]
+
+Read the local knowledge base
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --in <datasets>         kb grep: only these datasets, e.g. fields,choices
+  --max <n>               kb grep: at most <n> hits (default 50); a hit over 2,000 characters is cut unless --max is 1
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --kind <table|field|any>kb find: what to look for (default any)
+  --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --diagrams              kb logic: add a flowchart per operation (for people)
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+$ ai-4-snow history list --help
+exit 0
+Usage: ai-4-snow history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]
+
+The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --before <date>         Only remove runs started before this date (ISO 8601)
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+After run's exit 3 "unresolved" (a write of the script with an unknown outcome; B-023), until history resolve
+is built (B-921): the user checks on the instance, with a read-only script, whether that write applied, then
+the user removes its marker, state/<instance-key>/unresolved/<runId> in the data folder that ai-4-snow --help
+names. Never an agent.
+
+$ ai-4-snow history show --help
+exit 0
+Usage: ai-4-snow history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]
+
+The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --before <date>         Only remove runs started before this date (ISO 8601)
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+After run's exit 3 "unresolved" (a write of the script with an unknown outcome; B-023), until history resolve
+is built (B-921): the user checks on the instance, with a read-only script, whether that write applied, then
+the user removes its marker, state/<instance-key>/unresolved/<runId> in the data folder that ai-4-snow --help
+names. Never an agent.
+
+$ ai-4-snow history purge --help
+exit 0
+Usage: ai-4-snow history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]
+
+The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --before <date>         Only remove runs started before this date (ISO 8601)
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+After run's exit 3 "unresolved" (a write of the script with an unknown outcome; B-023), until history resolve
+is built (B-921): the user checks on the instance, with a read-only script, whether that write applied, then
+the user removes its marker, state/<instance-key>/unresolved/<runId> in the data folder that ai-4-snow --help
+names. Never an agent.
+
+$ ai-4-snow history resolve --help
+exit 0
+Usage: ai-4-snow history list | history show <id> | history purge [--before <date>] | history resolve <runId>  [-i name]
+
+The local journal of runs and discovers on an instance (JSON); resolve settles an unknown outcome (not available yet)
+
+Options:
+  -i, --instance <name>   Instance to use (default: the one set with "use")
+  --limit <n>             kb find: results (default 10); history list: newest runs (default 20)
+  --before <date>         Only remove runs started before this date (ISO 8601)
+  --part <part>[-<n>]     kb table, kb page: one part of the card (fields, choices, refs-in, children, logic, policies); kb erd: a cluster
+  --pretty                Indent the JSON (default: one compact line)
+  --verbose               Add host, scope, historyId and historyFile, and the dry run's wrapped
+  --ascii                 Escape non-ASCII in the JSON as \uXXXX (Windows PowerShell 5.1)
+  --quiet                 No progress on stderr (shown on a terminal only)
+  -h, --help              Show this help
+
+After run's exit 3 "unresolved" (a write of the script with an unknown outcome; B-023), until history resolve
+is built (B-921): the user checks on the instance, with a read-only script, whether that write applied, then
+the user removes its marker, state/<instance-key>/unresolved/<runId> in the data folder that ai-4-snow --help
+names. Never an agent.
+

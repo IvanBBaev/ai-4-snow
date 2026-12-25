@@ -2,7 +2,7 @@
 // item, with zero requests, no file written, and `next` and `await` (not-built.v1; the open story-<verb>.v1 envelopes
 // accept it too); without the seam every story entry refuses B-930; a removed verb exits 64 naming what to do instead;
 // the person's commands take nothing before them; `story report --md` ends in `## Next`; `approval-key`, `scratch` and
-// `history resolve` are lazy rows that refuse until their items land; and the static imports of build/cli.js reach none
+// `history resolve` are lazy rows that refuse until their items land; and the static imports of build/cli.js and of each command's module reach none
 // of their modules, so kb's import closure is unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -280,15 +280,26 @@ function staticClosure(entry, read = (file) => readFileSync(file, "utf8")) {
   return seen;
 }
 
-test("build/cli.js's static imports reach no module under story/, approval/ or kinds/ and neither scratch, history-resolve nor workdir: the rows load them at the point of use (AC 4)", () => {
+test("the static imports of build/cli.js and of each command's module reach no module under story/, approval/ or kinds/ and neither scratch, history-resolve nor workdir: the rows load them at the point of use (AC 4)", () => {
   const build = path.join(root, "build");
-  const closure = [...staticClosure(path.join(build, "cli.js"))].map((file) => path.relative(build, file).split(path.sep).join("/"));
+  const commands = readdirSync(path.join(build, "commands")).filter((name) => name.endsWith(".js"));
+  assert.ok(commands.includes("run.js") && commands.includes("story.js"), commands.join(", "));
+  // The dispatcher loads a command's module with import(): each is an entry of its own (B-123).
+  const entries = [path.join(build, "cli.js"), ...commands.map((name) => path.join(build, "commands", name))];
+  const closure = [...new Set(entries.flatMap((file) => [...staticClosure(file)]))].map((file) => path.relative(build, file).split(path.sep).join("/"));
   assert.ok(closure.includes("agent-recipe.js") && closure.includes("knowledge/pages/diagram-views.js"), "the walk follows the static imports");
   const lazy = (file) => /^(story|approval|kinds)\//.test(file) || ["scratch.js", "history-resolve.js", "workdir.js"].includes(file);
   assert.deepEqual(closure.filter(lazy), []);
-  const cli = readFileSync(path.join(build, "cli.js"), "utf8");
-  for (const module of ["./story/cli/index.js", "./approval/cli.js", "./scratch.js", "./history-resolve.js"]) {
-    assert.ok(cli.includes(`import("${module}")`), `cli.js loads ${module} at the point of use`);
+  for (const [command, module] of Object.entries({
+    story: "../story/cli/index.js",
+    "approval-key": "../approval/cli.js",
+    scratch: "../scratch.js",
+    history: "../history-resolve.js",
+  })) {
+    assert.ok(
+      readFileSync(path.join(build, "commands", `${command}.js`), "utf8").includes(`import("${module}")`),
+      `${command} loads ${module} at the point of use`,
+    );
   }
   const at = (name) => path.resolve(path.sep, "planted", name);
   const sources = {

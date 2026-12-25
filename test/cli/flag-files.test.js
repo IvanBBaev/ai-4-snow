@@ -1,7 +1,7 @@
 // B-919 (Variant B): the flag files. Each hook its package has not filled refuses `not-built`;
 // B-931 filled `--approve` (its refusals: test/cli/approve-hash.test.js); run's and probe's POSTs go through
-// src/flags/timeout.ts; the code moved out of src/cli.ts stays out of it, and no flag file
-// reaches src/cli.ts or a story module.
+// src/flags/timeout.ts; the code moved out of src/cli.ts stays out of it and of the files it was split into
+// (src/cli/, src/commands/: B-123), and no flag file reaches one of those or a story module.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { toEnvelope } from "../../build/errors.js";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
+import { cliFiles, cliText, commandText } from "../support/cli-source.mjs";
 import { fakeFetch } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -137,24 +138,27 @@ test("B-931: --approve is run's, and run --help lists it with --show-wrapped; ch
   }
 });
 
-test("run's and probe's POSTs go through src/flags/timeout.ts: src/cli.ts calls neither runScript nor probe (B-919, AC 5)", () => {
-  const cli = source("src/cli.ts");
+test("run's and probe's POSTs go through src/flags/timeout.ts: the CLI's own files call neither runScript nor probe (B-919, AC 5)", () => {
+  const cli = cliText();
   const timeout = source("src/flags/timeout.ts");
   assert.doesNotMatch(cli, /\brunScript\b/);
   assert.doesNotMatch(cli, /\bprobe\(/);
-  assert.doesNotMatch(cli.match(/^import \{[^}]*\} from "\.\/runner\.js";$/m)?.[0] ?? "", /\bprobe\b/);
+  // probe as a value: src/runner.ts's other exports and its types may be imported.
+  const fromRunner = [...cli.matchAll(/^import (?!type )\{[^}]*\} from "\.{1,2}\/runner\.js";$/gm)].map(([line]) => line);
+  assert.ok(fromRunner.length > 0, "the imports are read");
+  for (const line of fromRunner) assert.doesNotMatch(line, /\bprobe\b/);
   // B-023: run's POST goes within its flight (the in-flight lock, the marker, the early line), probe's with its early line.
   assert.match(timeout, /^ {4}result = await runScript\(profile, script, \{ \.\.\.options, now, postHooks: flight\.hooks \}\);$/m);
   assert.match(timeout, /^ {2}return probe\(profile, \{ \.\.\.options, fetchImpl \}\);$/m);
-  const row = (name) => cli.match(new RegExp(`\\n  \\{\\n    name: "${name}",[\\s\\S]*?\\n  \\},\\n`))?.[0] ?? "";
-  const fn = (name) => cli.match(new RegExp(`\\n(async )?function ${name}\\([\\s\\S]*?\\n\\}\\n`))?.[0] ?? "";
-  assert.match(row("run"), /await sendRun\(\s*profile,\s*script,\s*\{/);
-  assert.match(row("probe"), /await sendProbe\(\s*profile,\s*\{/);
+  const handler = (name) => commandText(name).split("\nexport const handler: Handler = ")[1] ?? "";
+  const fn = (name) => commandText("probe").match(new RegExp(`\\n(async )?function ${name}\\([\\s\\S]*?\\n\\}\\n`))?.[0] ?? "";
+  assert.match(commandText("run"), /await sendRun\(\s*profile,\s*script,\s*\{/);
+  assert.match(handler("probe"), /await sendProbe\(\s*profile,\s*\{/);
   assert.match(fn("probeCapabilities"), /await sendProbe\(\s*profile,\s*\{/);
 });
 
-test("the moved code lives in its flag file, no longer in src/cli.ts, and no hook is called there (B-919, item 7)", () => {
-  const cli = source("src/cli.ts");
+test("the moved code lives in its flag file, not in the CLI's own files, and no hook is called there (B-919, item 7)", () => {
+  const cli = cliText();
   const moved = {
     "src/flags/write-ahead.ts": [
       "function historyOptions(",
@@ -171,26 +175,27 @@ test("the moved code lives in its flag file, no longer in src/cli.ts, and no hoo
   for (const [file, texts] of Object.entries(moved)) {
     for (const text of texts) {
       assert.ok(source(file).includes(text), `${file} holds ${text}`);
-      assert.ok(!cli.includes(text), `src/cli.ts no longer holds ${text}`);
+      assert.ok(!cli.includes(text), `the CLI's own files hold no ${text}`);
     }
   }
-  // The kb row keeps its own resolution (FIX-033 is about run and check).
-  const kbRow = cli.match(/\n {2}\{\n {4}name: "kb",[\s\S]*?\n {2}\},\n/)?.[0];
-  assert.ok(kbRow?.includes("readCurrent("));
-  assert.ok(!cli.replace(kbRow, "").includes("readCurrent("), "run's and check's readCurrent is in src/flags/build.ts");
-  // B-024 filled writeModeStarted: journalAhead calls it in write mode; src/cli.ts still names only journalAhead.
-  assert.ok(!/\bwriteModeStarted\b/.test(cli), "src/cli.ts does not call writeModeStarted");
+  // kb keeps its own resolution (FIX-033 is about run and check).
+  assert.deepEqual(
+    cliFiles().filter((file) => source(file).includes("readCurrent(")),
+    ["src/commands/kb.ts"],
+    "run's and check's readCurrent is in src/flags/build.ts",
+  );
+  // B-024 filled writeModeStarted: journalAhead calls it in write mode; the CLI's own files still name only journalAhead.
+  assert.ok(!/\bwriteModeStarted\b/.test(cli), "the CLI does not call writeModeStarted");
   assert.match(source("src/flags/write-ahead.ts"), /^ {2}if \(writeMode\) return writeModeStarted\(ctx, profile, line, warnings\);$/m);
-  // B-271 filled dataClass: add's own command asks through it, and src/cli.ts names only addCommand.
-  assert.ok(!/\bdataClass\(/.test(cli), "src/cli.ts does not call dataClass");
+  // B-271 filled dataClass: add's own command asks through it, and the CLI's own files name only addCommand.
+  assert.ok(!/\bdataClass\(/.test(cli), "the CLI does not call dataClass");
   assert.match(source("src/flags/add.ts"), /await dataClass\(ctx, /);
   // FIX-033 filled resolveOnce: run and check call it once each, and only markLive asks for the current build again, for STALE.md.
-  const row = (name) => cli.match(new RegExp(`\\n {2}\\{\\n {4}name: "${name}",[\\s\\S]*?\\n {2}\\},\\n`))?.[0] ?? "";
-  for (const name of ["run", "check"]) assert.equal(row(name).split("resolveOnce(").length, 2, `${name} resolves its build once`);
+  for (const name of ["run", "check"]) assert.equal(commandText(name).split("resolveOnce(").length, 2, `${name} resolves its build once`);
   assert.equal(cli.split("resolveOnce(").length, 3);
   assert.equal(cli.split("liveKnowledge(").length, 2);
   // B-023 filled inFlight: its flag file's sendRun calls it, and nothing else does.
-  assert.ok(!/\binFlight\b/.test(cli), "src/cli.ts does not call inFlight");
+  assert.ok(!/\binFlight\b/.test(cli), "the CLI does not call inFlight");
   for (const file of FLAG_FILES.filter((name) => name !== "src/flags/timeout.ts"))
     assert.ok(!/\binFlight\(/.test(source(file)), `${file} does not call inFlight`);
 });
@@ -221,8 +226,8 @@ function importsOf(file) {
   return { runtime, named };
 }
 
-test("no flag file reaches src/cli.ts or a story module, so kb's import closure gains nothing else (B-919)", () => {
-  const BANNED = /^src\/(cli\.ts|story\/|approval\/|kinds\/|scratch\.ts|history-resolve\.ts|workdir\.ts)/;
+test("no flag file reaches the CLI's own files or a story module, so kb's import closure gains nothing else (B-919)", () => {
+  const BANNED = /^src\/(cli\.ts|cli\/|commands\/|story\/|approval\/|kinds\/|scratch\.ts|history-resolve\.ts|workdir\.ts)/;
   const banned = (modules) => modules.filter((module) => BANNED.test(module));
   for (const file of FLAG_FILES) assert.deepEqual(banned(importsOf(file).named), [], file);
   const closure = new Set();
@@ -238,7 +243,7 @@ test("no flag file reaches src/cli.ts or a story module, so kb's import closure 
 });
 
 test("the flag files' calls carry what their packages need: the POST's context (B-023), the write mode (B-024), the input and verdict (B-931) (B-919)", async () => {
-  const cli = readFileSync(path.join(root, "src", "cli.ts"), "utf8");
+  const cli = cliText();
   for (const [call, count] of [
     // B-024 on B-023: run's context also carries its write-ahead, which sendRun calls once the flight is held.
     [
@@ -254,7 +259,8 @@ test("the flag files' calls carry what their packages need: the POST's context (
   }
   // approveGate comes after the verdict and before anything is printed or sent.
   for (const command of ["check", "run"]) {
-    const at = cli.indexOf(`const approval: ApproveInput = { command: "${command}"`);
-    assert.ok(at > 0 && cli.lastIndexOf("const verdict = judgeWith(", at) > 0, command);
+    const text = commandText(command);
+    const at = text.indexOf(`const approval: ApproveInput = { command: "${command}"`);
+    assert.ok(at > 0 && text.lastIndexOf("const verdict = judgeWith(", at) > 0, command);
   }
 });

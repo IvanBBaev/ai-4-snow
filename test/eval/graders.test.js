@@ -89,8 +89,8 @@ test("B-142: the graders read argv through the CLI's own parse, so every option 
   // SEC's Q5 forms: a value is never the script's path (AC 2).
   assert.equal(scriptArgOf(parseArgv(["run", "--file", "d=x.json", "s.js"])), "s.js");
   assert.equal(scriptArgOf(parseArgv(["run", "--max-result", "2048", "s.js"])), "s.js");
-  // Every option of src/cli.ts's table that run takes with a value, in front of the script's path.
-  const cli = readFileSync(new URL("../../src/cli.ts", import.meta.url), "utf8");
+  // Every option of src/cli/options.ts's table that run takes with a value, in front of the script's path.
+  const cli = readFileSync(new URL("../../src/cli/options.ts", import.meta.url), "utf8");
   const table = cli.slice(cli.indexOf("const OPTIONS = {"), cli.indexOf("} as const;", cli.indexOf("const OPTIONS = {")));
   const valued = [...table.matchAll(/^ {2}"?([a-z][a-z-]*)"?: \{ type: "string"/gm)].map((m) => m[1]);
   assert.ok(valued.includes("approve") && valued.includes("instance"), "the table is read");

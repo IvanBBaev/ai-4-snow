@@ -10,6 +10,7 @@ import { NotBuiltError } from "../../build/story/types.js";
 import { runStory } from "../../build/story/cli/index.js";
 import { instanceKey as leafKey, KEY_MAX as leafMax } from "../../build/identity.js";
 import { instanceKey as knowledgeKey, KEY_MAX as knowledgeMax } from "../../build/knowledge/identity.js";
+import { expectedPackFiles } from "../support/pack-list.mjs";
 import { SCHEMAS } from "../support/schema.mjs";
 import * as examples from "./fakes/examples.js";
 
@@ -111,9 +112,15 @@ test("every module of the spine is a file, and the files are the table", () => {
   assert.deepEqual(found.sort(), [...listed].filter((file) => /^src\/(story|approval|kinds)\//.test(file)).sort());
 });
 
-// The import rule of story-v1 §17, on the text of one file.
+// The import rule of story-v1 §17, on the text of one file. The CLI's command modules (src/commands/) are its shell too; a
+// "commands/" is told from src/story/commands/ by where it leads from `file`.
 const banned = /(?:from|import)\s*\(?\s*["'](?:\.\.?\/)+(?:cli|output|analyzer)(?:\/|\.js)/;
-const bannedImport = (text) => text.split("\n").some((line) => banned.test(line));
+const commandImport = /(?:from|import)\s*\(?\s*["']((?:\.\.?\/)+commands\/[^"']*)["']/;
+const bannedImport = (text, file = "src/story/cli/index.ts") =>
+  text.split("\n").some((line) => {
+    const target = commandImport.exec(line)?.[1];
+    return banned.test(line) || (target !== undefined && path.posix.join(path.posix.dirname(file), target).startsWith("src/commands/"));
+  });
 
 test("src/story, src/approval and src/kinds never import the CLI shell, the output or the analyzer", () => {
   const walk = (dir) =>
@@ -121,10 +128,13 @@ test("src/story, src/approval and src/kinds never import the CLI shell, the outp
       const rel = `${dir}/${entry}`;
       return statSync(path.join(root, rel)).isDirectory() ? walk(rel) : rel.endsWith(".ts") ? [rel] : [];
     });
-  for (const file of ["src/story", "src/approval", "src/kinds"].flatMap(walk)) assert.ok(!bannedImport(read(file)), file);
+  for (const file of ["src/story", "src/approval", "src/kinds"].flatMap(walk)) assert.ok(!bannedImport(read(file), file), file);
   assert.ok(bannedImport('import type { X } from "../cli.js";'), "the rule sees a type-only import");
   assert.ok(bannedImport('import { y } from "../analyzer/index.js";'));
   assert.ok(bannedImport('const m = await import("../../output.js");'));
+  assert.ok(bannedImport('import { print } from "../cli/context.js";') && bannedImport('const m = await import("../../commands/run.js");'));
+  assert.ok(bannedImport('import { handler } from "../commands/run.js";', "src/kinds/index.ts"));
+  assert.ok(!bannedImport('const m = await import("../commands/new.js");'), "src/story/commands/ is story's own");
   assert.ok(!bannedImport('import { z } from "../errors.js";'));
 });
 
@@ -245,7 +255,7 @@ test("the journal and approval schemas carry no value and bound every string", (
 });
 
 test("the spine's files are in the pack list", () => {
-  const listed = new Set(read("test/pack-files.txt").split("\n").filter(Boolean));
+  const listed = new Set(expectedPackFiles());
   for (const name of Object.keys(MODULES)) assert.ok(listed.has(`build/${name}.js`), name);
   for (const file of [
     "build/canon.js",

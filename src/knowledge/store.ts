@@ -277,7 +277,7 @@ export function currentBuild(instance: string, home?: string, { migrate = true }
 
 /**
  * The complete build `id` of the instance while it is on disk, current or kept for readers in flight, whatever masked it.
- * No run reads a build found here unless it was the current one when the run started (checkKb in cli.ts, OD-62).
+ * No run reads a build found here unless it was the current one when the run started (checkKb in commands/run.ts, OD-62).
  */
 export function findAcceptedBuild(instance: string, id: string, home?: string): Snapshot | undefined {
   if (!BUILD_ID.test(id)) return undefined;

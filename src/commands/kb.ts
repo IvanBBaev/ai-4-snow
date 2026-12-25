@@ -103,8 +103,9 @@ export const handler: Handler = (ctx) => {
   const source = instanceSource(ctx);
   // The profile, not just the name: knowledge must belong to the host it points to (KNW-03).
   const host = profileHost(name, ctx.deps.env);
+  // An old layout is read where it is: moving it is not a cache write, and kb may be auto-approved (R-09, B-442).
   // Resolved once, so a discover finishing meanwhile cannot mix two builds in one answer.
-  const known = readCurrent(name, ctx.home);
+  const known = readCurrent(name, ctx.home, { migrate: false });
   const build = known?.build;
   const meta = known?.meta;
   if (meta && sameHost(meta.host) !== host) {

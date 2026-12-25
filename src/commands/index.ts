@@ -9,6 +9,7 @@ import { DIAGRAM_FLAGS } from "../knowledge/pages/diagram-views.js";
 import type { OptionName } from "../cli/options.js";
 import { KB_SUBCOMMANDS, KB_USAGE } from "../cli/kb-usage.js";
 import type { Handler } from "../cli/context.js";
+import type { WriteClass } from "../write-class.js";
 
 /** What a command prints of what this machine holds: the vocabulary of `reads`. */
 export type LocalData =
@@ -56,6 +57,8 @@ export interface Command {
    * whose forms do, or whose unbuilt verbs will, says true.
    */
   requests: boolean;
+  /** What the command may write, the widest of its forms (B-442). A recipe approves only a class of APPROVABLE_WRITES. */
+  writeClass: WriteClass;
   /** The local data the command prints (OD-37 C19). */
   reads: readonly LocalData[];
   /** Loads the command's module, and with it its handler: dispatch calls this for the command it runs and no other. */
@@ -91,6 +94,7 @@ export const COMMANDS: readonly Command[] = [
       "no-rollback",
     ],
     requests: false,
+    writeClass: "none",
     reads: ["script", "knowledge", "profiles"],
     load: () => import("./check.js"),
   },
@@ -101,6 +105,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 0,
     options: [],
     requests: false,
+    writeClass: "other",
     reads: ["machine"],
     load: () => import("./migrate.js"),
   },
@@ -114,6 +119,7 @@ export const COMMANDS: readonly Command[] = [
     moreHelp: async () => (await import("../story/cli/index.js")).STORY_HELP,
     // No verb is built, so none sends anything yet; those that run or probe will.
     requests: true,
+    writeClass: "other",
     reads: ["story"],
     load: () => import("./story.js"),
   },
@@ -125,6 +131,7 @@ export const COMMANDS: readonly Command[] = [
     options: [],
     raw: true,
     requests: false,
+    writeClass: "other",
     reads: ["approval-key"],
     load: () => import("./approval-key.js"),
   },
@@ -135,6 +142,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 1,
     options: [],
     requests: false,
+    writeClass: "ai4snow",
     reads: ["machine"],
     load: () => import("./scratch.js"),
   },
@@ -150,6 +158,7 @@ export const COMMANDS: readonly Command[] = [
     },
     // With --online only.
     requests: true,
+    writeClass: "none",
     reads: ["machine", "profiles", "knowledge", "approval-key", "agent-files"],
     load: () => import("./doctor.js"),
   },
@@ -160,6 +169,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 0,
     options: [],
     requests: false,
+    writeClass: "none",
     // `production` is what the last run learned of the instance, from the knowledge folder.
     reads: ["profiles", "knowledge"],
     load: () => import("./instances.js"),
@@ -171,6 +181,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 1,
     options: [],
     requests: false,
+    writeClass: "none",
     reads: ["package"],
     load: () => import("./guide.js"),
   },
@@ -187,6 +198,7 @@ export const COMMANDS: readonly Command[] = [
       "dry-run": { type: "boolean", help: ["--dry-run", "Show the changes as a diff; write nothing"] },
     },
     requests: false,
+    writeClass: "other",
     reads: ["package", "agent-files"],
     load: () => import("./agent.js"),
   },
@@ -197,6 +209,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 1,
     options: ["host", "user", "data-class", "env", "protected", "unprotected", "custom-domain", "writes"],
     requests: false,
+    writeClass: "other",
     reads: ["profiles"],
     load: () => import("./add.js"),
   },
@@ -207,6 +220,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 0,
     options: ["instance", "lower", "data-class", "env"],
     requests: false,
+    writeClass: "other",
     reads: ["profiles"],
     load: () => import("./class.js"),
   },
@@ -217,6 +231,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 1,
     options: [],
     requests: false,
+    writeClass: "other",
     reads: ["profiles"],
     load: () => import("./use.js"),
   },
@@ -235,6 +250,7 @@ export const COMMANDS: readonly Command[] = [
     },
     ownOptionsAfter: true,
     requests: true,
+    writeClass: "other",
     reads: ["profiles", "knowledge"],
     load: () => import("./probe.js"),
   },
@@ -245,6 +261,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 0,
     options: ["instance", "allow-protected", "reason", "ticket", "retry-auth", "resume", "incremental", "all-domains"],
     requests: true,
+    writeClass: "other",
     reads: ["profiles", "knowledge"],
     load: () => import("./discover.js"),
   },
@@ -258,6 +275,7 @@ export const COMMANDS: readonly Command[] = [
     ownOptions: DIAGRAM_FLAGS,
     ownOptionsAfter: true,
     requests: false,
+    writeClass: "cache",
     reads: ["knowledge", "profiles"],
     load: () => import("./kb.js"),
   },
@@ -269,6 +287,7 @@ export const COMMANDS: readonly Command[] = [
     maxArgs: 2,
     options: ["instance", "limit", "before", "part"],
     requests: false,
+    writeClass: "other",
     reads: ["history"],
     load: () => import("./history.js"),
   },
@@ -305,6 +324,7 @@ export const COMMANDS: readonly Command[] = [
       "show-wrapped",
     ],
     requests: true,
+    writeClass: "other",
     reads: ["script", "knowledge", "profiles"],
     load: () => import("./run.js"),
   },

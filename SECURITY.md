@@ -2940,7 +2940,7 @@ A file the guard lets through is quoted in findings (`snippet`, `edits`, a suppr
 no link (OD-37); for any other file and for stdin, `check` and `run` print the findings without
 the script's text or `suggestions` (rule, line, column, message and fix stay). `check` also
 makes no request and writes nothing, not even a knowledge cache, so an auto-approved
-`check .ai4snow/<script>` keeps to R-09 as OD-37 amends it.
+`check .ai4snow/<script>` keeps to R-09.
 
 Every path, the protected folders' too, is resolved by the platform's own resolver
 (`realpath(3)`; on Windows `GetFinalPathNameByHandle`, which also lengthens 8.3 short names such
@@ -3126,10 +3126,14 @@ protected profile (R-24):
   CLI recipes deny these three; Copilot CLI's deny is unverified, and VS Code and Cursor cannot
   deny them; B-919), or reads of the `instances/` and `history/` folders and of
   `history.key`. May be auto-approved under R-09: `kb`, `instances`, `guide`, `scratch` and
-  `check` of a script in the `.ai4snow/` scratch folder (narrowed by B-251 and OD-37: an
-  auto-approved command makes no requests, prints no content of files outside `.ai4snow/` and
-  writes nothing outside it); a test runs each of them with fetch and every HTTP(S), TCP and TLS
-  connection trapped (B-316). What they print still goes to the model's provider, as everything
+  `check` of a script in the `.ai4snow/` scratch folder (B-251), none of which prints content of
+  files outside `.ai4snow/` (OD-37). R-09 (OD-55): "An auto-approved command makes no requests.
+  It writes only into `.ai4snow/`, into the CLI's own bounded derived caches in its data folder
+  (registered and deleted by `forget`; at most 64 MB a build, oldest first; provisional) and
+  into a story's stop state, which can only stop." `forget` and `story stop` do not exist yet. A
+  test runs each approved command with fetch and every HTTP(S), TCP and TLS connection trapped
+  (B-316) and compares the home, config, data and working folders before and after (B-442). What
+  they print still goes to the model's provider, as everything
   the agent reads does: the knowledge `discover` kept counts as approved for that export, by the
   profile's data class and its authorisation record (OD-37). The recipes per harness are in
   [docs/agents.md](docs/agents.md) and printed by `ai-4-snow agent recipe <agent>`.

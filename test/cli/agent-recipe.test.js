@@ -8,6 +8,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOCK_BODY } from "../../build/agent-install.js";
+import { KB_WRITES } from "../../build/cli/kb-usage.js";
+import { COMMANDS } from "../../build/commands/index.js";
+import { VERBS } from "../../build/story/cli/index.js";
+import { APPROVABLE_WRITES } from "../../build/write-class.js";
 import { runCli } from "../support/cli.mjs";
 import { recipeDecision, recipeLineDecision } from "../../build/agent-recipe.js";
 import { DENYING, NOT_DENYING, recipeModel } from "../support/recipe-rules.mjs";
@@ -803,4 +807,45 @@ test("recipeLineDecision answers for a command line as typed, whatever stands be
     ),
     ["ask", "ask", "deny", "approve"],
   );
+});
+
+/** The rows a recipe approves although R-09 does not allow it: of a class no recipe may approve, or making requests. */
+const wronglyApproved = (rows) =>
+  rows.flatMap(({ words: argv, writeClass, requests }) =>
+    AGENTS.filter((agent) => recipeDecision(agent, argv) === "approve" && (requests || !APPROVABLE_WRITES.includes(writeClass))).map(
+      (agent) => `${agent}: ${argv.join(" ")}`,
+    ),
+  );
+
+test("a recipe approves a command only when its row writes what R-09 allows and makes no request (B-442)", () => {
+  const kb = COMMANDS.find((command) => command.name === "kb");
+  const rows = [
+    ...COMMANDS.map(({ name, writeClass, requests }) => ({ words: [name], writeClass, requests })),
+    ...COMMANDS.map(({ name, writeClass, requests }) => ({ words: [name, ".ai4snow/x.js"], writeClass, requests })),
+    ...Object.entries(KB_WRITES).map(([sub, writeClass]) => ({ words: ["kb", sub], writeClass, requests: kb.requests })),
+    ...VERBS.map(({ verb, writeClass, requests }) => ({ words: ["story", verb], writeClass, requests })),
+  ];
+  assert.deepEqual(wronglyApproved(rows), []);
+  // Every agent that approves anything approves kb, so a toy row on kb's prefix is approved: of class `other`, or with requests, it fails.
+  const approving = AGENTS.filter((agent) => recipeDecision(agent, ["kb", "toy"]) === "approve").map((agent) => `${agent}: kb toy`);
+  assert.ok(approving.length > 0);
+  assert.deepEqual(wronglyApproved([{ words: ["kb", "toy"], writeClass: "other", requests: false }]), approving);
+  assert.deepEqual(wronglyApproved([{ words: ["kb", "toy"], writeClass: undefined, requests: false }]), approving);
+  assert.deepEqual(wronglyApproved([{ words: ["kb", "toy"], writeClass: "none", requests: true }]), approving);
+  assert.deepEqual(wronglyApproved([{ words: ["kb", "toy"], writeClass: "cache", requests: false }]), []);
+});
+
+test("R-09's text as OD-55 amends it stands verbatim in the recipes' header, README, SECURITY.md and docs/agents.md, and the old sentence in none (B-442)", () => {
+  /** A file's text on one line, without comment and quote markers. */
+  const flat = (file) =>
+    readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")
+      .replace(/^[ \t]*(?:\/\/|>)[ \t]*/gm, "")
+      .replace(/\s+/g, " ");
+  const text = /R-09 is amended once \(option A\): "([^"]+)"/.exec(flat("docs/DECISIONS.md"))?.[1];
+  assert.match(text, /^An auto-approved command makes no requests\. .* which can only stop\.$/);
+  for (const file of ["src/agent-recipe.ts", "README.md", "SECURITY.md", "docs/agents.md"]) {
+    const content = flat(file);
+    assert.ok(content.includes(text), `${file}: R-09's text`);
+    assert.doesNotMatch(content, /writes nothing outside (?:it\b|`\.ai4snow\/`)|R-09 as OD-37 amends it/, file);
+  }
 });

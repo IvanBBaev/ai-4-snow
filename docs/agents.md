@@ -45,11 +45,16 @@ ai-4-snow's data folder, so instance commands fail inside it with exit 2 (see Co
 ## The recipe: safe-read
 
 Every recipe implements one tier (R-09): what never reaches an instance runs without a prompt;
-everything that reaches an instance, changes local setup or carries a write flag asks. An
-auto-approved command makes no requests, prints no content of files outside `.ai4snow/` and
-writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it; the knowledge `discover` kept
-counts as approved for export). `check` of a script in `.ai4snow/` keeps to it: it contacts
-nothing, reads the knowledge without writing a cache, and quotes only that script.
+everything that reaches an instance, changes local setup or carries a write flag asks. R-09 says:
+
+> "An auto-approved command makes no requests. It writes only into `.ai4snow/`, into the CLI's
+> own bounded derived caches in its data folder (registered and deleted by `forget`; at most 64
+> MB a build, oldest first; provisional) and into a story's stop state, which can only stop."
+
+`forget` and `story stop` do not exist yet. An auto-approved command also prints no content of
+files outside `.ai4snow/` (OD-37; the knowledge `discover` kept counts as approved for export).
+`check` of a script in `.ai4snow/` contacts nothing, reads the knowledge without writing a cache,
+and quotes only that script.
 
 | Command | Decision | Why |
 |---|---|---|

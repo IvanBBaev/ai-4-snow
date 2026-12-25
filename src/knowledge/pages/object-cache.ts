@@ -25,6 +25,7 @@ import {
   type PageInput,
   type RenderedPage,
 } from "./core.js";
+import { capPages } from "./cap.js";
 import { FLOW_TEMPLATE, flowPageInput } from "./flow.js";
 import { INTEGRATION_TEMPLATE, inboundPageInput, integrationIndexInput, outboundPageInput } from "./integration.js";
 import { objectPageId, objectStems, resolveStem, scopeFolder, sysIdOf, type ObjectKind, type ObjectPageRef } from "./objects.js";
@@ -87,10 +88,12 @@ function manifestOf(dir: string, buildId: string): Manifest | undefined {
   return manifest?.build_id === buildId ? manifest : undefined;
 }
 
-/** Adds fresh entries to the manifest, read again right before it is replaced so other cached pages stay. */
-function recordPages(dir: string, buildId: string, fresh: Record<string, ManifestEntry>): void {
+/** Adds fresh entries to the manifest, read again right before it is replaced so other cached pages stay; then the cache is brought under its cap. */
+function recordPages({ build, context: { buildId }, cacheMax }: PageSource, fresh: Record<string, ManifestEntry>): void {
+  const dir = pagesDir(build.dir);
   const pages = manifestOf(dir, buildId)?.pages ?? {};
   storeManifest(dir, { format: MANIFEST_FORMAT, build_id: buildId, pages: { ...pages, ...fresh } });
+  capPages(dir, buildId, cacheMax);
 }
 
 const by = (rows: Row[], key: string): Map<string, Row[]> => {
@@ -197,7 +200,7 @@ export function serveObjectPage(source: PageSource, ref: ObjectPageRef): ObjectS
     try {
       const writer = new PageWriter(dir, context.buildId);
       writer.write(page);
-      recordPages(dir, context.buildId, writer.manifest().pages);
+      recordPages(source, writer.manifest().pages);
     } catch {
       /* a read-only, full or pruned build: the page is served uncached */
     }

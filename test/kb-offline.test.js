@@ -5,10 +5,12 @@
 //   after it returned, and the file fails on any call that no command's own check saw.
 // - A static test over build/: what each knowledge module but discover.js loads, and the ways a
 //   module it loads could reach the network without importing a network module.
+// - B-442 (R-09): every command, and every kb subcommand, runs in folders of its own; what changed in the home,
+//   config, data and working folders must fit the row's write class, and the class must be one its cases need.
 // - The gates every discover mode shares, one row per mode.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
@@ -19,6 +21,7 @@ import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { Linter } from "eslint";
 import { tempDir } from "./support/tmp.mjs";
+import { changes, classProblems, outsideClass, snapshot } from "./support/writes.mjs";
 
 /** Every way a command could reach the network. */
 const NETWORK = [
@@ -46,8 +49,10 @@ syncBuiltinESMExports();
 
 // The CLI's modules load only now, with the traps in place, so a call made while they load is caught too.
 const { KB_SUBCOMMANDS } = await import("../build/cli.js");
+const { COMMANDS } = await import("../build/commands/index.js");
+const { KB_WRITES } = await import("../build/cli/kb-usage.js");
 const { RECIPE_AGENTS, recipeCommand } = await import("../build/agent-recipe.js");
-const { historyFile } = await import("../build/history.js");
+const { appendHistory, historyFile } = await import("../build/history.js");
 const { createTransport } = await import("../build/http.js");
 const { DATASETS } = await import("../build/knowledge/extract.js");
 const { LIVE_FILE } = await import("../build/knowledge/identity.js");
@@ -219,21 +224,55 @@ function flatten(env) {
   rmSync(path.join(root, CURRENT_FILE));
 }
 
-/** A fresh copy of a prepared AI4SNOW_HOME, so each command meets the state as prepared (not migrated, no pages cached). */
+/** Removes the row indexes and index.db of the current build: a reader works from the TSVs. */
+function dropIndexes(env) {
+  const { dir } = currentBuild(DEV.profile, dataDir(env));
+  for (const name of readdirSync(dir)) if (/\.idx\.json$|^index\.db/.test(name)) rmSync(path.join(dir, name));
+}
+
+/** An env whose home, config, data and working folders are empty temp folders of their own, next to each other. */
+function sandbox() {
+  const base = tempDir("ai4snow-offline-");
+  const roots = Object.fromEntries(["home", "config", "data", "cwd"].map((name) => [name, path.join(base, name)]));
+  for (const folder of Object.values(roots)) mkdirSync(folder, { mode: 0o700 });
+  return { HOME: roots.home, AI4SNOW_HOME: roots.config, AI4SNOW_DATA: roots.data };
+}
+const rootsOf = (env) => ({ home: env.HOME, config: env.AI4SNOW_HOME, data: env.AI4SNOW_DATA, cwd: path.join(path.dirname(env.HOME), "cwd") });
+
+/** A fresh copy of a prepared sandbox, so each command meets the state as prepared (no pages cached). */
 function copyOf(template) {
-  const home = path.join(tempDir("ai4snow-offline-"), "home");
-  cpSync(template.AI4SNOW_HOME, home, { recursive: true });
-  return { AI4SNOW_HOME: home };
+  const env = sandbox();
+  const [from, to] = [rootsOf(template), rootsOf(env)];
+  for (const name of Object.keys(from)) cpSync(from[name], to[name], { recursive: true, preserveTimestamps: true });
+  return env;
 }
 
-const CWD = tempDir("ai4snow-offline-cwd-");
-
-/** Runs one CLI command with the network trapped; fails on any call it makes, also one it leaves to run later. */
-async function offline(argv, env) {
-  const { result, calls } = await trapped(argv.join(" "), (fetchImpl) => runCli(argv, { env, fetchImpl, cwd: () => CWD }));
-  assert.deepEqual(calls, [], `${argv.join(" ")} reached for the network`);
-  return result;
+/**
+ * Runs one CLI command with the network trapped, in its sandbox's home and working folder; fails on any call it makes,
+ * also one it leaves to run later. `changed`: what it left changed in the four folders.
+ */
+async function offline(argv, env, options = {}) {
+  const roots = rootsOf(env);
+  const [home, cwd] = [process.env.HOME, process.cwd()];
+  const before = snapshot(roots);
+  process.env.HOME = roots.home;
+  process.chdir(roots.cwd);
+  try {
+    const { result, calls } = await trapped(argv.join(" "), (fetchImpl) => runCli(argv, { env, fetchImpl, cwd: () => roots.cwd, ...options }));
+    assert.deepEqual(calls, [], `${argv.join(" ")} reached for the network`);
+    return { ...result, changed: changes(before, snapshot(roots)) };
+  } finally {
+    process.chdir(cwd);
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  }
 }
+
+/** The write class of a command line: its kb subcommand's, else its command's. */
+const classOf = ([name, sub]) => (name === "kb" ? KB_WRITES[sub] : COMMANDS.find((command) => command.name === name).writeClass);
+/** Fails when a command of STATES changed what its class does not allow. */
+const assertClass = (argv, changed, state) =>
+  assert.deepEqual(outsideClass(classOf(argv), changed), [], `${state}: ${argv.join(" ")} (${classOf(argv)}) changed`);
 
 /**
  * The states of the knowledge: what the kb views answer in each ("ok": exit 0, else the failure of
@@ -251,6 +290,16 @@ const STATES = [
       assert.ok(existsSync(path.join(currentBuild(DEV.profile, dataDir(env)).dir, "pages", "tables", "x_acme_wo_order.md")), "the card is cached");
     },
     shared: true,
+    kb: "ok",
+    doctor: "ok",
+  },
+  {
+    // What a build of an older version, or a discarded index, leaves: the reader rebuilds the row indexes.
+    state: "current, no index files",
+    prepare: (env) => {
+      build(env);
+      dropIndexes(env);
+    },
     kb: "ok",
     doctor: "ok",
   },
@@ -279,25 +328,31 @@ const STATES = [
       flatten(env);
     },
     kb: "ok",
+    // The old layout keeps no pages, and kb does not move it (B-442).
+    refused: ["pages"],
+    untouched: true,
     doctor: "warn",
   },
 ];
 
-for (const { state, prepare, shared, kb, doctor } of STATES) {
-  test(`no kb command and no other auto-approved command reaches the network: knowledge ${state}`, async () => {
-    const template = testEnv();
+for (const { state, prepare, shared, kb, refused = [], untouched, doctor } of STATES) {
+  test(`no kb command and no other auto-approved command reaches the network or writes outside its class: knowledge ${state}`, async () => {
+    const template = sandbox();
     writeInstance(template, DEV.profile, { host: DEV.host });
     await prepare(template);
     const envFor = () => (shared ? template : copyOf(template));
     for (const argv of KB_ROWS) {
-      const { exit, json, stdout } = await offline(argv, envFor());
-      const answers = kb === "ok" || argv[1] === "status";
+      const { exit, json, stdout, changed } = await offline(argv, envFor());
+      assertClass(argv, changed, state);
+      if (untouched) assert.deepEqual(changed, [], `${state}: ${argv.join(" ")} changed the layout`);
+      const answers = (kb === "ok" && !refused.includes(argv[1])) || argv[1] === "status";
       assert.equal(exit, answers ? 0 : 64, `${state}: ${argv.join(" ")}: ${stdout.slice(0, 300)}`);
-      if (!answers) assert.equal(json.failure, kb, argv.join(" "));
+      if (!answers) assert.equal(json.failure, "knowledge", argv.join(" "));
       if (argv[1] === "status") assert.equal(json.status, state === "missing" ? "missing" : "ready");
     }
     for (const argv of READ_ROWS) {
-      const { exit, json, stdout } = await offline(argv, envFor());
+      const { exit, json, stdout, changed } = await offline(argv, envFor());
+      assertClass(argv, changed, state);
       if (argv[0] === "doctor") {
         assert.deepEqual([json.command, json.online], ["doctor", false]);
         assert.ok(exit === 0 || exit === 64, `${state}: ${argv.join(" ")} exit ${exit}`);
@@ -309,20 +364,169 @@ for (const { state, prepare, shared, kb, doctor } of STATES) {
 }
 
 test("only a listed kb subcommand runs: any other is a usage error before anything is read", async () => {
-  // An old layout, which the first read of the knowledge would move into a build.
-  const configured = testEnv();
+  // An old layout, which stays as it is.
+  const configured = sandbox();
   writeInstance(configured, DEV.profile, { host: DEV.host });
   build(configured);
   flatten(configured);
-  for (const env of [testEnv(), configured]) {
+  for (const env of [sandbox(), configured]) {
     for (const argv of [["kb"], ["kb", "foo"], ["kb", "export", "x_acme_wo_order"]]) {
-      const { exit, json } = await offline([...argv, "-i", DEV.profile], env);
+      const { exit, json, changed } = await offline([...argv, "-i", DEV.profile], env);
       assert.equal(exit, 64, argv.join(" "));
+      assert.deepEqual(changed, [], argv.join(" "));
       assert.deepEqual([json.command, json.failure], ["kb", "usage"], argv.join(" "));
       assert.match(json.message, /^usage: kb status \| kb path \| /);
     }
   }
-  assert.ok(existsSync(path.join(knowledgeDir(DEV.profile, dataDir(configured)), "meta.json")), "the old layout was not read");
+});
+
+// B-442 (R-09): each row's write class against what its cases change. A kb subcommand's cases are its KB_ROWS over a
+// build without index files; every other command's are below, in the form that contacts nothing.
+
+/** A synthetic instance with a current build and one record in its history. */
+function configured({ dataClass = "synthetic" } = {}) {
+  const env = sandbox();
+  writeInstance(env, DEV.profile, { host: DEV.host, dataClass });
+  build(env);
+  appendHistory(DEV.profile, { id: "20260101-000000-abcdef", at: new Date(TAKEN).toISOString(), instance: DEV.profile, script: "return 1;" }, dataDir(env));
+  return env;
+}
+const ON = ["-i", DEV.profile];
+/** Every command but kb: its command lines, each with the exit code it ends with and what it needs (B-442). */
+const WRITE_CASES = {
+  check: [{ argv: ["check", SCRIPT, ...ON] }, { argv: ["check", SCRIPT] }],
+  migrate: [
+    {
+      argv: ["migrate"],
+      prepare: (env) => {
+        const old = path.join(env.AI4SNOW_HOME, "out");
+        mkdirSync(old);
+        writeFileSync(path.join(old, "old.txt"), "x");
+      },
+    },
+  ],
+  story: [
+    { argv: ["story", "status", "t1"], exit: 3 },
+    { argv: ["story", "stop", "t1"], exit: 3 },
+  ],
+  "approval-key": [
+    { argv: ["approval-key", "show"], exit: 64 },
+    { argv: ["approval-key", "init"], key: true, stdinIsTTY: true, stderrIsTTY: true },
+  ],
+  scratch: [{ argv: ["scratch"] }, { argv: ["scratch", "t1"] }],
+  doctor: [{ argv: ["doctor"] }, { argv: ["doctor", ...ON] }],
+  instances: [{ argv: ["instances"] }],
+  guide: [{ argv: ["guide"] }, { argv: ["guide", "glide"] }],
+  agent: [{ argv: ["agent", "recipe", "claude-code"] }, { argv: ["agent", "install", "claude"] }],
+  add: [{ argv: ["add", "acme-test", "--host", "acme-test.service-now.com", "--user", "u"], stdin: "pw\n" }],
+  class: [{ argv: ["class", ...ON, "--lower"], dataClass: "internal", stdinIsTTY: true, stdin: `synthetic\n${DEV.profile}\n` }],
+  use: [{ argv: ["use", DEV.profile] }],
+  // Without an instance each refuses before it sends anything.
+  probe: [{ argv: ["probe"], exit: 64 }],
+  discover: [{ argv: ["discover"], exit: 64 }],
+  history: [{ argv: ["history", "list", ...ON] }, { argv: ["history", "purge", ...ON], stdinIsTTY: true }],
+  run: [{ argv: ["run", SCRIPT, "--dry-run", ...ON] }, { argv: ["run", SCRIPT], exit: 64 }],
+};
+
+/** What each case of `cases` changed, each in a sandbox of its own. */
+async function changedBy(cases) {
+  const found = [];
+  for (const { argv, exit = 0, dataClass, prepare, key, ...options } of cases) {
+    const env = configured({ dataClass });
+    prepare?.(env);
+    const seams = key ? { approvalKeyDir: path.join(env.HOME, "keys"), readSecret: async () => "correct horse battery staple" } : {};
+    const result = await offline(argv, env, { ...options, seams });
+    assert.equal(result.exit, exit, `${argv.join(" ")}: ${result.stdout.slice(0, 300)}${result.stderr.slice(0, 300)}`);
+    found.push(result.changed);
+  }
+  return found;
+}
+
+const APPROVED = new Set(RECIPE_AGENTS.flatMap((agent) => recipeCommand([agent], {}).approve));
+
+test("every command's write class is what its cases change, and a recipe approves only what R-09 allows (B-442)", async () => {
+  assert.deepEqual(
+    Object.keys(WRITE_CASES).filter((name) => !COMMANDS.some((command) => command.name === name)),
+    [],
+    "a case of no command",
+  );
+  const problems = [];
+  for (const { name, writeClass, requests } of COMMANDS.filter((command) => command.name !== "kb"))
+    problems.push(...classProblems({ name, writeClass, requests, approved: APPROVED.has(name) }, await changedBy(WRITE_CASES[name] ?? [])));
+  assert.deepEqual(problems, []);
+});
+
+test("every kb subcommand's write class is what its rows change, and kb's class covers them all (B-442)", async () => {
+  const { writeClass, requests } = COMMANDS.find((command) => command.name === "kb");
+  const problems = [];
+  const all = [];
+  for (const sub of KB_SUBCOMMANDS) {
+    const cases = [];
+    for (const argv of KB_ROWS.filter((row) => row[1] === sub)) {
+      const env = configured();
+      dropIndexes(env);
+      cases.push((await offline(argv, env)).changed);
+    }
+    problems.push(...classProblems({ name: `kb ${sub}`, writeClass: KB_WRITES[sub], requests, approved: APPROVED.has("kb") }, cases));
+    all.push(...cases);
+  }
+  problems.push(...classProblems({ name: "kb", writeClass, requests, approved: APPROVED.has("kb") }, all));
+  assert.deepEqual(problems, []);
+});
+
+test("a row whose class is wrong, missing or unproven fails, on real writes (B-442)", async () => {
+  /** What `work` changes in a sandbox with a build. */
+  const written = async (work) => {
+    const env = configured();
+    const roots = rootsOf(env);
+    const before = snapshot(roots);
+    await work({ ...roots, build: currentBuild(DEV.profile, dataDir(env)).dir });
+    return [changes(before, snapshot(roots))];
+  };
+  const page = ({ build: dir }) => {
+    mkdirSync(path.join(dir, "pages", "tables"), { recursive: true });
+    writeFileSync(path.join(dir, "pages", "tables", "x.md"), "x");
+  };
+  const inCache = await written(page);
+  const scratch = await written(({ cwd }) => mkdirSync(path.join(cwd, ".ai4snow")));
+  const problems = (writeClass, cases, more = {}) => classProblems({ name: "toy", writeClass, requests: false, approved: true, ...more }, cases);
+  // The rows that hold.
+  assert.deepEqual(problems("cache", inCache), []);
+  assert.deepEqual(problems("ai4snow", scratch), []);
+  assert.deepEqual(problems("none", [[]]), []);
+  // Approved, but `other`, or a command that sends requests; without a class; without a case.
+  const inHome = await written(({ home }) => writeFileSync(path.join(home, "x"), "x"));
+  assert.deepEqual(problems("other", inHome), ["toy: a recipe approves what R-09 does not"]);
+  assert.deepEqual(problems("other", inHome, { approved: false }), []);
+  assert.deepEqual(problems("none", [[]], { requests: true }), ["toy: a recipe approves what R-09 does not"]);
+  assert.deepEqual(problems(undefined, [[]]), ["toy: no write class"]);
+  assert.deepEqual(problems("none", []), ["toy: no case"]);
+  assert.deepEqual(problems("none", undefined), ["toy: no case"]);
+  // A class wider than the cases need.
+  assert.deepEqual(problems("cache", [[]]), ["toy: no case needs cache"]);
+  assert.deepEqual(problems("ai4snow", [[]]), ["toy: no case needs ai4snow"]);
+  assert.deepEqual(problems("other", inCache, { approved: false }), ["toy: no case needs other"]);
+  // Each write a `cache` row may not make, and one in `none` and `ai4snow`.
+  const outside = {
+    "the home folder": ({ home }) => writeFileSync(path.join(home, "x"), "x"),
+    "the config": ({ config }) => appendFileSync(path.join(config, "instances", `${DEV.profile}.env`), "\n"),
+    "a file of the build": ({ build: dir }) => appendFileSync(path.join(dir, "tables.tsv"), "x"),
+    "a file removed": ({ build: dir }) => rmSync(path.join(dir, "INDEX.md")),
+    "a new link": ({ data, home }) => symlinkSync(home, path.join(data, "link")),
+    "the working folder": ({ cwd }) => mkdirSync(path.join(cwd, ".ai4snow")),
+    "a file created and removed again": ({ data }) => {
+      writeFileSync(path.join(data, "x"), "x");
+      rmSync(path.join(data, "x"));
+    },
+  };
+  for (const [what, work] of Object.entries(outside)) {
+    const cases = await written((roots) => (page(roots), work(roots)));
+    assert.match(problems("cache", cases).join("\n"), /^toy: cache does not allow \S+$/, what);
+  }
+  assert.ok(problems("none", inCache).length > 0);
+  assert.ok(problems("ai4snow", inCache).length > 0);
+  // No verb that stops a story is built, so no file is a stop event yet.
+  assert.ok(problems("stop-event", scratch).length > 0);
 });
 
 // The static half (OD-20 P5): over the compiled modules, what each knowledge module but discover.js

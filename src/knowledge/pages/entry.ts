@@ -29,6 +29,7 @@ import {
   type PageInput,
   type RenderedPage,
 } from "./core.js";
+import { capPages } from "./cap.js";
 import { domainPages, domainIndexPages } from "./domain.js";
 import { buildModel, domainCoreTables, FRAME_TOKENS, type EntryData, type EntryModel } from "./entry-model.js";
 import { glossaryIndexPages, shardPages } from "./glossary.js";
@@ -258,6 +259,7 @@ function writeEntryPages(source: PageSource, model: EntryModel): EntryBuild & { 
     }
   }
   storeManifest(dir, { format: MANIFEST_FORMAT, build_id: context.buildId, pages: { ...kept, ...fresh } });
+  capPages(dir, context.buildId, source.cacheMax);
   return { pages: pages.length, rendered: pages.length - cached, cached, oversized: pages.filter((p) => p.cut).length, renderedPages: pages };
 }
 

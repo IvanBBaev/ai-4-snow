@@ -8,8 +8,9 @@
 // instance strings.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { KnowledgeError } from "../../errors.js";
 import { removeTemp, retryFs } from "../../lock.js";
 import { MASK_VERSION } from "../../mask/index.js";
 import { looksLikeInstructions, UNTRUSTED_BANNER, visibleText } from "../../untrusted.js";
@@ -390,6 +391,17 @@ export function pagesDir(buildDir: string): string {
   return path.join(buildDir, PAGES_DIR);
 }
 
+/** Creates the pages folder `dir` and the folder of `relative` below it. Refuses a link in their place: the cache's writes stay in the build (R-09, B-442). */
+function makeFolder(dir: string, relative = ""): void {
+  let folder = dir;
+  for (const name of ["", ...relative.split("/").slice(0, -1)]) {
+    folder = path.join(folder, name);
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
+    if (!stat) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    else if (!stat.isDirectory()) throw new KnowledgeError(`${folder} is not a folder of the build; pages are cached only in the build's own folder`);
+  }
+}
+
 /**
  * Writes the pages of one build into its pages/ folder and keeps their manifest. Each page and
  * the manifest are written atomically; a name that collides with another one when case is
@@ -398,6 +410,8 @@ export function pagesDir(buildDir: string): string {
 export class PageWriter {
   private readonly registry = new PathRegistry();
   private readonly entries = new Map<string, ManifestEntry>();
+  /** Bytes of the pages written since the last take(). */
+  written = 0;
 
   constructor(
     readonly dir: string,
@@ -410,8 +424,9 @@ export class PageWriter {
   write(page: RenderedPage): string {
     this.registry.claim(page.path);
     const file = path.join(this.dir, ...page.path.split("/"));
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    makeFolder(this.dir, page.path);
     writeFileAtomic(file, page.text);
+    this.written += Buffer.byteLength(page.text);
     this.entries.set(page.id, { path: page.path, source_hash: page.sourceHash, content_hash: page.contentHash, template: page.template });
     return file;
   }
@@ -425,6 +440,14 @@ export class PageWriter {
       masking: MASK_VERSION,
       pages: Object.fromEntries(ids.map((id) => [id, this.entries.get(id) as ManifestEntry])),
     };
+  }
+
+  /** The entries of the pages written since the last call, for a caller that records a large set in batches. */
+  take(): Record<string, ManifestEntry> {
+    const { pages } = this.manifest();
+    this.entries.clear();
+    this.written = 0;
+    return pages;
   }
 
   /** Writes manifest.json atomically and returns it. */
@@ -442,7 +465,7 @@ export function storeManifest(dir: string, manifest: Manifest): Manifest {
     masking: MASK_VERSION,
     pages: Object.fromEntries(ids.map((id) => [id, manifest.pages[id] as ManifestEntry])),
   };
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  makeFolder(dir);
   writeFileAtomic(path.join(dir, MANIFEST_FILE), `${JSON.stringify(sorted, null, 2)}\n`);
   return sorted;
 }

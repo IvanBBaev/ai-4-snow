@@ -5,8 +5,13 @@
 // `.ai4snow/` folder (B-415), and `check` of a script in the
 // `.ai4snow/` scratch folder where the harness can match that path and exclude the write flags,
 // B-251, OD-37); `run`, `probe` and `discover` ask, `add` and `use` are denied. `check` elsewhere
-// asks: it reads the file it is given. An auto-approved command makes no request, prints no
-// content of files outside `.ai4snow/` and writes nothing outside it (R-09 as OD-37 amends it).
+// asks: it reads the file it is given. R-09 (OD-55):
+//   "An auto-approved command makes no requests. It writes only into `.ai4snow/`, into the CLI's
+//   own bounded derived caches in its data folder (registered and deleted by `forget`; at most 64
+//   MB a build, oldest first; provisional) and into a story's stop state, which can only stop."
+// A row of the command registry (src/commands/index.ts) says which of these writes a command makes, its
+// `writeClass`; a class outside APPROVABLE_WRITES is approved by no recipe (B-442). An approved command
+// also prints no content of files outside `.ai4snow/` (OD-37).
 // `run` is never auto-approved until read-only is enforced by the server (OD-07, B-222).
 // The person's commands, `story frame`, `story approve` and `approval-key` (OD-52 I4-Q7), are
 // denied wherever the harness can deny, and a deny wins over every ask and allow rule (B-919);

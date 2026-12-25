@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 import { UsageError } from "../../errors.js";
 import { NotBuiltError } from "../types.js";
 import type { Await, ItemId, StoryCommand, StoryDeps, StoryId, StoryOutput } from "../types.js";
+import type { WriteClass } from "../../write-class.js";
 
 /** not-built.v1 (schemas/not-built.v1.json): a command that is not built yet refuses; exit 3, nothing sent, nothing written. */
 export interface NotBuiltEnvelope {
@@ -41,12 +42,11 @@ export interface StoryCliApi {
 
 /** person: the person's own terminal, denied in every recipe; auto: no request; ask: one POST, the harness asks. */
 export type Tier = "person" | "auto" | "ask";
-/** B-442's write class: `none`, `ai4snow` (only below the working folder's `.ai4snow/`), `stop-event` (one story's stop state), `other` (no recipe approves it). */
-export type WriteClass = "none" | "ai4snow" | "stop-event" | "other";
 
 export interface VerbRow {
   verb: string;
   tier: Tier;
+  /** What the verb may write (B-442, R-09). */
   writeClass: WriteClass;
   /** The item that fills the verb's module under src/story/commands/. */
   item: ItemId;

@@ -41,6 +41,7 @@ import {
   type PageInput,
   type RenderedPage,
 } from "./core.js";
+import { capPages, PAGE_CACHE_MAX } from "./cap.js";
 import { ERD_TEMPLATE } from "./mermaid-erd.js";
 import { PROCESS_TEMPLATE } from "./process.js";
 import { cardSourceHash, fileBase, renderTablePages, tableCard, TABLE_PART_TEMPLATE, TABLE_PARTS, TABLE_TEMPLATE, type TablePart } from "./table.js";
@@ -52,6 +53,8 @@ export interface PageSource {
   home?: string | undefined;
   build: Snapshot;
   context: PageContext;
+  /** The size cap of the build's page cache in bytes: PAGE_CACHE_MAX; a test injects a small one. */
+  cacheMax?: number | undefined;
 }
 
 /** A page id this version can render. */
@@ -173,9 +176,11 @@ function pagesOf(manifest: Manifest | undefined, base: string): string[] {
 /**
  * Records the freshly written pages of the tables `bases` in the manifest. The manifest is
  * read again right before it is replaced, so pages another process cached meanwhile stay; a
- * table's pages that the new render no longer has are dropped and their files removed.
+ * table's pages that the new render no longer has are dropped and their files removed. Then the
+ * cache is brought under its cap.
  */
-function recordPages(dir: string, buildId: string, bases: ReadonlySet<string>, fresh: Record<string, ManifestEntry>): void {
+function recordPages({ build, context: { buildId }, cacheMax }: PageSource, bases: ReadonlySet<string>, fresh: Record<string, ManifestEntry>): void {
+  const dir = pagesDir(build.dir);
   const pages: Record<string, ManifestEntry> = {};
   for (const [id, entry] of Object.entries(manifestOf(dir, buildId)?.pages ?? {})) {
     const table = tableOf(id);
@@ -189,7 +194,11 @@ function recordPages(dir: string, buildId: string, bases: ReadonlySet<string>, f
     }
   }
   storeManifest(dir, { format: MANIFEST_FORMAT, build_id: buildId, pages: { ...pages, ...fresh } });
+  capPages(dir, buildId, cacheMax);
 }
+
+/** A set of tables is recorded, and the cache capped, each time this share of the cap was written, so it passes the cap by little. */
+const batchBytes = (source: PageSource): number => (source.cacheMax ?? PAGE_CACHE_MAX) / 8;
 
 function groupBy(rows: Row[], key: (row: Row) => string): Map<string, Row[]> {
   const map = new Map<string, Row[]>();
@@ -332,7 +341,7 @@ function renderAndCache(source: PageSource, ref: PageRef, loaded: { kb: Knowledg
     try {
       const writer = new PageWriter(dir, context.buildId);
       for (const page of pages) writer.write(page);
-      recordPages(dir, context.buildId, new Set([ref.base]), writer.manifest().pages);
+      recordPages(source, new Set([ref.base]), writer.manifest().pages);
     } catch {
       /* a read-only, full or pruned build: the page is served uncached */
     }
@@ -399,8 +408,13 @@ function buildSet(
   const dir = pagesDir(source.build.dir);
   const names = [...kb.tables.keys()].filter((name) => set === "all" || core(name)).sort(byCodePoint);
   const writer = new PageWriter(dir, context.buildId);
-  const fresh = new Set<string>();
+  let batch = new Set<string>();
   const bases = new Set<string>();
+  const record = (): void => {
+    if (batch.size) recordPages(source, batch, writer.take());
+    batch = new Set();
+  };
+  let rendered = 0;
   let cached = 0;
   let oversized = 0;
   for (const name of names) {
@@ -419,12 +433,14 @@ function buildSet(
       continue;
     }
     for (const page of pages) writer.write(page);
-    fresh.add(base);
+    batch.add(base);
+    rendered += 1;
+    if (writer.written >= batchBytes(source)) record();
   }
-  if (fresh.size) recordPages(dir, context.buildId, fresh, writer.manifest().pages);
+  record();
   const after = manifestOf(dir, context.buildId);
   const pages = Object.keys(after?.pages ?? {}).filter((id) => bases.has(tableOf(id)?.base ?? "")).length;
-  return { tables: names.length, rendered: fresh.size, cached, pages, oversized };
+  return { tables: names.length, rendered, cached, pages, oversized };
 }
 
 export type ServedRendered =
@@ -462,6 +478,7 @@ export function serveRendered(source: PageSource, id: string, render: () => Page
       for (const page of pages) writer.write(page);
       const fresh = writer.manifest().pages;
       storeManifest(dir, { format: MANIFEST_FORMAT, build_id: context.buildId, pages: { ...(manifestOf(dir, context.buildId)?.pages ?? {}), ...fresh } });
+      capPages(dir, context.buildId, source.cacheMax);
     } catch {
       /* a read-only, full or pruned build: the page is served uncached */
     }
@@ -538,10 +555,14 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
   const indexes = db ? {} : rowIndexes(next.build);
   const filled = new Set<string>();
   try {
-    const dir = pagesDir(next.build.dir);
-    const writer = new PageWriter(dir, next.context.buildId);
-    const bases = new Set<string>();
+    const writer = new PageWriter(pagesDir(next.build.dir), next.context.buildId);
+    let batch = new Set<string>();
+    const record = (): void => {
+      if (batch.size) recordPages(next, batch, writer.take());
+      batch = new Set();
+    };
     for (const [base, ids] of byBase) {
+      if (writer.written >= batchBytes(next)) record();
       const name = tableNamed(kb.tables, base);
       if (name === undefined) {
         result.dropped.push(...ids);
@@ -554,7 +575,7 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
         if (copies.every((page) => page !== undefined)) {
           for (const page of copies as RenderedPage[]) writer.write(page);
           result.copied.push(...ids);
-          bases.add(base);
+          batch.add(base);
           continue;
         }
       }
@@ -573,9 +594,9 @@ export function carryPages(previous: PageSource, next: PageSource): CarriedPages
       }
       const fresh = new Set(pages.map((page) => page.id));
       result.dropped.push(...ids.filter((id) => !fresh.has(id)));
-      bases.add(base);
+      batch.add(base);
     }
-    if (bases.size) recordPages(dir, next.context.buildId, bases, writer.manifest().pages);
+    record();
     return result;
   } finally {
     db?.close();

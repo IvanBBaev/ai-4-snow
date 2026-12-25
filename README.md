@@ -2083,6 +2083,10 @@ renders a set ahead of time and reports how many tables it rendered or found cac
 the 4k-token cap of a table page (a table with about a thousand own fields) is never cached:
 `kb table` still shows it, and `kb pages build` counts it as `oversized`. `kb path` names the
 folders; read pages through `kb table` / `kb page`, which put the current staleness in the tag.
+A build's `pages/` folder keeps at most 64 MB (provisional): past that the pages written longest ago
+are deleted, a table's card together with its parts, and render again when asked for. An old flat
+layout has no page cache: `kb` reads it where it is, and `kb pages build` refuses it (exit 64) until
+`discover` has built the knowledge again.
 
 `kb page` also renders a page per script include, flow and integration, cached the same way:
 `script-includes/<scope>/<name>--<sys_id12>` (how to call it: `new …()` per scope, `GlideAjax`
@@ -2510,10 +2514,15 @@ settings. `ai-4-snow agent recipe <agent>` prints that recipe as JSON, with the 
 agent's own format under `snippet`. Every recipe auto-approves only `kb`, `instances`, `guide`, `scratch`
 and, where the harness can match the path and exclude write flags, `check` of a script in the
 `.ai4snow/` scratch folder; no recipe approves `check` of any other path, `run`, `probe` or
-`discover`, and a mode that approves everything removes their prompt. An auto-approved command
-makes no requests, prints no content of files outside
-`.ai4snow/` and writes nothing outside `.ai4snow/` (R-09 as OD-37 amends it); `check` of a
-script in `.ai4snow/` keeps to it. The Claude Code, Codex and Gemini CLI recipes deny the
+`discover`, and a mode that approves everything removes their prompt. The rule behind it (R-09):
+
+> "An auto-approved command makes no requests. It writes only into `.ai4snow/`, into the CLI's
+> own bounded derived caches in its data folder (registered and deleted by `forget`; at most 64
+> MB a build, oldest first; provisional) and into a story's stop state, which can only stop."
+
+`forget` and the story commands do not exist yet. Of the approved commands only `kb` writes the
+caches and only `scratch` writes into `.ai4snow/`; none prints content of files outside
+`.ai4snow/` (OD-37). The Claude Code, Codex and Gemini CLI recipes deny the
 person's commands `story frame`, `story approve` and `approval-key`; Copilot CLI's snippet denies
 them too, but its two-word patterns are unverified; VS Code and Cursor cannot deny, and none of
 the recipes auto-approves them. Every recipe is marked untested until B-432 runs the release's

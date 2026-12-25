@@ -24,6 +24,12 @@ test("the registry says of every command whether it contacts an instance and wha
   assert.deepEqual(reads.history, ["history"]);
 });
 
+test("the registry says of every command what it may write; test/kb-offline.test.js proves each class (B-442)", () => {
+  const classes = Object.fromEntries(COMMANDS.map((command) => [command.name, command.writeClass]));
+  const named = { check: "none", doctor: "none", instances: "none", guide: "none", scratch: "ai4snow", kb: "cache" };
+  for (const { name } of COMMANDS) assert.equal(classes[name], named[name] ?? "other", name);
+});
+
 test("a command loads its own module and no other, and a usage error, help or --version loads none; kb, check, guide and instances make no request", async () => {
   const loaded = [];
   const loads = COMMANDS.map((command) => [command, command.load]);

@@ -16,6 +16,10 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   names its table, `--allow RULE` for one that names none. A script that writes two security tables needs two approvals,
   and `next` prints each flag. A comma-separated list, a space, another letter case, an empty value and a repeated
   approval exit 64. A bare rule no longer unlocks a finding on a known table (`META-UNUSED-ALLOW`) (B-260).
+- A build's page cache keeps at most 64 MB: the pages written longest ago are deleted first and render again when asked
+  for. The cache is no longer written through a link in place of its folders. `kb` reads knowledge in the old flat
+  layout where it is instead of moving it, and `kb pages build` refuses that layout (exit 64) until `discover` has run
+  (B-442).
 - Copilot CLI's recipe approves every `guide` topic, so `guide story` no longer asks there (FIX-083).
 - A write's `started` history line keeps `posted.sha256`, the SHA-256 of the whole text its POST carries, and
   `history show` prints it; a later reader of the instance's execution history can tell a row whose text differs. The

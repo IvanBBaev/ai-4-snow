@@ -1,7 +1,7 @@
 ---
 id: CHORE-016
 title: The coverage run in three shards and each test leg in two, one job that holds every threshold
-status: todo
+status: done 424ca38c
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview

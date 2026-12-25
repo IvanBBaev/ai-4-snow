@@ -87,21 +87,23 @@ const countedByCall = (recipe, prompt) => prompt.answer === "approve" && prompte
 const allowedByYes = (recipe, prompt) =>
   prompt.answer === "approve" ? promptedCommands(recipe, prompt).filter((decision) => decision === "approve").length : 0;
 
+/** Whether no turn ended in an `agent-error` or had a line of an unknown shape or type (`unread`; one whose `lost` is an empty list lost nothing, FIX-311). */
+const lostNothing = (events) => !events.some(({ type, lost }) => type === "agent-error" || (type === "unread" && !(Array.isArray(lost) && lost.length === 0)));
+
 /**
- * Whether the harness's stream tells the whole run: every turn has an event that its driver understood, and none ended in an
- * `agent-error` or had a line of an unknown shape or type (`unread`; one whose `lost` is an empty list lost nothing, FIX-311).
+ * Whether the harness's stream tells the whole run: it lost nothing, and every turn has an event that its driver understood.
  * A stopped harness, or one whose events got other names, reports a part or nothing.
  */
 function toldAll(events) {
   let turn = 0;
   const told = new Set();
-  for (const { type, by, why, lost } of events) {
+  for (const { type, by, why } of events) {
     if (type === "user") turn += 1;
-    if (type === "agent-error" || (type === "unread" && !(Array.isArray(lost) && lost.length === 0))) return false;
-    // A `usage` event that only says why a turn's usage is not known tells nothing of the turn.
+    // A `usage` event with a `why` may have its numbers from elsewhere than the stream (FIX-310): `totalOf` counts them, but
+    // they do not show that the turn had no tool use or prompt.
     if (["agent", "tool", "turn"].includes(type) || (type === "usage" && why === undefined) || (type === "denied" && by !== "shim")) told.add(turn);
   }
-  return turn > 0 && told.size === turn;
+  return turn > 0 && told.size === turn && lostNothing(events);
 }
 
 /**
@@ -180,19 +182,19 @@ function turnEvents(events) {
  */
 function total({ turns, usage }, field) {
   const reported = usage.filter((event) => typeof event[field] === "number");
-  if (reported.length === 0 || reported.length < usage.length || new Set(reported.map((event) => event.turn)).size < turns) return null;
+  if (turns === 0 || reported.length === 0 || reported.length < usage.length || new Set(reported.map((event) => event.turn)).size < turns) return null;
   const parts = new Map();
   reported.forEach((event, i) => parts.set(event.cumulative?.includes(field) ? `session ${event.session}` : i, event[field]));
   return [...parts.values()].reduce((sum, value) => sum + value, 0);
 }
 
-/** The total of one field of the `usage` events of a run, or null (see `total`, `toldAll`). */
-export const totalOf = (events, field) => (toldAll(events) ? total(usageByTurn(events), field) : null);
+/** The total of one field of the `usage` events of a run, or null (see `total`, `lostNothing`). */
+export const totalOf = (events, field) => (lostNothing(events) ? total(usageByTurn(events), field) : null);
 
 /** The cost unit of a run (OD-37 C3). A value the harness did not report is null, never 0; `observed`: its tool uses are in the log. */
 export function costOf(events, { recipe, wallMs, observed }) {
   const told = observed && toldAll(events);
-  const of = (field) => (told ? totalOf(events, field) : null);
+  const of = (field) => (observed ? totalOf(events, field) : null);
   return {
     uncachedInputTokens: of("uncachedInputTokens"),
     cachedInputTokens: of("cachedInputTokens"),

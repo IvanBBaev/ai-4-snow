@@ -2,11 +2,13 @@
 // `--resume=<session id>` (or `--continue`, the latest session of this workspace). Its saved approvals
 // are the run's own (COPILOT_HOME). Ask mode has the published recipe's flags plus file writes;
 // allow-all is `--allow-all` with the denial of `ai-4-snow agent`. The workspace root is an allowed path.
+// Each turn writes its usage to a file of its own (`--usage-output-file`, FIX-310), which holds the tokens that the stream lacks.
 // The JSONL event names follow Copilot's session events; B-409 confirms them on a real run. An event of
 // another name is `unread` (FIX-218), so a check that needs what it may hold fails instead of passing.
 import path from "node:path";
 import { recipeCommand } from "../../build/agent-recipe.js";
-import { answerArgs, emptyHome, headlessTurn, unreadOf } from "./process.mjs";
+import { USAGE_FOLDER, countsOf, creditsOf, usageFileOf } from "./copilot-usage.mjs";
+import { answerArgs, emptyFolder, emptyHome, headlessTurn, unreadOf } from "./process.mjs";
 
 const RECIPE = "copilot-cli";
 /** The flags of the published recipe, which is one command line: `copilot --allow-tool "…" … --deny-tool "…"`. */
@@ -136,8 +138,9 @@ const KNOWN_UNREAD = new Set(["model.call_start", "model.call_final_result", "to
  * A turn's usage from its final `result` record (FIX-268). Copilot CLI's `-p` JSON output reports a turn's premium requests
  * there, as `usage.premiumRequests` (the vendor's issue #4107: it holds no tokens and no AI credits), and the session's AI
  * credits in `session.usage_checkpoint` as `totalNanoAiu`, which the Copilot SDK documents as the session's total so far.
- * Both count from the session's start: the turn's last checkpoint gives the credits. A run whose lines report usage per call
- * (`assistant.usage`, `session.usage`) keeps that report, and `untold` says why a turn's usage is not known.
+ * Both count from the session's start: the turn's last checkpoint gives the credits, unless it says 0 (`creditsOf`). A run whose lines report usage per call
+ * (`assistant.usage`, `session.usage`) keeps that report, and `untold` says why a turn's usage is not known. The tokens come
+ * from the turn's usage file (FIX-310), which `withUsageFile` adds to this event.
  */
 function resultUsage(data, session) {
   const premiumRequests = data.usage?.premiumRequests;
@@ -147,7 +150,7 @@ function resultUsage(data, session) {
   }
   session.untold = undefined;
   if (session.perCall) return [];
-  const { credits } = session;
+  const credits = creditsOf(session.nanoAiu);
   return [
     {
       type: "usage",
@@ -155,6 +158,34 @@ function resultUsage(data, session) {
       premiumRequests,
       ...(credits === undefined ? {} : { credits }),
       cumulative: credits === undefined ? ["premiumRequests"] : ["premiumRequests", "credits"],
+    },
+  ];
+}
+
+/**
+ * The one `usage` event of a turn that ended by itself: `said`, that of its result record, if it had one, with what the turn's
+ * usage file tells. It is one event because the cost unit is null for a field that any `usage` event lacks. `why` says what is
+ * not known. The file's credits go before the stream's checkpoint, which says nothing of their being complete.
+ */
+function withUsageFile(said, session, fresh) {
+  const { tokens, models, credits = said?.credits, creditsWhy, why } = countsOf(session.usageFile, session, fresh);
+  const known = {
+    ...(said?.premiumRequests === undefined ? {} : { premiumRequests: said.premiumRequests }),
+    ...(credits === undefined || creditsWhy ? {} : { credits }),
+    ...tokens,
+  };
+  const unmetered = known.credits === undefined && !creditsWhy && session.nanoAiu === 0;
+  const reasons = [session.untold, why, creditsWhy, unmetered && "its stream says 0 AI credits, so they may not be metered"].filter(Boolean);
+  const cumulative = Object.keys(known);
+  return [
+    ...(tokens ? [{ type: "harness", model: models[0].model }] : []),
+    {
+      type: "usage",
+      ...(session.id ? { session: session.id } : {}),
+      ...known,
+      ...(models ? { models } : {}),
+      ...(cumulative.length ? { cumulative } : {}),
+      ...(reasons.length ? { why: reasons.join("; ") } : {}),
     },
   ];
 }
@@ -195,12 +226,12 @@ export function parseLine(message, session) {
           uncachedInputTokens: uncached,
           cachedInputTokens: cached,
           cacheWriteTokens: written,
-          credits: typeof copilotUsage?.totalNanoAiu === "number" ? copilotUsage.totalNanoAiu / 1e9 : undefined,
+          credits: creditsOf(copilotUsage?.totalNanoAiu),
         },
       ];
     }
     case "session.usage_checkpoint":
-      if (typeof data.totalNanoAiu === "number") session.credits = data.totalNanoAiu / 1e9;
+      if (typeof data.totalNanoAiu === "number") session.nanoAiu = data.totalNanoAiu;
       return [];
     case "result":
       return resultUsage(data, session);
@@ -220,9 +251,10 @@ export default {
   recipe: RECIPE,
   allowAll: true,
   versionArgs: ["--version"],
-  /** An approval, a setting or a trusted folder that an earlier turn saved does not count in the next one. */
+  /** An approval, a setting or a trusted folder that an earlier turn saved does not count in the next one, nor does its usage file. */
   setup({ workspace }) {
     emptyHome("copilot", workspace.root);
+    emptyFolder(USAGE_FOLDER, workspace.root);
   },
   env({ workspace }) {
     return { COPILOT_HOME: homeOf(workspace) };
@@ -240,19 +272,38 @@ export default {
       workspace.root,
       ...(answerArgs(this, options) ?? ["--no-ask-user"]),
       "--no-auto-update",
+      "--usage-output-file",
+      session.usageFile ?? usageFileOf(workspace.root, 1),
       ...(options.model ? [`--model=${options.model}`] : []),
       ...(fresh ? [] : session.id ? [`--resume=${session.id}`] : ["--continue"]),
     ];
   },
   parseLine,
-  /** A turn that ended by itself without telling its usage says why, and its usage counts as not known (FIX-268). */
+  /**
+   * A turn that ended by itself without telling its usage says why, and what it did not tell counts as not known (FIX-268,
+   * FIX-310). The usage file is read only after such a turn, and not beside a report per call, which would count twice.
+   */
   async turn(context) {
-    // A turn is one run of the CLI, which writes its session's checkpoints and its result record.
-    Object.assign(context.session, { untold: "the turn ended without its result record", credits: undefined });
-    const outcome = await headlessTurn(this, context);
-    const { untold, perCall, id } = context.session;
-    if (untold && !perCall && outcome.exit === 0 && !outcome.timedOut && !outcome.stopped)
-      context.emit({ type: "usage", ...(id ? { session: id } : {}), why: untold });
+    const { session, emit } = context;
+    // A turn is one run of the CLI, which writes its session's checkpoints, its result record and its usage file.
+    Object.assign(session, {
+      untold: "the turn ended without its result record",
+      nanoAiu: undefined,
+      usageFile: usageFileOf(context.workspace.root, context.index + 1),
+    });
+    let said;
+    const hold = (event) => {
+      if (event.type === "usage" && !session.perCall) said = event;
+      else emit(event);
+    };
+    let outcome;
+    try {
+      outcome = await headlessTurn(this, { ...context, emit: hold });
+    } finally {
+      const ended = outcome && outcome.exit === 0 && !outcome.timedOut && !outcome.stopped;
+      if (ended && !session.perCall) for (const event of withUsageFile(said, session, context.fresh)) emit(event);
+      else if (said) emit(said);
+    }
     return outcome;
   },
   manual: [

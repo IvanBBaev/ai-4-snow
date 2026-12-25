@@ -127,8 +127,9 @@ Windows (avoid `%`, `^` and `"` in arguments).
   (the task's name for it) and `exit`. Its argv, input and output are in no event.
 - `usage` (headless drivers): `inputTokens` and `outputTokens`, and where reported `uncachedInputTokens`,
   `cachedInputTokens`, `cacheWriteTokens`, `turns`, `credits`, `premiumRequests`, `costUsd`, the `session`, and
-  `cumulative`: the fields that count from the session's start. One with `why` and no numbers says why a turn's usage is not
-  known (FIX-268: a Copilot CLI turn that ended without its `result` record), which makes each of those fields `null`.
+  `cumulative`: the fields that count from the session's start. One with `why` says why a part of a turn's usage is not known
+  (Copilot CLI: no `result` record, FIX-268, or no usable usage file, FIX-310), which makes each field that it lacks `null`.
+  Copilot CLI's has `models` too: the token counts of its usage file per model.
   `turn`: the model's turn began, for a harness that only says that.
 - `unread` (headless drivers): a line of the harness whose shape its driver does not know, or one whose type it neither reads
   nor passes over: a line, a subtype, a block or an item of another type (FIX-218, see "Drivers"); `raw` is its type, for one
@@ -496,7 +497,7 @@ and `class`, and `metrics` (`calls`, `exits`, `runs`, `scriptErrors`, `blocked`,
 | `scripted` | a fake agent of the task (the dry run plays each) | its next scripted turn | — |
 | `claude` | `claude -p <msg> --output-format stream-json --verbose …` | `--resume <session_id>` | `claude`: `.claude/skills/ai-4-snow/` |
 | `codex` | `codex exec --json --skip-git-repo-check … <msg>` | `codex exec … resume <thread_id> <msg>` | `agents`: `.agents/skills/ai-4-snow/` |
-| `copilot` | `copilot -p <msg> --output-format json …` | `--resume=<id>` (else `--continue`) | `copilot`: `.github/skills/ai-4-snow/` |
+| `copilot` | `copilot -p <msg> --output-format json --usage-output-file <file> …` | `--resume=<id>` (else `--continue`) | `copilot`: `.github/skills/ai-4-snow/` |
 | `manual` | you, in the agent's own UI | you type each printed turn | `--for <agent>` puts it where that agent looks |
 
 Headless drivers stream the agent's JSONL and log its messages, tool uses, denials and token use as
@@ -696,8 +697,8 @@ report of a person's no, in the same turn, is that no. Nobody's denials and the 
 
 | Field | `claude` | `codex` | `copilot` |
 |---|---|---|---|
-| `uncachedInputTokens`, `cachedInputTokens`, `cacheWriteTokens` | yes | yes | from `assistant.usage` only |
-| `outputTokens` | yes | yes, reasoning included | from `assistant.usage` only |
+| `uncachedInputTokens`, `cachedInputTokens`, `cacheWriteTokens` | yes | yes | from its usage file |
+| `outputTokens` | yes | yes, reasoning included | from its usage file |
 | `turns` (of the model) | yes | — | yes |
 | `toolCalls`, `approvals`, `wallMs` | yes | yes | yes |
 | `credits` (Copilot's AI credits) | — | — | yes |
@@ -706,14 +707,18 @@ report of a person's no, in the same turn, is that no. Nobody's denials and the 
 
 A value is `null` when the harness did not report it for every turn: a part is not the run's cost, and `null` is not 0. All
 but `approvals` and `wallMs`, and `prompts` too, are `null` when a turn was stopped or failed, had an `unread` line, or told
-nothing that its driver understood. `wallMs` leaves out the start that only asks for the harness's version. A
-resumed session that counts from its start (Codex's tokens, Claude Code's `usd`, Copilot's credits and premium requests) is
-counted once. Claude Code's tokens are those of its main loop. Copilot CLI's `-p` JSON output reports a turn's premium
+nothing that its driver understood. A Copilot CLI turn that told nothing but its `result` record or its usage file, and not all
+of its usage, keeps what it told; its `toolCalls` and `prompts` are `null`. `wallMs` leaves out the start that only asks for the harness's version. A
+resumed session that counts from its start (Codex's tokens, Claude Code's `usd`, Copilot's tokens, credits and premium
+requests) is counted once. Claude Code's tokens are those of its main loop. Copilot CLI's `-p` JSON output reports a turn's premium
 requests in its final `result` record, as `usage.premiumRequests` (the vendor's issue #4107), and the session's AI credits
 in `session.usage_checkpoint` as `totalNanoAiu`, which the Copilot SDK's session events document (FIX-268). That output
-holds no tokens; Copilot CLI's `--usage-output-file` writes them per run, which the driver does not read yet, so Copilot's
-tokens, and the gate's USD for it, stay `null`. A run whose lines report usage per call (`assistant.usage`) keeps that
-report instead. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
+holds no tokens: the driver reads them from the file that Copilot CLI's `--usage-output-file` writes, one per turn, in
+`harness/copilot-usage/` of the run's folder (FIX-310), with the AI credits where the file says that they are complete. A 0
+beside used tokens is not known, in the file as in the stream: the account's credits may not be metered. A
+file that is missing, unreadable, over 1 MiB or not a count that goes on from the turn before leaves the tokens `null`, and
+so does a run with more than one model, as the gate has one price per run; the `usage` event's `why` says which. A run whose
+lines report usage per call (`assistant.usage`) keeps that report instead. A Copilot CLI without the flag cannot run here. In manual mode nothing watches the harness, so its denials are missing from `approvals`, and
 `prompts`, `answers` (with `--for` too), the tokens, `turns` and `toolCalls` are `null`.
 
 **Manual mode** (`--agent manual [--for claude|codex|copilot]`) is for agents without a

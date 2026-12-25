@@ -285,6 +285,12 @@ export function emptyHome(name, root) {
   for (const file of readdirSync(home)) if (!SESSION_FILES[name].test(file)) rmSync(path.join(home, file), { recursive: true, force: true });
 }
 
+/** Empties the folder `name` in the run's `harness/`, so that a turn finds there only what it writes itself. */
+export function emptyFolder(name, root) {
+  const folder = ownFolder(root, path.join("harness", name));
+  for (const file of readdirSync(folder)) rmSync(path.join(folder, file), { recursive: true, force: true });
+}
+
 /** A launch that is not what the mode allows. `ownRun`: only its run ends, as its agent or its task is the cause. */
 export class LaunchRefused extends Error {}
 

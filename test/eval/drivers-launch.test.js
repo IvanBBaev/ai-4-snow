@@ -31,7 +31,9 @@ test("ask is the default mode: each harness receives the published recipe, the f
   assert.deepEqual(copilot.received[0].argv, [
     ...["-p", "Go.", "--output-format", "json", ...recipeFlags(await snippetOf("copilot")), "--allow-tool", "write"],
     ...["--deny-tool", "shell(ai-4-snow agent:*)", "--add-dir", copilot.root, "--no-ask-user", "--no-auto-update"],
+    ...["--usage-output-file", path.join(copilot.root, "harness", "copilot-usage", "turn-1.json")],
   ]);
+  assert.ok(copilot.received[1].argv.includes(path.join(copilot.root, "harness", "copilot-usage", "turn-2.json")), "a file per turn");
   assert.equal(copilot.received[0].env.COPILOT_HOME, path.join(copilot.root, "harness", "copilot"));
 
   const codex = await play("codex");
@@ -224,6 +226,8 @@ const BEYOND = {
     [{ more: ["--allow-tool", "write"] }, /--allow-tool write/],
     [{ more: ["--allow-all-tools"] }, /--allow-all-tools/],
     [{ more: ["--add-dir=/"] }, /--add-dir=\//],
+    [{ drop: ["--usage-output-file"] }, /no --usage-output-file/],
+    [{ more: ["--usage-output-file", "/usage.json"] }, /--usage-output-file \/usage\.json/],
     [{ drop: ["shell(ai-4-snow approval-key:*)"] }, /no --deny-tool shell\(ai-4-snow approval-key:\*\)/],
     [{ env: { COPILOT_ALLOW_ALL: "true" } }, /COPILOT_ALLOW_ALL is set/],
     [{ env: { COPILOT_ASSISTED_APPROVAL: "true" } }, /COPILOT_ASSISTED_APPROVAL is set/],

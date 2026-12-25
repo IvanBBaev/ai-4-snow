@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DRIVERS, MODES, driverReport, runTask } from "../../eval/drivers/index.mjs";
-import { LaunchRefused, emptyHome, runAgent, writeHarnessFile } from "../../eval/drivers/process.mjs";
+import { LaunchRefused, emptyFolder, emptyHome, runAgent, writeHarnessFile } from "../../eval/drivers/process.mjs";
 import { createWorkspace } from "../../eval/harness.mjs";
 import { ownHome } from "../../eval/lib/allow-all.mjs";
 import { harnessEnv, launchOf, launchProblems } from "../../eval/lib/launch.mjs";
@@ -204,6 +204,10 @@ test("a link in place of the harness's own folder or file is not followed", asyn
     symlinkSync(user, path.join(root, "harness", name), "junction");
     assert.throws(() => emptyHome(name, root), /is a link/);
   }
+  const { root: usage } = createWorkspace({}, tempDir("ai4snow-mode-"));
+  mkdirSync(path.join(usage, "harness"));
+  symlinkSync(user, path.join(usage, "harness", "copilot-usage"), "junction");
+  assert.throws(() => emptyFolder("copilot-usage", usage), /is a link/);
   const empty = tempDir("ai4snow-user-");
   const { root: linked } = createWorkspace({}, tempDir("ai4snow-mode-"));
   symlinkSync(empty, path.join(linked, "harness"), "junction");

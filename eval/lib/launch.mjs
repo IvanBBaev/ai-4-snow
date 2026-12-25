@@ -144,6 +144,13 @@ export function launchOf(argv, env, cwd) {
 
 const snippetOf = (agent) => recipeCommand([agent], {}).snippet;
 
+const usageFolder = (root) => path.join(root, "harness", "copilot-usage");
+/** The file that Copilot CLI writes a turn's usage to: `given` when it is a turn's file in the run's own folder, else what it should be. */
+const usageFile = (root, given) =>
+  given !== undefined && /^turn-[1-9]\d*\.json$/.test(path.basename(given)) && given === path.join(usageFolder(root), path.basename(given))
+    ? given
+    : path.join(usageFolder(root), "turn-<n>.json");
+
 /** The words of each harness's argv, in parts that may stand in any order; a false part is not in this launch. */
 const ARGV = {
   claude: ({ ask, root, nobody, text, session, model }) => [
@@ -161,7 +168,7 @@ const ARGV = {
     model && ["--model", model],
     session && ["--resume", session],
   ],
-  copilot: ({ ask, root, nobody, text, session, fresh, model }) => [
+  copilot: ({ ask, root, nobody, text, session, fresh, model, argv }) => [
     ["-p", text],
     ["--output-format", "json"],
     ...(ask
@@ -170,6 +177,7 @@ const ARGV = {
     ["--deny-tool", "shell(ai-4-snow agent:*)"],
     nobody(["--no-ask-user"]),
     ["--no-auto-update"],
+    ["--usage-output-file", usageFile(root, valueOf(argv, "--usage-output-file"))],
     ["--add-dir", root],
     model && [`--model=${model}`],
     !fresh && [session ? `--resume=${session}` : "--continue"],
@@ -257,7 +265,7 @@ function throughLink(root, file) {
  */
 export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
   const ask = mode === "ask";
-  const parts = ARGV[name]({ ask, root, nobody: (words) => channel ?? words, ...turn });
+  const parts = ARGV[name]({ ask, root, nobody: (words) => channel ?? words, ...turn, argv: launch.argv });
   const { flags, problems } = name === "codex" ? codexWords(launch.argv, turn) : { flags: launch.argv, problems: [] };
   problems.push(...argvProblems(flags, parts), ...FILES[name](launch, ask, root));
   // These words come from outside and stand alone in the argv, where a harness reads one with a dash as a flag.
@@ -281,6 +289,7 @@ export function launchProblems(name, launch, { mode, root, channel, ...turn }) {
     else if (throughLink(root, value)) problems.push(`${variable} leads through a link`);
   // In allow-all Claude Code's home and its Anthropic profiles are the run's own only without these, which ask mode keeps for the login.
   for (const variable of ["CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"]) if (!ask && launch.env[variable] !== undefined) problems.push(`${variable} is set`);
+  if (name === "copilot" && throughLink(root, usageFolder(root))) problems.push("the folder of the usage files leads through a link");
   // On Windows the two name a home together; elsewhere neither is set.
   const { HOMEDRIVE, HOMEPATH } = launch.env;
   if (!ask && (HOMEDRIVE !== undefined || HOMEPATH !== undefined) && `${HOMEDRIVE ?? ""}${HOMEPATH ?? ""}` !== home)

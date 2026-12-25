@@ -549,12 +549,11 @@ test("FIX-268: a Copilot turn takes its usage from its result record, and one th
   const once = { ...TASK, user: {} };
   const told = await play("copilot", { task: once, turns: [[checkpoint, said, done]] });
   assert.deepEqual([told.result.metrics.cost.premiumRequests, told.result.metrics.cost.credits], [0.25, 2.5]);
-  assert.ok(!told.events.some((event) => event.why !== undefined));
+  // These turns write no usage file (FIX-310), and the log says so beside what the stream told.
+  const whys = ({ events }) => events.filter((event) => event.why !== undefined).map(({ type, why }) => [type, why]);
+  assert.deepEqual(whys(told), [["usage", "its usage file is missing"]]);
   const untold = await play("copilot", { task: once, turns: [[checkpoint, said]] });
-  assert.deepEqual(
-    untold.events.filter((event) => event.why !== undefined).map(({ type, why }) => [type, why]),
-    [["usage", "the turn ended without its result record"]],
-  );
+  assert.deepEqual(whys(untold), [["usage", "the turn ended without its result record; its usage file is missing"]]);
   const { premiumRequests, credits, toolCalls } = untold.result.metrics.cost;
   assert.deepEqual([premiumRequests, credits, toolCalls], [null, null, 0], "the rest of the turn is told");
   const silent = await play("copilot", { task: once, turns: [[]] });
@@ -568,10 +567,7 @@ test("FIX-268: a Copilot turn takes its usage from its result record, and one th
   });
   assert.deepEqual([resumed.result.metrics.cost.premiumRequests, resumed.result.metrics.cost.credits], [0.5, null]);
   const empty = await play("copilot", { task: once, turns: [[checkpoint, said, { ...done, usage: {} }]] });
-  assert.deepEqual(
-    empty.events.filter((event) => event.why !== undefined).map(({ why }) => why),
-    ["its result record carries no premium requests"],
-  );
+  assert.deepEqual(whys(empty), [["usage", "its result record carries no premium requests; its usage file is missing"]]);
   // A report per call is the turn's usage: no `why` for the result record it lacks.
   const full = { inputTokens: 100, cacheReadTokens: 60, cacheWriteTokens: 10, outputTokens: 7, copilotUsage: { totalNanoAiu: 5e8 } };
   const perCall = await play("copilot", { task: once, turns: [[{ type: "assistant.usage", data: full }, said]] });
@@ -628,7 +624,8 @@ const unreadIn = (events) => events.filter(({ type }) => type === "unread").map(
 
 test("FIX-311: a recorded `-p` stream of Copilot CLI 1.0.116 and of 1.0.121 passes every check that its events support, with its cost", async () => {
   const uses = { "1.0.116": [], "1.0.121": ["grep", "edit", "shell", "grep"] };
-  const cost = { "1.0.116": [0.25, 0, 0, 1], "1.0.121": [1, 4.24542, 4, 4] };
+  // The checkpoint of 1.0.116 says 0 credits, and the usage file of the same run that they are unavailable (FIX-310).
+  const cost = { "1.0.116": [0.25, null, 0, 1], "1.0.121": [1, 4.24542, 4, 4] };
   for (const version of ["1.0.116", "1.0.121"]) {
     const tools = [...new Set(uses[version])].map((name) => ({ id: name, kind: "tools", match: { name }, min: 1 }));
     const run = await graded(recorded(version), [...STREAM_CHECKS, ...tools]);

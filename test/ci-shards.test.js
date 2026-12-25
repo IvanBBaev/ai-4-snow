@@ -4,15 +4,29 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import "./support/no-child-coverage.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { lineCounts } from "../scripts/coverage-lines.mjs";
-import { COVERAGE_SHARDS, PRELOAD, TEST_ARGS, TEST_SHARDS, parseShard, reportName, shardOf, shareOf, shareProblems, testFiles } from "../scripts/ci-shards.mjs";
+import { calibrate, measured, raise } from "../scripts/coverage-ratchet.mjs";
+import {
+  COVERAGE_SHARDS,
+  PRELOAD,
+  TEST_ARGS,
+  TEST_SHARDS,
+  collectCoverage,
+  parseShard,
+  reportName,
+  shardOf,
+  shareOf,
+  shareProblems,
+  testFiles,
+} from "../scripts/ci-shards.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const SCRIPTS = ["ci-shards", "coverage", "coverage-lines", "coverage-ratchet", "coverage-replay", "review-gate", "test-file-times"];
+const SCRIPTS = ["ci-shards", "coverage", "coverage-join", "coverage-lines", "coverage-ratchet", "coverage-replay", "review-gate", "test-file-times"];
 const FLOOR = process.versions.node.replace(/\.\d+$/, "");
 
 /** A project with these files, the scripts and an empty preload; its floor is no version that runs, unless the files say so. */
@@ -176,16 +190,17 @@ test("the merge fails on a threshold and on a source that no shard loads, as the
   assert.ok(script(cwd, ["scripts/coverage.mjs"]).stderr.endsWith(failure), "one unsharded run says the same");
 });
 
-test("the merge fails when its replay ends with an error, though the report it left meets every threshold", () => {
+test("the merge and a whole run fail when their replay ends with an error, though the report it left meets every threshold", () => {
   const cwd = project(SHARDED);
   const reports = tempDir("ai4snow-reports-");
   for (const { status, stderr } of runShards(cwd, reports)) assert.equal(status, 0, stderr);
   const replay = path.join(cwd, "scripts/coverage-replay.mjs");
   writeFileSync(replay, `${readFileSync(replay, "utf8")}\nthrow new Error("the replay broke off");\n`);
-  const { status, stdout, stderr } = mergeOf(cwd, reports);
-  assert.match(stdout, /ok {3}100\.00 % \(min 80 %\) {2}src\/ overall \(5 files\)/, stdout + stderr);
-  assert.doesNotMatch(stdout + stderr, /coverage gate failed/);
-  assert.equal(status, 1);
+  for (const { status, stdout, stderr } of [mergeOf(cwd, reports), script(cwd, ["scripts/coverage.mjs"])]) {
+    assert.match(stdout, /ok {3}100\.00 % \(min 80 %\) {2}src\/ overall \(5 files\)/, stdout + stderr);
+    assert.doesNotMatch(stdout + stderr, /coverage gate failed/);
+    assert.equal(status, 1);
+  }
 });
 
 test("the merge takes only one whole run: every way a report can be missing, damaged or another's fails, and no threshold is printed", async (t) => {
@@ -278,6 +293,9 @@ test("a coverage shard fails on a failed test, on lost coverage data and on file
     [0, 1, 0],
   );
   assert.match(mergeOf(failing, reports).stderr, /shard 2\/3: its tests did not pass/, "were it to reach the merge");
+  const whole = script(failing, ["scripts/coverage.mjs"]);
+  assert.equal(whole.status, 1, "a whole run of it fails too");
+  assert.doesNotMatch(whole.stderr, /coverage gate failed/, "for the test alone: every threshold is met");
 
   const lost = project({
     ...SHARDED,
@@ -326,6 +344,107 @@ test("the merged report is the one a whole run gives, branches included, which t
   const share = ({ branches: { hit, found } }) => hit / found;
   assert.equal(share(counts(merged)), 1);
   assert.equal(share(joined), 0.5, "each lcov report still holds the branches that its own shard did not take");
+});
+
+test("CHORE-019: code that no process ran is missed in the merge and in a whole run, though each process ran another part around it", () => {
+  // step(1, 1) runs none of the text after `return "both"`, and step(0, 0) none of the first block; Node's own joining drops both
+  // unrun ranges, in every order, and with them lines 6 to 8.
+  const step = `export function step(first, second) {
+  if (first) {
+    if (second) {
+      return "both";
+    }
+    Math.abs(1);
+    Math.abs(2);
+  }
+  Math.abs(3);
+  return "end";
+}
+`;
+  const calls = (...args) => `import { step } from "../build/step.js";\nstep(${args});\n`;
+  const cwd = project({
+    ...SHARDED,
+    "build/step.js": step,
+    "test/a.test.js": calls(1, 1) + SHARDED["test/a.test.js"],
+    "test/b.test.js": calls(0, 0) + SHARDED["test/b.test.js"],
+  });
+  const reports = tempDir("ai4snow-reports-");
+  for (const { status, stderr } of runShards(cwd, reports)) assert.equal(status, 0, stderr);
+  assert.equal(mergeOf(cwd, reports).status, 0);
+  const lcov = () => readFileSync(path.join(cwd, "coverage/lcov.info"), "utf8");
+  const merged = lcov();
+  assert.equal(script(cwd, ["scripts/coverage.mjs"]).status, 0);
+  assert.equal(lcov(), merged, "one unsharded run says the same");
+  // What was judged, not only what was written: Node's own report of the run comes first, and says 100 %.
+  const judged = JSON.parse(readFileSync(path.join(cwd, "coverage/measured.json"), "utf8"));
+  assert.deepEqual(judged.files["src/step.ts"], { lines: 72.72, branches: 66.66 });
+  const { covered, branches } = lineCounts(merged, [], cwd);
+  assert.deepEqual(covered.get("src/step.ts"), { found: 11, hit: 8 });
+  // The module and the function ran, and the one unrun part is a branch.
+  assert.deepEqual(branches.get("src/step.ts"), { found: 3, hit: 2 });
+  const record = merged.split("end_of_record").find((text) => text.includes("step.js"));
+  assert.deepEqual(record.match(/^DA:\d+,0$/gm), ["DA:6,0", "DA:7,0", "DA:8,0"]);
+});
+
+test("CHORE-019: coverage that cannot be read ends the collection and the report, and is never passed over", () => {
+  const cwd = project({});
+  const [raw, dir] = [tempDir("ai4snow-raw-"), tempDir("ai4snow-broken-")];
+  const url = pathToFileURL(path.join(realpathSync(cwd), "build/step.js")).href;
+  const good = JSON.stringify({ result: [{ scriptId: "1", url, functions: [] }] });
+  writeFileSync(path.join(raw, "coverage-1-1-0.json"), good);
+  assert.equal(collectCoverage(raw, dir, { root: realpathSync(cwd) }).processes, 1);
+  writeFileSync(path.join(raw, "coverage-2-1-0.json"), good.slice(0, -5));
+  assert.throws(() => collectCoverage(raw, dir, { root: realpathSync(cwd) }), SyntaxError);
+
+  const file = path.join(dir, "reports.jsonl");
+  const replay = (...files) => script(cwd, ["scripts/coverage-replay.mjs"], { NODE_V8_COVERAGE: dir, COVERAGE_REPORTS: JSON.stringify(files) }).status;
+  writeFileSync(file, `${good}\n`);
+  assert.equal(replay(file), 0);
+  assert.notEqual(replay(file, path.join(dir, "none.jsonl")), 0);
+  writeFileSync(file, `${good}\n${good.slice(0, -5)}\n`);
+  assert.notEqual(replay(file), 0);
+});
+
+test("CHORE-019: the order of the processes' files never raises a record: the report of each order gives --update the same figures", () => {
+  // Of the three calls none runs the inner block. Node's own joining says 100 % in two of the six orders.
+  const step = `export function step(first, second, third) {
+  if (first) {
+    if (second) {
+      return "both";
+    }
+    if (third) {
+      Math.abs(1);
+      Math.abs(2);
+    }
+    Math.abs(3);
+  }
+  return "end";
+}
+`;
+  const cwd = project({ "build/step.js": step });
+  const files = ["1, 1, 0", "0, 0, 0", "1, 0, 0"].map((args, i) => {
+    const [raw, dir] = [tempDir("ai4snow-raw-"), path.join(cwd, `process-${i}`)];
+    writeFileSync(path.join(cwd, "call.mjs"), `import { step } from "./build/step.js";\nstep(${args});\n`);
+    assert.equal(script(cwd, ["call.mjs"], { NODE_V8_COVERAGE: raw }).status, 0);
+    mkdirSync(dir);
+    assert.equal(collectCoverage(raw, dir, { root: realpathSync(cwd) }).processes, 1);
+    return path.join(dir, "v8.jsonl");
+  });
+  const orders = (list) => (list.length < 2 ? [list] : list.flatMap((one, i) => orders(list.toSpliced(i, 1)).map((rest) => [one, ...rest])));
+  const runs = orders(files).map((order) => {
+    const reporter = ["--test-reporter=lcov", "--test-reporter-destination=order.info"];
+    const args = ["--experimental-test-coverage", "--test-coverage-exclude=scripts/**", ...reporter, "--test", "scripts/coverage-replay.mjs"];
+    assert.equal(script(cwd, args, { COVERAGE_REPORTS: JSON.stringify(order) }).status, 0);
+    return measured(lineCounts(readFileSync(path.join(cwd, "order.info"), "utf8"), [], cwd), { date: "2026-12-25" });
+  });
+  assert.equal(runs.length, 6);
+  const floors = calibrate(runs[0]);
+  assert.deepEqual(floors.files, { "src/step.ts": { lines: 76.92, branches: 66.66 } });
+  for (const run of runs)
+    assert.deepEqual(
+      raise(floors, run, () => true),
+      floors,
+    );
 });
 
 // The ratchet holds on Linux only; elsewhere the scripts are told that they run there.

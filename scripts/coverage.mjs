@@ -5,6 +5,8 @@
 // below a threshold, or when a source file is loaded by no test (Node only sees loaded modules).
 // On the floor leg the ratchet holds too: 95 % lines, 85 % branches and the records per file (B-130, scripts/coverage-ratchet.mjs).
 // The analyzer's bundle is not counted, as its modules are (FIX-160, scripts/coverage-lines.mjs).
+// Node writes the report from the coverage of every process, joined first into that of one (CHORE-019, scripts/coverage-join.mjs):
+// its own joining gives other figures for the same code when the files are listed in another order.
 // A run that left no coverage data fails as that, not as a threshold (CHORE-008): no data is never coverage that passed.
 // It also prints the slowest test files (FIX-209), which do not fail it.
 // Spawned without a shell, so the glob and the reporter paths need no quoting on any OS.
@@ -20,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import os from "node:os";
 import path from "node:path";
 import {
+  COVERAGE,
   COVERAGE_SHARDS,
   PRELOAD,
   ShardError,
@@ -48,10 +51,13 @@ const built = readdirSync("build", { recursive: true })
   .map((name) => `build/${String(name).split(path.sep).join("/")}`)
   .filter((name) => name.endsWith(".js"));
 
-/** Runs Node's test runner under coverage: the lcov report and the runner's exit code. */
-function runNode(args, env = {}) {
+function emptyFolder() {
   rmSync("coverage", { recursive: true, force: true });
   mkdirSync("coverage");
+}
+
+/** Runs Node's test runner under coverage: the lcov report and the runner's exit code. */
+function runNode(args, env = {}) {
   const excludes = ["test/**", "eval/**", "scripts/**", "vendor/**"].map((glob) => `--test-coverage-exclude=${glob}`);
   const reporters = ["--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=lcov", `--test-reporter-destination=${LCOV}`];
   const run = spawnSync(process.execPath, [...PRELOAD, "--experimental-test-coverage", ...excludes, ...reporters, ...args], {
@@ -64,12 +70,16 @@ function runNode(args, env = {}) {
 
 /** Runs the tests, or one shard of them. */
 function runTests(shard, env) {
+  emptyFolder();
   const times = ["--test-reporter=./scripts/test-file-times.mjs", `--test-reporter-destination=${TIMES}`];
   // Before the glob: Node takes what comes after it for more files, and would run them all.
   const run = runNode([...times, ...(shard ? [`--test-shard=${shard.index}/${shard.total}`] : []), ...TEST_ARGS], env);
   printTimes();
   return run;
 }
+
+/** Node's report of the coverage in `files` (collectCoverage), whatever their order and that of the processes in them. */
+const report = (files) => runNode(["--test", "scripts/coverage-replay.mjs"], { COVERAGE_REPORTS: JSON.stringify(files) });
 
 /** The time of each test file that the reporter wrote, slowest first; none when it wrote nothing readable. It decides nothing. */
 function fileTimes() {
@@ -91,9 +101,9 @@ function printTimes() {
 
 /** The counts of a report, or null, with the reason printed, when it has none. */
 function measure(lcov) {
-  const report = lineCounts(lcov, built);
+  const counts = lineCounts(lcov, built);
   // The bundle's lines are not in the total, so a report that holds only them is missing data too.
-  if (report.total.found > 0) return report;
+  if (counts.total.found > 0) return counts;
   console.error(
     `\ncoverage gate failed: the coverage data is missing. ${LCOV} has no line of a compiled source, so no threshold was checked.\n` +
       '  Node\'s own reason, if it gave one, is above ("Could not report code coverage"). What to do: CONTRIBUTING.md, "Missing coverage data".',
@@ -123,16 +133,24 @@ function judge({ covered, total, unloaded }) {
 
 /** Judges `lcov` and returns the exit code; `status` is the tests' own. */
 function gate(lcov, status) {
-  const report = measure(lcov);
-  if (!report) return status || 1;
-  const failures = [...judge(report), ...ratchet(report, { passed: status === 0 })];
+  const counts = measure(lcov);
+  if (!counts) return status || 1;
+  const failures = [...judge(counts), ...ratchet(counts, { passed: status === 0 })];
   if (failures.length > 0) console.error(`coverage gate failed:\n  ${failures.join("\n  ")}`);
   return status || (failures.length > 0 ? 1 : 0);
 }
 
 function wholeRun() {
-  const { lcov, status } = runTests();
-  return gate(lcov, status);
+  const raw = mkdtempSync(path.join(os.tmpdir(), "ai4snow-v8-"));
+  try {
+    const tests = runTests(undefined, { NODE_V8_COVERAGE: raw });
+    if (!measure(tests.lcov)) return tests.status || 1;
+    collectCoverage(raw, raw);
+    const { lcov, status } = report([path.join(raw, COVERAGE)]);
+    return gate(lcov, tests.status || status);
+  } finally {
+    rmSync(raw, { recursive: true, force: true });
+  }
 }
 
 function shardRun() {
@@ -171,7 +189,8 @@ function merge(folder) {
     return 1;
   }
   console.log(`the reports of ${COVERAGE_SHARDS} shards: each of the ${files.length} test files ran in exactly one`);
-  const { lcov, status } = runNode(["--test", "scripts/coverage-replay.mjs"], { COVERAGE_REPORTS: JSON.stringify(reports) });
+  emptyFolder();
+  const { lcov, status } = report(reports);
   return gate(lcov, status);
 }
 

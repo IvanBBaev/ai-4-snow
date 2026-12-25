@@ -27493,6 +27493,36 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
   shorter than before, or the shards are two; the pins check each new limit, and that a whole leg keeps its own.
 - **Tests to add:** none beyond the changed pins.
 
+### CHORE-019 — The coverage gate gives the same figures for the same code: a line or a branch is covered when any process ran it
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** CHORE-016 · **Effort:** S · **Review:** contract · **Stability:** stable ·
+  **Needs owner / live instance:** no (the lead decided on the records of step 4, on the
+  owner's instruction of 2026-12-24; the owner may overrule it)
+- **Sources:** OD-38 (C16), the ratchet of B-130; CHORE-016's Outcome, "A limit that was there before". On 2026-12-25 four gates of
+  one stack of branches, with the same content of both files, gave `src/analyzer/index.ts` 95.89 % of its branches on c71e43d1 and
+  passed it on 2f6878ba, a2255599 and 20112b79, and `src/knowledge/row-index.ts` 94.42 % and 75.24 % on the last two and passed it on
+  the first two. Node 22.13.0 joins the coverage of the tests' processes in the order in which the file system lists their files.
+- **Files:** `scripts/coverage-join.mjs` (new), `scripts/coverage-replay.mjs`, `scripts/coverage.mjs`, `scripts/coverage-lines.mjs`
+  (a comment), `docs/review-records/review-paths.txt`, `test/coverage-join.test.js` (new), `test/ci-shards.test.js`,
+  `test/coverage.test.js`, `test/review-gate.test.js`, CONTRIBUTING.md; `scripts/coverage-floors.json`, `test/cli/perf-allow.test.js`,
+  `test/cli/one-build.test.js` (step 4).
+- **What to do:**
+  1. Find in Node's source why the order matters, and show it with a few coverage files read in several orders.
+  2. The coverage of all processes is joined into that of one before Node reads it, for a whole run and for the merge of the shards
+     alike; a shard judges nothing and stays as it is. Node still writes the report, and the thresholds and the ratchet read it.
+  3. A line or a branch is covered when any process ran it, and is not when none did.
+  4. The records in `scripts/coverage-floors.json` are corrected, as they were measured with a report that is too high in every order; the
+     ratchet's allowances and the thresholds stay. The trees that the records were measured on run once more with the join. A file that has
+     lost no coverage since then gets its right present figure; one that has gets the right figure of the older tree, so that the ratchet
+     still sees the loss. Records are Linux figures.
+- **Acceptance criteria:**
+  1. The report is the same, byte for byte, in every order of the processes and of the shards' reports, and a whole run's equals the merge's.
+  2. Code that no process ran is missed, also where the unrun ranges of two processes overlap.
+  3. No record goes down but by step 4's method; the Outcome lists each old and new value and the files that lost coverage.
+  4. The records agree with the `coverage-measured` line of a `coverage-merge` job on Linux.
+- **Tests to add:** the join in every order of a few processes; the merge and a whole run on code that no process ran, which Node's own
+  joining reports as covered; that no order raises a record.
+
 ---
 
 ## Coverage: finding → backlog item / owner decision

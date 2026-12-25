@@ -230,6 +230,9 @@ it. The test runner's own `--test-shard` deals the test files out, so a new file
 - A shard leaves the V8 coverage of each of its processes, and Node makes one report of them all in the merge, as after one
   run: a line or a branch that any shard ran is hit. The lcov reports of the shards could not be joined, since Node
   numbers the branches of each on their own.
+- In the merge and in a whole run `scripts/coverage-join.mjs` first joins the coverage of all processes into that of one (CHORE-019).
+  Node's own joining gives other figures when the files are listed in another order, and counts code as covered that no
+  process ran. So the report that Node prints after the tests, before the joined one, is not the one the gate judges.
 - No shard judges a threshold. In CI the merge fails off the floor leg, where the ratchet would check nothing.
 - "Re-run failed jobs" runs a failed shard alone and then the merge: the other reports are of the same run, so of the
   same commit. A day later they are gone, and the merge fails until every job runs again.

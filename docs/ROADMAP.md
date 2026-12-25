@@ -1010,6 +1010,7 @@ How the table works:
 | CHORE-016 | The coverage run in three shards and each test leg in two, one job that holds every threshold | CHORE | INFRA | 0.9-preview | 1 | CHORE-014, CHORE-015, FIX-160 | done 424ca38c | [spec](BACKLOG.md#chore-016--the-coverage-run-in-three-shards-and-each-test-leg-in-two-one-job-that-holds-every-threshold) |
 | CHORE-017 | The cold-start budgets scale by a runner's speed up to three times | CHORE | INFRA | 0.9-preview | 1 | FIX-138 | done 4e4cddae | [spec](BACKLOG.md#chore-017--the-cold-start-budgets-scale-by-a-runners-speed-up-to-three-times) |
 | CHORE-018 | The gate's time in shards is measured over 20 runs, and the split jobs' limits come down | CHORE | INFRA | 0.9-preview | 2 | CHORE-016 | todo | [spec](BACKLOG.md#chore-018--the-gates-time-in-shards-is-measured-over-20-runs-and-the-split-jobs-limits-come-down) |
+| CHORE-019 | The coverage gate gives the same figures for the same code: a line or a branch is covered when any process ran it | CHORE | INFRA | 0.9-preview | 1 | CHORE-016 | todo | [spec](BACKLOG.md#chore-019--the-coverage-gate-gives-the-same-figures-for-the-same-code-a-line-or-a-branch-is-covered-when-any-process-ran-it) |
 <!-- backlog:table:end -->
 
 ---

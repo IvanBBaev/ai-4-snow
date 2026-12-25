@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveOnce, unreadKnowledge } from "../../build/flags/build.js";
@@ -290,6 +290,26 @@ test(
     assert.deepEqual(codeOf((await judge(ctx, insertOf(ORDER_TABLE), ...REASON)).json), []);
   },
 );
+
+test("a stored row index is taken only while it is newer than its TSV and of its size (CHORE-019)", () => {
+  const ctx = setup();
+  const dir = ctx.dir(ctx.build);
+  const text = readFileSync(fieldsFile(ctx), "utf8");
+  // The times are set, so that which check refuses the index is not a matter of how fast the files were written.
+  const opened = (tsv, tsvSeconds) => {
+    RowIndex.open(dir, "fields");
+    writeFileSync(fieldsFile(ctx), tsv);
+    utimesSync(fieldsFile(ctx), tsvSeconds, tsvSeconds);
+    utimesSync(path.join(dir, "fields.idx.json"), 2000, 2000);
+    return RowIndex.open(dir, "fields", false);
+  };
+  const stored = opened(text, 1000);
+  assert.equal(stored.rebuilt, false);
+  assert.equal(opened(text, 3000).rebuilt, true, "the TSV is newer");
+  const longer = opened(`${text}${text.split("\n").at(-2)}\n`, 1000);
+  assert.equal(longer.rebuilt, true, "the TSV has another size");
+  assert.equal(longer.size, stored.size + 1);
+});
 
 test("RowIndex refuses a TSV that is no regular file, also one put there after it was opened (FIX-255)", { skip: process.platform === "win32" }, () => {
   const ctx = setup();

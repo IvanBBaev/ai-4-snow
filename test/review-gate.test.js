@@ -740,6 +740,7 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     "src/horizon-defaults.json",
     "test/golden/instance.js",
     "scripts/coverage-floors.json",
+    "scripts/coverage-join.mjs",
     "scripts/coverage-replay.mjs",
   ];
   for (const file of security) assert.equal(classOf(file), "security", file);

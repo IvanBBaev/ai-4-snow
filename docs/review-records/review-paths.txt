@@ -111,7 +111,7 @@ src/knowledge/incremental.ts                                           contract
 test/golden/**                                                         contract
 skills/**                                                              contract
 scripts/coverage-floors.json                                           contract
-scripts/coverage{.mjs,-lines.mjs,-ratchet.mjs,-replay.mjs}             contract
+scripts/coverage{.mjs,-join.mjs,-lines.mjs,-ratchet.mjs,-replay.mjs}   contract
 # Every generator of a posted script: the wrapper (src/protocol.ts) and discover's scripts
 # (src/knowledge/extract.ts) are above; the read of a run's rollback handles, with the
 # retention it assumes for a property the instance does not set (B-028), and the prelude's slots (B-279)

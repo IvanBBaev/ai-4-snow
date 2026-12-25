@@ -98,5 +98,5 @@ function watch() {
   });
 }
 
-// The runner itself has no such variable yet when this loads; `npm test` never has.
+// Under scripts/coverage.mjs the runner has the variable too, and is watched like any other; `npm test` never has it.
 if (process.env[VARIABLE] !== undefined) watch();

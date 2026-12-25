@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { judgeScript } from "../../build/analyzer/verdict.js";
 import { readHistory } from "../../build/history.js";
 import { dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
@@ -158,6 +159,15 @@ test("SN_PERF_ALLOW: a filter on a field a person named as indexed on that table
       assert.equal(scanned(dry.json), scan, `dry run ${label}`);
     }
   }
+});
+
+// The CLI loads the analyzer's bundle; its modules, whose coverage counts, are judged with the option here (CHORE-019).
+test("the analyzer's own modules take a named field as indexed on its table alone, and an empty list names none", () => {
+  const scans = (perfAllow) =>
+    judgeScript(SCAN, { flags: { allow: [] }, context: { protected: false }, all: true, ...(perfAllow ? { perfAllow } : {}) }).findings.some(
+      (finding) => finding.rule === "PERF-HOT-TABLE-SCAN",
+    );
+  assert.deepEqual([undefined, [], ["task:u_ext_ref"], ["sys_attachment:u_ext_ref"]].map(scans), [true, true, true, false]);
 });
 
 test("SN_PERF_ALLOW clears the scan alone: a read with no limit is judged as without it", async () => {

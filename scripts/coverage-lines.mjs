@@ -11,8 +11,8 @@ const toSource = (file) => file.replace(/^build\//, "src/").replace(/\.js$/, ".t
  * Per source file of `built` its found and hit lines, their total, and the built files that no test loads, the bundle
  * among them; `branches` and `branchTotal` count the report's branches (B-130) the same way.
  *
- * One file can have several records: Node writes one for each URL, and a test that imports `history.js?process=2` to get
- * a fresh module adds one. A line counts as hit when any record hit it. Branches have no identity across records (Node
+ * One file can have several records, as when Node reports on `history.js?process=2`, which a test imports to get a fresh module;
+ * the gate's own report has one for each file (CHORE-019). A line counts as hit when any record hit it. Branches have no identity across records (Node
  * numbers them per record, and V8 lists a function's branches only once it ran), so the record that ran the
  * most of them stands for the file, and of two that ran equally many the one that lists more.
  */

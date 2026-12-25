@@ -35,24 +35,31 @@ function gate({ unused = {}, blank, removed = false, extra = "", floor = false }
     const floors = { node: process.versions.node, date: "2026-12-24", files: { "src/other.ts": { lines: 100, branches: 100 } } };
     writeFileSync(path.join(cwd, "scripts/coverage-floors.json"), JSON.stringify(floors));
   }
-  for (const file of ["coverage.mjs", "ci-shards.mjs", "coverage-lines.mjs", "coverage-ratchet.mjs", "review-gate.mjs", "test-file-times.mjs"])
-    cpSync(path.join(root, "scripts", file), path.join(cwd, "scripts", file));
+  for (const file of ["ci-shards", "coverage", "coverage-join", "coverage-lines", "coverage-ratchet", "coverage-replay", "review-gate", "test-file-times"])
+    cpSync(path.join(root, "scripts", `${file}.mjs`), path.join(cwd, "scripts", `${file}.mjs`));
   writeFileSync(path.join(cwd, "test/support/no-network.mjs"), "");
   if (blank || removed) {
-    // The runner's own process loads this reporter, so its exit is after the report is written; a test may run before the file exists.
+    // Loaded into the gate's own process: each report of Node's is damaged before the gate reads it, the one of the tests' run and
+    // the one of the joined coverage (CHORE-019).
     const lose = removed
-      ? 'rmSync("coverage/lcov.info");'
-      : `const records = readFileSync("coverage/lcov.info", "utf8").split("end_of_record");
-  writeFileSync("coverage/lcov.info", records.map((r) => (/\\b(?:${blank.join("|")})\\.js$/m.test(r) ? r.replace(/^DA:.*\\n/gm, "") : r)).join("end_of_record"));`;
+      ? "rmSync(LCOV);"
+      : `const records = readFileSync(LCOV, "utf8").split("end_of_record");
+  writeFileSync(LCOV, records.map((r) => (/\\b(?:${blank.join("|")})\\.js$/m.test(r) ? r.replace(/^DA:.*\\n/gm, "") : r)).join("end_of_record"));`;
     writeFileSync(
-      path.join(cwd, "scripts/test-file-times.mjs"),
-      `import { readFileSync, rmSync, writeFileSync } from "node:fs";
-process.on("exit", () => {
-  ${lose}
-});
-export default async function* (source) {
-  for await (const _ of source);
-}
+      path.join(cwd, "scripts/lose.mjs"),
+      `import childProcess from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const LCOV = "coverage/lcov.info";
+const { spawnSync } = childProcess;
+childProcess.spawnSync = (command, args, options) => {
+  const run = spawnSync(command, args, options);
+  if (args.includes("--experimental-test-coverage")) {
+    ${lose}
+  }
+  return run;
+};
+syncBuiltinESMExports();
 `,
     );
   }
@@ -74,7 +81,8 @@ test("all", () => {
   // A run of its own, not a part of the test run and the coverage around it. NODE_V8_COVERAGE must be gone from this process
   // (no-child-coverage.mjs): Node hands it on even to an explicit environment, and the damaged file would then reach the outer run.
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/coverage.mjs"], { cwd, env: { ...env, CI: floor ? "true" : "" }, encoding: "utf8" });
+  const args = [...(blank || removed ? ["--import", "./scripts/lose.mjs"] : []), "scripts/coverage.mjs"];
+  const { status, stdout, stderr } = spawnSync(process.execPath, args, { cwd, env: { ...env, CI: floor ? "true" : "" }, encoding: "utf8" });
   return { status, stdout, stderr };
 }
 

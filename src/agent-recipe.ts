@@ -264,7 +264,7 @@ function copilotVscode(): Recipe {
 }
 
 function copilotCli(): Recipe {
-  const allow = ["ai-4-snow kb:*", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow guide glide", "ai-4-snow scratch"];
+  const allow = ["ai-4-snow kb:*", "ai-4-snow instances", "ai-4-snow guide", "ai-4-snow guide:*", "ai-4-snow scratch"];
   const deny = [...DENY, ...PERSON].map((command) => `ai-4-snow ${command}:*`);
   const flags = [...allow.map((rule) => `--allow-tool "shell(${rule})"`), ...deny.map((rule) => `--deny-tool "shell(${rule})"`)];
   const snippet = `copilot ${flags.join(" ")}\n`;

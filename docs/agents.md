@@ -677,7 +677,7 @@ The deny rules for the folders use the default locations (`~/.config/ai-4-snow` 
   for that session:
 
 ```sh
-copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide glide)" --allow-tool "shell(ai-4-snow scratch)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow class:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
+copilot --allow-tool "shell(ai-4-snow kb:*)" --allow-tool "shell(ai-4-snow instances)" --allow-tool "shell(ai-4-snow guide)" --allow-tool "shell(ai-4-snow guide:*)" --allow-tool "shell(ai-4-snow scratch)" --deny-tool "shell(ai-4-snow add:*)" --deny-tool "shell(ai-4-snow use:*)" --deny-tool "shell(ai-4-snow class:*)" --deny-tool "shell(ai-4-snow story frame:*)" --deny-tool "shell(ai-4-snow story approve:*)" --deny-tool "shell(ai-4-snow approval-key:*)"
 ```
 
 - **Limits:**

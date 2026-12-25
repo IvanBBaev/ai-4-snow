@@ -282,7 +282,7 @@ const DECISIONS = [
   ["ai-4-snow kb", "aaasaas"],
   ['ai-4-snow kb find "work order" -i dev', "aaasaaa"],
   ["ai-4-snow guide glide", "aaasaaa"],
-  ["ai-4-snow guide flow", "aassaaa"],
+  ["ai-4-snow guide flow", "aaasaaa"],
   ["ai-4-snow instances --pretty", "aassaaa"],
   ["ai-4-snow check .ai4snow/q.js -i dev", "aassssa"],
   ["ai-4-snow check .ai4snow/../.env", "sssssss"],
@@ -316,6 +316,23 @@ test("recipeDecision answers what each agent's snippet says, read in the agent's
     for (const line of lines.filter((l) => l.startsWith("ai-4-snow"))) {
       const expected = model?.denies(line) ? "deny" : model?.approves(line) ? "approve" : "ask";
       assert.equal(recipeDecision(agent, words(line).slice(1)), expected, `${agent}: ${line}`);
+    }
+  }
+});
+
+test("every recipe approves guide <topic> for each topic guide lists, and Copilot CLI's snippet names none (FIX-083)", async () => {
+  const unknown = await runCli(["guide", "no-such-topic"]);
+  assert.equal(unknown.exit, 64, "guide prints its listed topics only");
+  const topics = /guide \[(.+)\]/.exec(unknown.json.hint)[1].split("|");
+  for (const topic of ["glide", "story"]) assert.ok(topics.includes(topic), topic);
+  for (const agent of AGENTS) {
+    const { json } = await runCli(["agent", "recipe", agent]);
+    if (json.status === "unsupported") continue;
+    const model = recipeModel(agent, json.snippet);
+    for (const topic of topics) {
+      assert.ok(model.approves(`ai-4-snow guide ${topic}`), `${agent}: ${topic}`);
+      assert.equal(recipeDecision(agent, ["guide", topic]), "approve", `${agent}: ${topic}`);
+      if (agent === "copilot-cli") assert.doesNotMatch(json.snippet, new RegExp(`guide ${topic}\\b`));
     }
   }
 });

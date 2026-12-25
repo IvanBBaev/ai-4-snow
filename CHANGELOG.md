@@ -16,6 +16,7 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   names its table, `--allow RULE` for one that names none. A script that writes two security tables needs two approvals,
   and `next` prints each flag. A comma-separated list, a space, another letter case, an empty value and a repeated
   approval exit 64. A bare rule no longer unlocks a finding on a known table (`META-UNUSED-ALLOW`) (B-260).
+- Copilot CLI's recipe approves every `guide` topic, so `guide story` no longer asks there (FIX-083).
 - On a protected instance `--force` and a suppression comment no longer lower the PERF findings that block there
   (`META-SUPPRESS-IGNORED`): they resolve as `approve`, and only the person's `--allow <RULE>:<table>` in the command
   that confirms the run unlocks one rule on one table. `SN_PERF_ALLOW=<table>:<field>` in a profile names custom fields

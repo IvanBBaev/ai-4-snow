@@ -1,7 +1,7 @@
 ---
 id: CHORE-017
 title: The cold-start budgets scale by a runner's speed up to three times
-status: todo
+status: done 4e4cddae
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview

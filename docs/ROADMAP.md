@@ -1007,7 +1007,7 @@ How the table works:
 | CHORE-014 | The `check` job and the nightly's Linux legs get 50 minutes | CHORE | INFRA | 0.9-internal | 1 | — | done 665e2a56 | [spec](BACKLOG.md#chore-014--the-check-job-and-the-nightlys-linux-legs-get-50-minutes) |
 | CHORE-015 | An unfinished coverage file of a stopped child no longer drops the whole coverage report | CHORE | INFRA | 0.9-preview | 1 | — | todo | [spec](BACKLOG.md#chore-015--an-unfinished-coverage-file-of-a-stopped-child-no-longer-drops-the-whole-coverage-report) |
 | CHORE-016 | The coverage run in three shards and each test leg in two, one job that holds every threshold | CHORE | INFRA | 0.9-preview | 1 | CHORE-014, CHORE-015, FIX-160 | todo | [spec](BACKLOG.md#chore-016--the-coverage-run-in-three-shards-and-each-test-leg-in-two-one-job-that-holds-every-threshold) |
-| CHORE-017 | The cold-start budgets scale by a runner's speed up to three times | CHORE | INFRA | 0.9-preview | 1 | FIX-138 | todo | [spec](BACKLOG.md#chore-017--the-cold-start-budgets-scale-by-a-runners-speed-up-to-three-times) |
+| CHORE-017 | The cold-start budgets scale by a runner's speed up to three times | CHORE | INFRA | 0.9-preview | 1 | FIX-138 | done 4e4cddae | [spec](BACKLOG.md#chore-017--the-cold-start-budgets-scale-by-a-runners-speed-up-to-three-times) |
 <!-- backlog:table:end -->
 
 ---

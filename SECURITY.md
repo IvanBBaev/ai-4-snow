@@ -3130,12 +3130,13 @@ protected profile (R-24):
   files outside `.ai4snow/` (OD-37). R-09 (OD-55): "An auto-approved command makes no requests.
   It writes only into `.ai4snow/`, into the CLI's own bounded derived caches in its data folder
   (registered and deleted by `forget`; at most 64 MB a build, oldest first; provisional) and
-  into a story's stop state, which can only stop." `forget` and `story stop` do not exist yet. A
-  test runs each approved command with fetch and every HTTP(S), TCP and TLS connection trapped
-  (B-316) and compares the home, config, data and working folders before and after (B-442). What
-  they print still goes to the model's provider, as everything
-  the agent reads does: the knowledge `discover` kept counts as approved for that export, by the
-  profile's data class and its authorisation record (OD-37). The recipes per harness are in
+  into a story's stop state, which can only stop." The row indexes of a build are not counted in the
+  64 MB. On Windows, reading a file's access list creates a folder in the user's temp folder and
+  removes it again. `forget` and `story stop` do not exist yet. A test runs each approved command
+  with fetch and every HTTP(S), TCP and TLS connection trapped (B-316) and compares the home,
+  config, data, working and temp folders before and after (B-442). What they print still goes to
+  the model's provider, as everything the agent reads does: the knowledge `discover` kept counts as
+  approved for that export, by the profile's data class and its authorisation record (OD-37). The recipes per harness are in
   [docs/agents.md](docs/agents.md) and printed by `ai-4-snow agent recipe <agent>`.
 - A recipe's deny of the person's three commands matches the command line as the agent writes
   it, so the CLI refuses them itself (exit 64, nothing sent; FIX-085) in two forms that reach the

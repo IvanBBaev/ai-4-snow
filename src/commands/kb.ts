@@ -4,7 +4,16 @@ import { ConfigError, EXIT, KnowledgeError, UsageError } from "../errors.js";
 import { stripAnsi, type KbRef } from "../output.js";
 import { identityHint, kbFullEveryDays, kbMaxAgeWarning, knowledgeAgeDays, nextFullReadAt, staleAdvice, type Staleness } from "../knowledge/identity.js";
 import { readConfirmed, withConfirmed } from "../knowledge/lineage.js";
-import { domainScopeOf, knowledgeDir, metaHint, readCurrent, readIdentity, type KnowledgeMeta, type Snapshot } from "../knowledge/store.js";
+import {
+  domainScopeOf,
+  knowledgeDir,
+  metaHint,
+  readCurrent,
+  readIdentity,
+  type CurrentKnowledge,
+  type KnowledgeMeta,
+  type Snapshot,
+} from "../knowledge/store.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "../knowledge/grep.js";
 import { find } from "../knowledge/find.js";
 import { closeKnowledge, openKnowledge } from "../knowledge/index-db.js";
@@ -95,17 +104,50 @@ function tagLine(ctx: Context, name: string, host: string, source: string, build
 const KB_NO_LOOKUP: readonly string[] = ["status", "path", "pages"];
 
 export const handler: Handler = (ctx) => {
-  const [sub = "", arg] = ctx.args;
-  const usage = `usage: ${KB_USAGE}`;
   // Only a listed subcommand runs (B-316), before anything is read.
-  if (!KB_SUBCOMMANDS.includes(sub)) throw new UsageError(usage);
+  if (!KB_SUBCOMMANDS.includes(ctx.args[0] ?? "")) throw new UsageError(`usage: ${KB_USAGE}`);
   const name = resolveInstanceName(ctx.values.instance, ctx.deps.env);
   const source = instanceSource(ctx);
   // The profile, not just the name: knowledge must belong to the host it points to (KNW-03).
   const host = profileHost(name, ctx.deps.env);
   // An old layout is read where it is: moving it is not a cache write, and kb may be auto-approved (R-09, B-442).
   // Resolved once, so a discover finishing meanwhile cannot mix two builds in one answer.
-  const known = readCurrent(name, ctx.home, { migrate: false });
+  const read = (): CurrentKnowledge | undefined => readCurrent(name, ctx.home, { migrate: false });
+  const known = read();
+  if (known?.build.id !== LEGACY) return answer(ctx, { name, source, host, known });
+  // Another command may move the old layout into a build and delete its files while they are read (migrateFlat). It
+  // publishes the build first, so an answer, or a "not found", counts only while the old layout is still the current one.
+  let text = "";
+  let outcome: () => number;
+  try {
+    const exit = answer({ ...ctx, io: { ...ctx.io, stdout: { write: (chunk) => (text += chunk) } } }, { name, source, host, known });
+    outcome = () => exit;
+  } catch (error) {
+    outcome = () => {
+      throw error;
+    };
+  }
+  const now = read();
+  if (now && now.build.id !== LEGACY) return answer(ctx, { name, source, host, known: now });
+  if (text) write(ctx.io.stdout, text);
+  return outcome();
+};
+
+/** The id of a snapshot of the old flat layout (Snapshot). */
+const LEGACY = "legacy";
+
+interface Reading {
+  name: string;
+  source: "flag" | "env" | "default";
+  host: string;
+  /** The build to answer from, with its meta; undefined when there is none. */
+  known: CurrentKnowledge | undefined;
+}
+
+/** Answers a listed subcommand from one build. */
+function answer(ctx: Context, { name, source, host, known }: Reading): number {
+  const [sub = "", arg] = ctx.args;
+  const usage = `usage: ${KB_USAGE}`;
   const build = known?.build;
   const meta = known?.meta;
   if (meta && sameHost(meta.host) !== host) {
@@ -195,7 +237,7 @@ export const handler: Handler = (ctx) => {
     return EXIT.ok;
   }
   if (sub === "pages") {
-    if (build.id === "legacy")
+    if (build.id === LEGACY)
       throw new KnowledgeError(`the knowledge of "${name}" is in the layout of an older version, which keeps no pages`, `ai-4-snow discover -i ${name}`);
     const set = ctx.values.all ? "all" : "core";
     const built = buildCoreSet(pageSource, meta, set);
@@ -250,8 +292,8 @@ export const handler: Handler = (ctx) => {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new UsageError("--limit must be a whole number from 1 to 100");
     const kind = ctx.values.kind ?? "any";
     if (kind !== "table" && kind !== "field" && kind !== "any") throw new UsageError("--kind must be table, field or any");
-    const answer = withKnowledge(name, ctx.home, build, (kb) => find(kb, arg, { limit, kind }, name));
-    write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(answer))}`);
+    const hits = withKnowledge(name, ctx.home, build, (kb) => find(kb, arg, { limit, kind }, name));
+    write(ctx.io.stdout, `${tag()}${markdownBlock(stripAnsi(hits))}`);
     return EXIT.ok;
   }
   if (sub === "field") {
@@ -341,4 +383,4 @@ export const handler: Handler = (ctx) => {
   }
   write(ctx.io.stdout, `${tagLine(ctx, name, host, source, build, meta, stale)}${markdownBlock(stripAnsi(search(loadKnowledge(name, ctx.home, build), arg)))}`);
   return EXIT.ok;
-};
+}

@@ -48,7 +48,7 @@ function currentKnowledgeCheck(name: string, host: string | undefined, home: str
     // Read where it is, never converted (R-09, FIX-023): an old flat layout, also one a failed
     // conversion left without a complete build (an empty builds/), resolves to "legacy".
     const current = readCurrent(name, home, { migrate: false });
-    if (current?.build.id === "legacy") return warn("knowledge", "knowledge in the old flat layout", `ai-4-snow kb status -i ${name} converts it`, at);
+    if (current?.build.id === "legacy") return warn("knowledge", "knowledge in the old flat layout", `ai-4-snow discover -i ${name} converts it`, at);
     const root = knowledgeDir(name, home);
     const build = current?.build;
     const meta = current?.meta;

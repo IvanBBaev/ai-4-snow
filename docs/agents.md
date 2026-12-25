@@ -51,6 +51,9 @@ everything that reaches an instance, changes local setup or carries a write flag
 > own bounded derived caches in its data folder (registered and deleted by `forget`; at most 64
 > MB a build, oldest first; provisional) and into a story's stop state, which can only stop."
 
+The row indexes of a build are not counted in the 64 MB. On Windows, reading a file's access list
+creates a folder in the user's temp folder and removes it again.
+
 `forget` and `story stop` do not exist yet. An auto-approved command also prints no content of
 files outside `.ai4snow/` (OD-37; the knowledge `discover` kept counts as approved for export).
 `check` of a script in `.ai4snow/` contacts nothing, reads the knowledge without writing a cache,

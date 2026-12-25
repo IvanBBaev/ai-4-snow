@@ -28,8 +28,9 @@
 // A build is written into a staging folder, renamed into builds/, and only then published by
 // replacing current.txt, so readers always see a complete build (no symlinks; Windows-safe).
 // A discover that finds what the current build holds publishes nothing (refreshKnowledgeFrom, B-330).
-// The flat layout of older versions (files directly in <instance>/) moves into a build on
-// first read.
+// The flat layout of older versions (files directly in <instance>/) moves into a build when a
+// command that asks the instance (discover, run) first reads it; kb, check and doctor read it
+// where it is (B-442).
 // TSV with a header row; tabs, newlines and backslashes inside values are escaped. The files
 // are written as a stream from the extracted rows (in memory, or staged by discover), so a
 // large instance never needs its files in memory at once.

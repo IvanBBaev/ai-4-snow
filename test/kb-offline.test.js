@@ -6,11 +6,12 @@
 // - A static test over build/: what each knowledge module but discover.js loads, and the ways a
 //   module it loads could reach the network without importing a network module.
 // - B-442 (R-09): every command, and every kb subcommand, runs in folders of its own; what changed in the home,
-//   config, data and working folders must fit the row's write class, and the class must be one its cases need.
+//   config, data, temp and working folders must fit the row's write class, and the class must be one its cases need.
 // - The gates every discover mode shares, one row per mode.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
@@ -230,14 +231,25 @@ function dropIndexes(env) {
   for (const name of readdirSync(dir)) if (/\.idx\.json$|^index\.db/.test(name)) rmSync(path.join(dir, name));
 }
 
-/** An env whose home, config, data and working folders are empty temp folders of their own, next to each other. */
+/** An env whose home, config, data, working and temp folders are empty folders of their own, next to each other. */
 function sandbox() {
   const base = tempDir("ai4snow-offline-");
-  const roots = Object.fromEntries(["home", "config", "data", "cwd"].map((name) => [name, path.join(base, name)]));
+  const roots = Object.fromEntries(["home", "config", "data", "cwd", "tmp"].map((name) => [name, path.join(base, name)]));
   for (const folder of Object.values(roots)) mkdirSync(folder, { mode: 0o700 });
   return { HOME: roots.home, AI4SNOW_HOME: roots.config, AI4SNOW_DATA: roots.data };
 }
-const rootsOf = (env) => ({ home: env.HOME, config: env.AI4SNOW_HOME, data: env.AI4SNOW_DATA, cwd: path.join(path.dirname(env.HOME), "cwd") });
+function rootsOf(env) {
+  const [cwd, tmp] = ["cwd", "tmp"].map((name) => path.join(path.dirname(env.HOME), name));
+  return { home: env.HOME, config: env.AI4SNOW_HOME, data: env.AI4SNOW_DATA, cwd, tmp };
+}
+
+/** The variables that os.tmpdir() reads, on POSIX and on Windows. */
+const TEMP_VARIABLES = ["TMPDIR", "TMP", "TEMP"];
+/**
+ * What no class counts: on Windows the CLI reads a file's access list through a folder it creates in the temp folder and
+ * removes again (src/acl.ts), which shows as the temp folder's own time. A file left in it counts.
+ */
+const isAclFolder = (key) => process.platform === "win32" && key === "tmp";
 
 /** A fresh copy of a prepared sandbox, so each command meets the state as prepared (no pages cached). */
 function copyOf(template) {
@@ -248,28 +260,37 @@ function copyOf(template) {
 }
 
 /**
- * Runs one CLI command with the network trapped, in its sandbox's home and working folder; fails on any call it makes,
- * also one it leaves to run later. `changed`: what it left changed in the four folders.
+ * Runs one CLI command with the network trapped, in its sandbox's home, working and temp folder; fails on any call it
+ * makes, also one it leaves to run later. `changed`: what it left changed in the sandbox's folders.
+ * `around` runs the command itself, without the comparison of the folders.
  */
-async function offline(argv, env, options = {}) {
+async function offline(argv, env, { around = (work) => work(), ...options } = {}) {
   const roots = rootsOf(env);
-  const [home, cwd] = [process.env.HOME, process.cwd()];
+  const cwd = process.cwd();
+  const own = { HOME: roots.home, ...Object.fromEntries(TEMP_VARIABLES.map((name) => [name, roots.tmp])) };
+  const outer = Object.keys(own).map((name) => [name, process.env[name]]);
   const before = snapshot(roots);
-  process.env.HOME = roots.home;
+  Object.assign(process.env, own);
   process.chdir(roots.cwd);
   try {
-    const { result, calls } = await trapped(argv.join(" "), (fetchImpl) => runCli(argv, { env, fetchImpl, cwd: () => roots.cwd, ...options }));
+    const { result, calls } = await trapped(argv.join(" "), (fetchImpl) => around(() => runCli(argv, { env, fetchImpl, cwd: () => roots.cwd, ...options })));
     assert.deepEqual(calls, [], `${argv.join(" ")} reached for the network`);
-    return { ...result, changed: changes(before, snapshot(roots)) };
+    return { ...result, changed: changes(before, snapshot(roots)).filter((key) => !isAclFolder(key)) };
   } finally {
     process.chdir(cwd);
-    if (home === undefined) delete process.env.HOME;
-    else process.env.HOME = home;
+    for (const [name, value] of outer) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
 
-/** The write class of a command line: its kb subcommand's, else its command's. */
-const classOf = ([name, sub]) => (name === "kb" ? KB_WRITES[sub] : COMMANDS.find((command) => command.name === name).writeClass);
+/** The write class of a command line: its kb subcommand's, else its command's. Doctor's is that of --online: its offline form writes nothing. */
+const classOf = (argv) => {
+  if (argv[0] === "kb") return KB_WRITES[argv[1]];
+  if (argv[0] === "doctor" && !argv.includes("--online")) return "none";
+  return COMMANDS.find((command) => command.name === argv[0]).writeClass;
+};
 /** Fails when a command of STATES changed what its class does not allow. */
 const assertClass = (argv, changed, state) =>
   assert.deepEqual(outsideClass(classOf(argv), changed), [], `${state}: ${argv.join(" ")} (${classOf(argv)}) changed`);
@@ -380,8 +401,83 @@ test("only a listed kb subcommand runs: any other is a usage error before anythi
   }
 });
 
+/**
+ * Runs `work` while the `at`-th access of a flat .tsv file of the old layout moves that layout into a build first, as a
+ * discover or a run of another process does. `moved` is called when it does.
+ */
+async function migratedAt(at, env, work, moved) {
+  const root = knowledgeDir(DEV.profile, dataDir(env));
+  const hooked = ["existsSync", "openSync"];
+  const real = hooked.map((name) => fs[name]);
+  const restore = () => {
+    hooked.forEach((name, i) => (fs[name] = real[i]));
+    syncBuiltinESMExports();
+  };
+  let seen = 0;
+  hooked.forEach((name, i) => {
+    fs[name] = (file, ...rest) => {
+      if (typeof file === "string" && path.dirname(file) === root && file.endsWith(".tsv") && ++seen === at) {
+        restore();
+        moved();
+        assert.notEqual(currentBuild(DEV.profile, dataDir(env)).id, "legacy");
+      }
+      return real[i](file, ...rest);
+    };
+  });
+  syncBuiltinESMExports();
+  try {
+    return await work();
+  } finally {
+    restore();
+  }
+}
+
+/** offline() with the old layout moved at that access of the command; `moved`: whether it came that far. */
+async function offlineMovedAt(at, argv, env) {
+  let moved = false;
+  const result = await offline(argv, env, { around: (work) => migratedAt(at, env, work, () => (moved = true)) });
+  return { result, moved };
+}
+
+test("a kb command whose old layout another command moves into a build while it reads answers from that build, once (B-442)", async () => {
+  const template = configured();
+  flatten(template);
+  const built = configured();
+  const body = (stdout) => stdout.slice(stdout.indexOf("\n") + 1).replaceAll(currentBuild(DEV.profile, dataDir(built)).id, "<build>");
+  for (const args of [
+    ["table", "x_acme_wo_order"],
+    ["field", "x_acme_wo_order.u_vendor_ref"],
+    ["find", "vendor"],
+    ["search", "vendor"],
+    ["grep", "vendor"],
+    ["logic", "x_acme_wo_order"],
+  ]) {
+    const argv = ["kb", ...args, ...ON];
+    const expected = await offline(argv, built);
+    assert.equal(expected.exit, 0, argv.join(" "));
+    let at = 1;
+    for (; ; at++) {
+      const env = copyOf(template);
+      const { result, moved } = await offlineMovedAt(at, argv, env);
+      if (!moved) break;
+      assert.equal(result.exit, 0, `${argv.join(" ")}, moved at access ${at}: ${result.stdout.slice(0, 300)}`);
+      const id = currentBuild(DEV.profile, dataDir(env)).id;
+      assert.equal(
+        result.stdout.slice(result.stdout.indexOf("\n") + 1).replaceAll(id, "<build>"),
+        body(expected.stdout),
+        `${argv.join(" ")}, moved at access ${at}`,
+      );
+    }
+    assert.ok(at > 1, `${argv.join(" ")} read the old layout`);
+  }
+  const env = copyOf(template);
+  const { result, moved } = await offlineMovedAt(1, ["kb", "table", "x_acme_missing", ...ON], env);
+  assert.deepEqual([moved, result.exit, result.json?.failure], [true, 64, "knowledge"], "an unknown table is still not found");
+});
+
 // B-442 (R-09): each row's write class against what its cases change. A kb subcommand's cases are its KB_ROWS over a
-// build without index files; every other command's are below, in the form that contacts nothing.
+// build without index files; every other command's are below, in the form that contacts nothing. Only doctor's --online
+// signs in, to a fake instance.
 
 /** A synthetic instance with a current build and one record in its history. */
 function configured({ dataClass = "synthetic" } = {}) {
@@ -414,7 +510,12 @@ const WRITE_CASES = {
     { argv: ["approval-key", "init"], key: true, stdinIsTTY: true, stderrIsTTY: true },
   ],
   scratch: [{ argv: ["scratch"] }, { argv: ["scratch", "t1"] }],
-  doctor: [{ argv: ["doctor"] }, { argv: ["doctor", ...ON] }],
+  doctor: [
+    { argv: ["doctor"] },
+    { argv: ["doctor", ...ON] },
+    { argv: ["doctor", "--offline", ...ON] },
+    { argv: ["doctor", ...ON, "--online"], fetchImpl: fakeFetch(scriptsBackground(undefined)).fetchImpl },
+  ],
   instances: [{ argv: ["instances"] }],
   guide: [{ argv: ["guide"] }, { argv: ["guide", "glide"] }],
   agent: [{ argv: ["agent", "recipe", "claude-code"] }, { argv: ["agent", "install", "claude"] }],
@@ -436,7 +537,9 @@ async function changedBy(cases) {
     prepare?.(env);
     const seams = key ? { approvalKeyDir: path.join(env.HOME, "keys"), readSecret: async () => "correct horse battery staple" } : {};
     const result = await offline(argv, env, { ...options, seams });
-    assert.equal(result.exit, exit, `${argv.join(" ")}: ${result.stdout.slice(0, 300)}${result.stderr.slice(0, 300)}`);
+    // On Windows doctor may report the access list of the temp folder the profile is in.
+    const exits = argv[0] === "doctor" && process.platform === "win32" ? [0, 64] : [exit];
+    assert.ok(exits.includes(result.exit), `exit ${result.exit}: ${argv.join(" ")}: ${result.stdout.slice(0, 300)}${result.stderr.slice(0, 300)}`);
     found.push(result.changed);
   }
   return found;
@@ -454,6 +557,20 @@ test("every command's write class is what its cases change, and a recipe approve
   for (const { name, writeClass, requests } of COMMANDS.filter((command) => command.name !== "kb"))
     problems.push(...classProblems({ name, writeClass, requests, approved: APPROVED.has(name) }, await changedBy(WRITE_CASES[name] ?? [])));
   assert.deepEqual(problems, []);
+});
+
+test("doctor writes only with --online, and there what no narrower class allows (B-442)", async () => {
+  const found = await changedBy(WRITE_CASES.doctor);
+  for (const [i, { argv }] of WRITE_CASES.doctor.entries()) {
+    if (!argv.includes("--online")) assert.deepEqual(found[i], [], argv.join(" "));
+    else {
+      assert.ok(
+        found[i].some((key) => key.startsWith("data/history/")),
+        `${argv.join(" ")}: ${found[i]}`,
+      );
+      for (const narrow of ["none", "ai4snow", "cache", "stop-event"]) assert.ok(outsideClass(narrow, found[i]).length > 0, narrow);
+    }
+  }
 });
 
 test("every kb subcommand's write class is what its rows change, and kb's class covers them all (B-442)", async () => {
@@ -517,6 +634,11 @@ test("a row whose class is wrong, missing or unproven fails, on real writes (B-4
     "a file created and removed again": ({ data }) => {
       writeFileSync(path.join(data, "x"), "x");
       rmSync(path.join(data, "x"));
+    },
+    "a file in the temp folder": ({ tmp }) => writeFileSync(path.join(tmp, "x"), "x"),
+    "a file created in the temp folder and removed again": ({ tmp }) => {
+      writeFileSync(path.join(tmp, "x"), "x");
+      rmSync(path.join(tmp, "x"));
     },
   };
   for (const [what, work] of Object.entries(outside)) {

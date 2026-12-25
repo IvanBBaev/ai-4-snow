@@ -842,10 +842,16 @@ test("R-09's text as OD-55 amends it stands verbatim in the recipes' header, REA
       .replace(/^[ \t]*(?:\/\/|>)[ \t]*/gm, "")
       .replace(/\s+/g, " ");
   const text = /R-09 is amended once \(option A\): "([^"]+)"/.exec(flat("docs/DECISIONS.md"))?.[1];
+  // What the text does not say, in the same words everywhere.
+  const NOTES = [
+    /the row indexes of a build are not counted in the 64 MB\./i,
+    /On Windows, reading a file's access list creates a folder in the user's temp folder and removes it again\./,
+  ];
   assert.match(text, /^An auto-approved command makes no requests\. .* which can only stop\.$/);
   for (const file of ["src/agent-recipe.ts", "README.md", "SECURITY.md", "docs/agents.md"]) {
     const content = flat(file);
     assert.ok(content.includes(text), `${file}: R-09's text`);
+    for (const note of NOTES) assert.match(content, note, file);
     assert.doesNotMatch(content, /writes nothing outside (?:it\b|`\.ai4snow\/`)|R-09 as OD-37 amends it/, file);
   }
 });

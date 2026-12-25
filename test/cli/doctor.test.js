@@ -33,12 +33,13 @@ import {
   transportCheck,
   skillChecks,
 } from "../../build/doctor.js";
+import { DATASETS } from "../../build/knowledge/extract.js";
 import { BUILDS_DIR, CURRENT_FILE, knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { historyFile, readHistory } from "../../build/history.js";
 import { recordAuthFailure } from "../../build/session.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, LOGIN_OK, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
-import { knowledgeFixture, plausible } from "../support/knowledge.mjs";
+import { keysetPage, knowledgeFixture, pageRequest, plausible } from "../support/knowledge.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const PASSWORD = "CANARY-pw-7f3e9";
@@ -69,6 +70,26 @@ const one = (json, check, instance) => {
   assert.equal(found.length, 1, `${check}: ${JSON.stringify(json.checks)}`);
   return found[0];
 };
+
+const PAGED = plausible({
+  info: { instanceName: "dev", build: "glide-x", war: "", timeZone: "UTC", dateFormat: "", timeFormat: "" },
+  warnings: [],
+  datasets: {
+    tables: [["t1", "incident", "Incident", "", "global", "0"]],
+    fields: [["incident", "number", "Number", "string", "", "40", "0", "0", "1", "1", "global"]],
+  },
+});
+
+/** A fake instance that answers discover's instance info script and pages through PAGED. */
+const pagingInstance = () =>
+  fakeFetch(
+    scriptsBackground((call) => {
+      const script = call.body.get("script");
+      if (script.includes("glide.sys.default.tz")) return scriptResult(PAGED.info)(call);
+      const { file } = DATASETS.find((d) => d.table === pageRequest(script).table);
+      return scriptResult(keysetPage(PAGED.datasets[file] ?? [], script, { updated: "2026-11-01 10:00:00" }))(call);
+    }),
+  );
 
 /** Every folder and file under the folders, each file with its bytes and modification time, to prove doctor wrote nothing. */
 function snapshot(...dirs) {
@@ -1245,12 +1266,28 @@ test("knowledge: an old flat layout, also one a failed conversion left with an e
       const check = one((await doctor(ctx, args)).json, "knowledge", "dev");
       assert.deepEqual(
         [check.status, check.detail, check.hint],
-        ["warn", "knowledge in the old flat layout", "ai-4-snow kb status -i dev converts it"],
+        ["warn", "knowledge in the old flat layout", "ai-4-snow discover -i dev converts it"],
         `${leftover ?? "flat"}: ${args.join(" ")}`,
       );
       assert.deepEqual(snapshot(ctx.env.AI4SNOW_HOME), before, `${leftover ?? "flat"}: ${args.join(" ")} wrote nothing`);
     }
   }
+});
+
+test("knowledge: the command the hint of an old flat layout names converts it; kb status does not (B-442)", async () => {
+  const ctx = setup();
+  writeInstance(ctx.env, "dev", { password: PASSWORD });
+  const root = flatLayout(ctx.env, "dev");
+  const layout = async () => one((await doctor(ctx, ["-i", "dev"])).json, "knowledge", "dev");
+  const run = (argv, fetchImpl) => runCli(argv, { env: ctx.env, cwd: () => ctx.cwd, fetchImpl });
+  assert.equal((await run(["kb", "status", "-i", "dev"])).exit, 0);
+  const { detail, hint } = await layout();
+  assert.equal(detail, "knowledge in the old flat layout");
+  const [, command] = /^ai-4-snow (.+) converts it$/.exec(hint);
+  const { exit, stdout } = await run(command.split(" "), pagingInstance().fetchImpl);
+  assert.equal(exit, 0, stdout);
+  assert.deepEqual([existsSync(path.join(root, CURRENT_FILE)), existsSync(path.join(root, "meta.json"))], [true, false]);
+  assert.notEqual((await layout()).detail, detail);
 });
 
 test("knowledge: doctor --offline deletes, records and locks nothing while a replaced build is due for deletion, and converts no old layout beside it (FIX-023)", async () => {

@@ -9,6 +9,8 @@
 //   "An auto-approved command makes no requests. It writes only into `.ai4snow/`, into the CLI's
 //   own bounded derived caches in its data folder (registered and deleted by `forget`; at most 64
 //   MB a build, oldest first; provisional) and into a story's stop state, which can only stop."
+// The row indexes of a build are not counted in the 64 MB. On Windows, reading a file's access list creates a
+// folder in the user's temp folder and removes it again.
 // A row of the command registry (src/commands/index.ts) says which of these writes a command makes, its
 // `writeClass`; a class outside APPROVABLE_WRITES is approved by no recipe (B-442). An approved command
 // also prints no content of files outside `.ai4snow/` (OD-37).

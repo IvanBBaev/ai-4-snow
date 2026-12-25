@@ -156,9 +156,9 @@ export const COMMANDS: readonly Command[] = [
       online: { type: "boolean", help: ["--online", "With -i: also sign in to the instance (a probe; runs nothing)"] },
       offline: { type: "boolean", help: ["--offline", "Contact nothing (the default)"] },
     },
-    // With --online only.
+    // With --online only, which also writes the history and the sign-in's state; without it nothing is written.
     requests: true,
-    writeClass: "none",
+    writeClass: "other",
     reads: ["machine", "profiles", "knowledge", "approval-key", "agent-files"],
     load: () => import("./doctor.js"),
   },

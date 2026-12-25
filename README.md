@@ -2084,9 +2084,10 @@ the 4k-token cap of a table page (a table with about a thousand own fields) is n
 `kb table` still shows it, and `kb pages build` counts it as `oversized`. `kb path` names the
 folders; read pages through `kb table` / `kb page`, which put the current staleness in the tag.
 A build's `pages/` folder keeps at most 64 MB (provisional): past that the pages written longest ago
-are deleted, a table's card together with its parts, and render again when asked for. An old flat
-layout has no page cache: `kb` reads it where it is, and `kb pages build` refuses it (exit 64) until
-`discover` has built the knowledge again.
+are deleted, a table's card together with its parts, and render again when asked for. A page
+file this CLI did not write is neither counted nor deleted, and the row indexes of a build are not
+counted in the 64 MB. An old flat layout has no page cache: `kb` reads it where it is, and
+`kb pages build` refuses it (exit 64) until `discover` has built the knowledge again.
 
 `kb page` also renders a page per script include, flow and integration, cached the same way:
 `script-includes/<scope>/<name>--<sys_id12>` (how to call it: `new …()` per scope, `GlideAjax`
@@ -2349,8 +2350,9 @@ status`), a purge (run it again in a moment; `--resume` continues from the last 
 a change of the data class (the staged pages may be gone with it: run the discover again in a
 moment). An asking command whose purge lost the lock stops the same way, before its next deletion
 or entry, and leaves the rest to a later asking command; its own outcome does not change. A
-knowledge folder of an older version (files directly in `<instance>/`) moves into a build the
-first time it is read.
+knowledge folder of an older version (files directly in `<instance>/`) moves into a build when
+a command that asks the instance, such as `discover`, first reads it; `kb`, `check` and `doctor`
+read it where it is and move nothing.
 
 `builds.jsonl`, beside `current.txt`, lists every build that was published, one JSON line each, also
 after the build is deleted: its id and the one before it, when and how it was read (the instance's
@@ -2520,6 +2522,8 @@ and, where the harness can match the path and exclude write flags, `check` of a 
 > own bounded derived caches in its data folder (registered and deleted by `forget`; at most 64
 > MB a build, oldest first; provisional) and into a story's stop state, which can only stop."
 
+The row indexes of a build are not counted in the 64 MB. On
+Windows, reading a file's access list creates a folder in the user's temp folder and removes it again.
 `forget` and the story commands do not exist yet. Of the approved commands only `kb` writes the
 caches and only `scratch` writes into `.ai4snow/`; none prints content of files outside
 `.ai4snow/` (OD-37). The Claude Code, Codex and Gemini CLI recipes deny the

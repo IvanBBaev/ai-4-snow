@@ -159,6 +159,12 @@ function yamlScalar(value: string | number): string {
   return YAML_PLAIN.test(clean) && !YAML_AMBIGUOUS.test(clean) ? clean : JSON.stringify(clean);
 }
 
+/** Whether `text`, a page file or its start, is a page this tool wrote under the id `id`: its front matter says so (renderPage). */
+export function isPageOf(text: string, id: string): boolean {
+  const lines = text.split("\n", 4);
+  return lines[0] === "---" && /^ai4snow_page: [0-9]+$/.test(lines[1] ?? "") && lines[3] === `page_id: ${yamlScalar(id)}`;
+}
+
 export interface PageInput {
   type: PageType;
   /** `<page_type>@<n>` of the template that rendered the page. */
@@ -391,7 +397,10 @@ export function pagesDir(buildDir: string): string {
   return path.join(buildDir, PAGES_DIR);
 }
 
-/** Creates the pages folder `dir` and the folder of `relative` below it. Refuses a link in their place: the cache's writes stay in the build (R-09, B-442). */
+/**
+ * Creates the pages folder `dir` and the folder of `relative` below it. Refuses a link in the place of one of
+ * them (R-09, B-442); the folders above `dir` are not checked.
+ */
 function makeFolder(dir: string, relative = ""): void {
   let folder = dir;
   for (const name of ["", ...relative.split("/").slice(0, -1)]) {

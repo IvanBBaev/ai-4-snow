@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   existsSync,
   linkSync,
@@ -11,12 +11,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { capPages, PAGE_CACHE_MAX } from "../build/knowledge/pages/cap.js";
 import { buildPages, carryPages, servePage, serveRendered, tablePageRef } from "../build/knowledge/pages/cache.js";
@@ -68,6 +70,9 @@ const assertConsistent = (dir) =>
     pageFiles(dir),
   );
 
+/** A page file of the CLI's for the page `id`, padded to `size` bytes. */
+const pageOf = (id, size) => `---\nai4snow_page: 1\npage_type: x\npage_id: ${id}\n---\n`.padEnd(size, "x");
+
 /** A pages folder of plain page files, `sizes` bytes each, written a second apart in the order given, with their manifest. */
 function plainCache(sizes, buildId = "b1") {
   const dir = path.join(tempDir("ai4snow-cap-"), "pages");
@@ -76,7 +81,7 @@ function plainCache(sizes, buildId = "b1") {
   for (const [id, size] of Object.entries(sizes)) {
     const file = path.join(dir, `${id}.md`);
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, "x".repeat(size));
+    writeFileSync(file, pageOf(id, size));
     utimesSync(file, at, at++);
     pages[id] = { path: `${id}.md`, source_hash: "s", content_hash: "c", template: "t" };
   }
@@ -186,7 +191,7 @@ test("carrying pages into a new build keeps that build's cache under the cap", (
 
 test("only the cache's own files are deleted: no other file, no link and nothing a link leads to", { skip: process.platform === "win32" }, () => {
   const outside = tempDir("ai4snow-cap-outside-");
-  writeFileSync(path.join(outside, "kept.md"), "x".repeat(5000));
+  writeFileSync(path.join(outside, "kept.md"), pageOf("scripts/hard", 5000));
   const dir = plainCache({ "scripts/a": 100, "scripts/b": 100 });
   writeFileSync(path.join(dir, "notes.txt"), "x".repeat(5000));
   symlinkSync(outside, path.join(dir, "linked"));
@@ -238,7 +243,7 @@ test("a page that cannot be deleted stays with its entry, and the read is served
   const source = sourceOf(1);
   const tables = path.join(pagesOf(source), "tables");
   mkdirSync(tables, { recursive: true });
-  writeFileSync(path.join(tables, "old.md"), "x".repeat(100));
+  writeFileSync(path.join(tables, "old.md"), pageOf("tables/old", 100));
   chmodSync(tables, 0o500);
   try {
     assert.equal(servePage(source, tablePageRef(TABLE)).found, true);
@@ -247,10 +252,85 @@ test("a page that cannot be deleted stays with its entry, and the read is served
   }
 });
 
+test("a file the CLI did not write is kept and not counted, whatever its name; a page of its own that no manifest names is dropped (B-442)", () => {
+  const foreign = {
+    "notes.md": "# My notes\n".padEnd(5000, "x"),
+    "tables/notes.md": "---\ntitle: notes\npage_id: tables/notes\n---\n".padEnd(5000, "x"),
+    "scripts/copy.md": pageOf("scripts/a", 5000),
+    "scripts/empty.md": "",
+    "scripts/draft.md.tmp-1": "my draft".padEnd(5000, "x"),
+  };
+  const dir = plainCache({ "scripts/a": 100, "scripts/b": 100 });
+  mkdirSync(path.join(dir, "tables"));
+  for (const [name, text] of Object.entries(foreign)) {
+    writeFileSync(path.join(dir, name), text);
+    utimesSync(path.join(dir, name), 1, 1);
+  }
+  const own = ["tables/orphan.md", "tables/orphan.md.tmp-1", "tables/cut.md.tmp-2", "manifest.json.tmp-3"].map((name) => path.join(dir, name));
+  writeFileSync(own[0], pageOf("tables/orphan", 100));
+  writeFileSync(own[1], pageOf("tables/orphan", 100));
+  writeFileSync(own[2], "");
+  writeFileSync(own[3], "{".padEnd(100, "x"));
+  for (const file of own) utimesSync(file, 2, 2);
+  const kept = () => Object.keys(foreign).filter((name) => existsSync(path.join(dir, name)) && readFileSync(path.join(dir, name), "utf8") === foreign[name]);
+  capPages(dir, "b1", manifestSize(dir) + 500);
+  assert.deepEqual(own.map(existsSync), [true, true, true, true], "the foreign files do not count, so the cache is at its cap");
+  capPages(dir, "b1", manifestSize(dir) + 200);
+  assert.deepEqual([...own.map(existsSync), existsSync(path.join(dir, "scripts/a.md"))], [false, false, false, false, true]);
+  capPages(dir, "b1", 1);
+  assert.deepEqual(kept(), Object.keys(foreign));
+  assert.deepEqual(readManifest(dir).pages, {});
+
+  // In the place of a page the manifest names.
+  const replaced = plainCache({ "scripts/a": 100, "scripts/b": 100 });
+  writeFileSync(path.join(replaced, "scripts", "a.md"), foreign["notes.md"]);
+  capPages(replaced, "b1", 1);
+  assert.deepEqual(pageFiles(replaced), ["scripts/a.md"]);
+  assert.equal(readFileSync(path.join(replaced, "scripts", "a.md"), "utf8"), foreign["notes.md"]);
+});
+
+test("a page written again between the listing and its turn is kept with its entry (B-442)", () => {
+  const written = {
+    // As writeFileAtomic does it, within the clock's resolution: another file with the same time.
+    "replaced by another file": (file, { atime, mtime }) => {
+      writeFileSync(`${file}.new`, pageOf("scripts/b", 100));
+      utimesSync(`${file}.new`, atime, mtime);
+      renameSync(`${file}.new`, file);
+    },
+    "written in place": (file) => writeFileSync(file, pageOf("scripts/b", 100)),
+  };
+  for (const [what, again] of Object.entries(written)) {
+    const dir = plainCache({ "scripts/a": 100, "scripts/b": 100, "scripts/c": 100 });
+    const page = path.join(dir, "scripts", "b.md");
+    const real = fs.unlinkSync;
+    const restore = () => {
+      fs.unlinkSync = real;
+      syncBuiltinESMExports();
+    };
+    fs.unlinkSync = (file) => {
+      restore();
+      real(file);
+      again(page, statSync(page));
+    };
+    syncBuiltinESMExports();
+    try {
+      capPages(dir, "b1", 1);
+    } finally {
+      restore();
+    }
+    assert.deepEqual(pageFiles(dir), ["scripts/b.md"], what);
+    assertConsistent(dir);
+  }
+});
+
 test("a temp file an interrupted write left is dropped once it is old; a fresh one is another process's", () => {
   const dir = plainCache({ "scripts/a": 100 });
   const [old, fresh] = ["old.md.tmp-1", "fresh.md.tmp-2"].map((name) => path.join(dir, "scripts", name));
-  for (const file of [old, fresh]) writeFileSync(file, "x".repeat(100));
+  for (const [file, id] of [
+    [old, "scripts/old"],
+    [fresh, "scripts/fresh"],
+  ])
+    writeFileSync(file, pageOf(id, 100));
   utimesSync(old, 1, 1);
   capPages(dir, "b1", manifestSize(dir) + 250);
   assert.deepEqual([existsSync(old), existsSync(fresh), pageFiles(dir).length], [false, true, 1]);

@@ -782,7 +782,7 @@ const MAX_FIX_GROUPS = 3;
  * field orderBy() and orderByDesc() name names its group, so its order is no finding; an aggregate on
  * a field still is, unless the script reads that field too, since it groups the rows as well. An encoded query's
  * `ORDERBY` is not known to group, so it is no finding of its own; it excuses only a `MAX` of the field
- * it orders by, descending, or an aggregate whose group the script names as above.
+ * it orders by, descending, or an aggregate whose group the script names as above. Its `GROUPBY` is the script's choice.
  */
 function implicitGroup(
   calls: readonly CallUse[],
@@ -817,8 +817,9 @@ function implicitGroup(
       const arg = argOf(m, 0);
       const query = (arg && values.stringOf(arg)) ?? "";
       if (!/ORDERBY|GROUPBY/.test(query)) continue;
-      const { orderBy } = parseEncodedQuery(query);
-      if (query.includes("GROUPBY") || orderBy.length === 0) return undefined;
+      // The terms count, not the text: a value may hold either word. A query with a parser error may have a term that was not read (FIX-324).
+      const { orderBy, groupBy, errors } = parseEncodedQuery(query);
+      if (groupBy.length > 0 || (errors.length > 0 && (query.includes("GROUPBY") || orderBy.length === 0))) return undefined;
       encoded.push(...orderBy.map((o) => ({ field: o.field.name, descending: o.descending })));
     }
   }

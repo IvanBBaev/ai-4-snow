@@ -885,6 +885,11 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   refuses, and the fix says to read older rows in slices, each with a lower bound, and on a
   GlideQuery to put an OR-ed pair in a nested query inside `where`. A lower bound far in the past
   still counts (FIX-128).
+- `CORR-AGG-IMPLICIT-GROUP` goes by the terms of a GlideAggregate's encoded query and no longer by its text: only a
+  `GROUPBY` or an `ORDERBY` that the query's parser reads counts as the script's own group or order. A value that holds
+  either word, or one written with what is no field's name (`GROUPBYCategory`, a list with commas), no longer lets an
+  aggregate read with one `next()` pass. Add `setGroup(false)` before `query()`, or `groupBy()` for a group's value. A query the parser reports
+  an error for is judged as before (FIX-324).
 - `kb page flows/…` no longer exits 70 on a long trigger condition full of `<`: a condition is cut by
   what the page shows, where `<` shows as `&lt;`, and ends in its `kb grep` pointer, so the page keeps
   within its token cap. A script include, flow or integration page over its cap is shown as built and

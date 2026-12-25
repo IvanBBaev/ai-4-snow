@@ -100,6 +100,8 @@ src/flags/timeout.ts                                                   contract
 # OD-38 (C16): doctor, incremental discover, the goldens, the skill, the coverage floors and the scripts that hold them (B-130)
 src/doctor.ts                                                          contract
 src/doctor/**                                                          contract
+# Not here, as a whole (B-120): the command line, src/cli.ts, and since its split (B-123) src/cli/** and
+# src/commands/**. An item that changes what they check has a review class of its own; what they call is above.
 src/knowledge/incremental.ts                                           contract
 test/golden/**                                                         contract
 skills/**                                                              contract

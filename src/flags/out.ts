@@ -1,6 +1,6 @@
 // Where a run document goes when stdout is not the place for it (B-919's flag file for B-238,
 // Variant B): the stdout budget, the --out file and the spill files, moved here from src/cli.ts
-// unchanged; printRun in cli.ts calls them. B-238: the --out target is never overwritten, and no write follows a link.
+// unchanged; printRun in commands/run.ts calls them. B-238: the --out target is never overwritten, and no write follows a link.
 // B-959: where a document may go is the cell of src/policy.ts's sink table for the class in force. On `confidential` that is
 // the store only, which is the data folder's out/ until B-242 builds its objects.
 

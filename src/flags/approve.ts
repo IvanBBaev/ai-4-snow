@@ -37,7 +37,7 @@ import { postedScript } from "../runner.js";
 import { readParamFiles } from "../script-input.js";
 import { packageVersion } from "../version.js";
 
-/** `--approve`'s help line, which `src/cli.ts` lists in `OPTION_HELP`, so in `run --help` (as B-233's `TIMEOUT_HELP`). */
+/** `--approve`'s help line, which `src/cli/options.ts` lists in `OPTION_HELP`, so in `run --help` (as B-233's `TIMEOUT_HELP`). */
 export const APPROVE_HELP = "Send a write only if <hash> is the approveHash of what it sends (--dry-run prints it)";
 
 /** What `check --approve` is told (also by the parser, which refuses the flag for check). */

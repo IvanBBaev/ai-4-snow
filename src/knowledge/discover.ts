@@ -616,7 +616,7 @@ function carryForward(
 }
 
 /**
- * After a clone stop (FIX-021), or a discover that published nothing (B-330), what a run records (B-312, markLive in cli.ts): the identity the
+ * After a clone stop (FIX-021), or a discover that published nothing (B-330), what a run records (B-312, markLive in commands/run.ts): the identity the
  * instance reported goes to live.json, and the current build is judged by it, so STALE.md and
  * `kb` flag a build of the other instance at once. Nothing without a current build, nor for a
  * build of another host: assessStaleness ignores such a record, and writing it would delete the

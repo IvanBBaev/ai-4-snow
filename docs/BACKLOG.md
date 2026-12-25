@@ -78,8 +78,8 @@ files. This file holds the full specification of each item.
     "the validation instance" and `x_acme_*` placeholders.
   - Findings about real instances never go into the repo. Local scratch:
     `~/Development/_temp/ai4snow-analysis/`.
-- **Hot files.** Most items touch `src/cli.ts`. Keep each diff focused on its item and rebase
-  before merging. Add new commands to the command table, not to a `switch`.
+- **Hot files.** Most items touch a command's module (`src/commands/`). Keep each diff focused on
+  its item and rebase before merging. A new command is its module and a row in `src/commands/index.ts`.
 - **Scope changes.** If an item reveals a new owner question, stop, finish what is safe, and
   report the question. Do not widen the item.
 
@@ -106,7 +106,7 @@ list before you ask for a review; each line names records that show the defect.
    RETRO-7ba8d03, RETRO-939dc41)
 4. **Instance text is marked untrusted, and nothing secret is echoed.** A new output field that
    can hold instance text joins the command's untrusted list (`markUntrusted`, `RUN_UNTRUSTED` in
-   `src/cli.ts`) with a case in `test/untrusted.test.js`. A message that echoes a URL, a proxy or
+   `src/commands/run.ts`) with a case in `test/untrusted.test.js`. A message that echoes a URL, a proxy or
    a path goes through `src/redact.ts`, with a case in `test/canary.test.js`. (RETRO-939dc41,
    RETRO-718692b, RETRO-2c6ae2e, B-255, B-253, B-251)
 5. **Local files go through `src/fs/`.** Write state with `writeFileAtomic`, `appendLine` and
@@ -144,7 +144,8 @@ What nothing else tells you in the first hour:
 - **Tests import `build/`.** `npm run test:unit` builds first; a single
   `node --test test/x.test.js` runs against the last build, so run `npm run build` before it.
 - **`test/pack.test.js` skips itself outside npm** (it needs `npm_execpath`): run it through
-  `npm test`. A new or removed source file changes `test/pack-files.txt` in the same commit.
+  `npm test`. The file list it expects follows from the sources; `test/pack-files.txt`
+  names only the files no rule derives (`test/support/pack-list.mjs`).
 - **`skills/ai-4-snow/SKILL.md` is at 249 of its 250 lines.** Its hard rules stay in the first
   40 lines and every `js` example must pass `check` (`test/skill.test.js`). Every Markdown file
   under `skills/ai-4-snow/` is installed into users' agents, unless `NOT_INSTALLED` in
@@ -153,8 +154,9 @@ What nothing else tells you in the first hour:
   `src/output` or `src/analyzer`. `docs/story/story-v1.md` is 2 bytes below its cap of 20,480
   bytes, and its test knows no label of a decision epoch after E2 (`test/story-spec.test.js`).
 - **CHANGELOG.md has no test.** The `[Unreleased]` line for a user-visible change is on you.
-- **`src/cli.ts` has 2,687 lines** and B-123 (its split) is not built. Until then put new logic
-  in a module beside it and keep the handler in the command table a thin call.
+- **`src/cli.ts` holds dispatch, parsing and help only** (B-123): a handler is in
+  `src/commands/<name>.ts`, what several share in `src/cli/`, a check of `doctor` in `src/doctor/`.
+  A line reference to `src/cli.ts` or `src/doctor.ts` in an item written before it means the old file.
 
 ### Shared contract (from R-01; implemented by B-002/B-003/B-005/B-011/B-210)
 

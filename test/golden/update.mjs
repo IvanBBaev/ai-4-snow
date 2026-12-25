@@ -2,7 +2,7 @@
 // Review the diff: every changed byte is posted to the instance. It then prints the rows of INSTANCE-FOOTPRINT
 // (INSTANCE-FOOTPRINT.md, B-132) that need a new hash and a reviewed text, and never writes that table. Then rewrites
 // the analyzer's golden `check` outputs (test/analyzer/golden/*.json) and the cards (test/golden/cards/*.txt, B-912)
-// by running their tests with UPDATE_GOLDEN=1.
+// and the help and doctor snapshots (test/cli/snapshots/, B-123) by running their tests with UPDATE_GOLDEN=1.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -129,4 +129,7 @@ if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   const cards = rewrite("../story/card.test.js");
   if (cards.status !== 0) process.exit(cards.status ?? 1);
   console.log(`card goldens written to ${path.relative(process.cwd(), path.join(dir, "cards")) || "."}`);
+  const cli = rewrite("../cli/snapshots.test.js");
+  if (cli.status !== 0) process.exit(cli.status ?? 1);
+  console.log(`help and doctor snapshots written to ${path.relative(process.cwd(), path.join(dir, "../cli/snapshots")) || "."}`);
 }

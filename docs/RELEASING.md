@@ -64,8 +64,8 @@ contributor on a normal branch.
      Run workflow) and wait for it to pass: the full matrix and every pack-smoke shell, which a
      push no longer runs;
    - run `npm run check` and `npm run pack:smoke` locally;
-   - check `npm pack --dry-run`: the file list must equal `test/pack-files.txt` (also checked by
-     `npm test`).
+   - check `npm pack --dry-run`: the file list must be what the sources give (`test/support/pack-list.mjs`,
+     with the names in `test/pack-files.txt`; also checked by `npm test`).
 3. **(owner)** Bump the version and create the tag (the working tree must be clean):
 
    ```sh

@@ -57,7 +57,7 @@ export interface VerbRow {
   load: () => Promise<{ run: StoryCommand }>;
 }
 
-/** The v1 story verbs (OD-52 I4-Q7, OD-55 I4-Q20); `scratch`, `approval-key` and `history resolve` are rows of src/cli.ts. */
+/** The v1 story verbs (OD-52 I4-Q7, OD-55 I4-Q20); `scratch`, `approval-key` and `history resolve` are rows of src/commands/index.ts. */
 export const VERBS: readonly VerbRow[] = [
   {
     verb: "frame",

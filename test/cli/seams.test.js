@@ -13,6 +13,7 @@ import ts from "typescript";
 import { main } from "../../build/cli.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { packageVersion } from "../../build/version.js";
+import { cliFiles } from "../support/cli-source.mjs";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { knowledgeFixture } from "../support/knowledge.mjs";
@@ -73,9 +74,9 @@ const SEAMS = [
 /** A name as an option or variable might spell a seam's: case, dashes and underscores aside. */
 const squash = (name) => name.replace(/[-_]/g, "").toLowerCase();
 
-/** The rows of COMMANDS in src/cli.ts, by name. */
+/** The rows of COMMANDS in src/commands/index.ts, by name. */
 function commandRows() {
-  const rows = constant(parse("src/cli.ts"), "COMMANDS");
+  const rows = constant(parse("src/commands/index.ts"), "COMMANDS");
   assert.ok(ts.isArrayLiteralExpression(rows));
   return rows.elements.map((row) => {
     const name = row.properties.find((p) => p.name?.getText() === "name");
@@ -213,8 +214,8 @@ test("help <command> prints exactly <command> --help for every row of COMMANDS, 
 // ---------------------------------------------------------------------------------------------
 // The kb row: its views' flags and usage lines come from their page module
 
-test("kb takes its views' flags and usage lines from their page module: --diagrams is declared in diagram-views.ts, not in cli.ts", async () => {
-  const cli = parse("src/cli.ts");
+test("kb takes its views' flags and usage lines from their page module: --diagrams is declared in diagram-views.ts, not in the CLI's own table", async () => {
+  const cli = parse("src/cli/options.ts");
   const options = keys(constant(cli, "OPTIONS"));
   assert.ok(options.includes("part"), "part stays: kb table and kb page use it too");
   assert.ok(!options.includes("diagrams"), "OPTIONS declares no --diagrams");
@@ -258,18 +259,20 @@ test("kb takes its views' flags and usage lines from their page module: --diagra
 // CliDeps' seams
 
 test("no environment variable or option reaches CliDeps' seams, and bin.ts wires, of them, only the terminal reader and the invoked name", () => {
-  const cli = parse("src/cli.ts");
+  const cli = cliFiles().map(parse);
+  const visitCli = (fn) => cli.forEach((source) => visit(source, fn));
   const deps = new Map();
-  visit(cli, (node) => {
+  visitCli((node) => {
     if (ts.isInterfaceDeclaration(node) && node.name.text === "CliDeps") for (const member of node.members) deps.set(member.name.getText(), member);
   });
   for (const seam of SEAMS) assert.ok(deps.get(seam)?.questionToken, `CliDeps.${seam} is an optional member`);
   assert.equal(deps.get("story").type.getText(), "StoryDeps");
 
   // No option is named like a seam: OPTIONS, every row's own options and the page modules' flags.
-  const modules = [cli, parse("src/knowledge/pages/diagram-views.ts")];
-  const flags = keys(constant(cli, "OPTIONS"));
-  visit(cli, (node) => {
+  const modules = [...cli, parse("src/knowledge/pages/diagram-views.ts")];
+  const flags = keys(constant(parse("src/cli/options.ts"), "OPTIONS"));
+  const before = flags.length;
+  visitCli((node) => {
     if (ts.isPropertyAssignment(node) && node.name.getText() === "ownOptions") {
       const own = unwrap(node.initializer);
       const literal = ts.isIdentifier(own) ? modules.map((source) => findConstant(source, own.text)).find(Boolean) : own;
@@ -277,12 +280,13 @@ test("no environment variable or option reaches CliDeps' seams, and bin.ts wires
       flags.push(...keys(literal));
     }
   });
+  assert.ok(before > 20 && flags.length > before, "OPTIONS and the rows' own options are read");
   for (const flag of flags) assert.ok(!SEAMS.some((seam) => squash(seam) === squash(flag)), `--${flag} would reach a seam`);
 
-  // cli.ts never writes into the deps it is given, and no seam-named value comes from env, parsed values, OPTIONS or process.
+  // The CLI never writes into the deps it is given, and no seam-named value comes from env, parsed values, OPTIONS or process.
   const writes = [];
   const tainted = [];
-  visit(cli, (node) => {
+  visitCli((node) => {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       if (/\bdeps\b/.test(node.left.getText())) writes.push(node.getText());
     }
@@ -320,8 +324,9 @@ test("no environment variable or option reaches CliDeps' seams, and bin.ts wires
   assert.equal(wired.get("invokedAs"), "invokedAs(process.argv[1])");
   assert.ok(invoked, "bin.ts declares invokedAs");
   assert.doesNotMatch(invoked.getText(), /\benv\b|process\.(argv|env|execArgv)/, "invokedAs reads only its argument and its own file");
-  // Loaded on first use only: neither bin.js nor cli.js imports the story or approval modules at start-up.
-  for (const file of ["build/bin.js", "build/cli.js"]) assert.doesNotMatch(read(file), /^import [^;]*from "\.\/(story|approval)\//m, file);
+  // Loaded on first use only: neither bin.js nor any file of the CLI imports the story or approval modules at start-up.
+  for (const file of ["build/bin.js", ...cliFiles().map((name) => name.replace(/^src\/(.*)\.ts$/, "build/$1.js"))])
+    assert.doesNotMatch(read(file), /^import [^;]*from "\.{1,2}\/(story|approval)\//m, file);
 });
 
 test("main() without a clock takes Date.now, resolved once, so every handler still sees a function", async () => {

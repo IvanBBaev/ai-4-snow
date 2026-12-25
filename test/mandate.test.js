@@ -11,6 +11,7 @@ import { classOf } from "../build/flags/add.js";
 import { ALLOW_TOKENS, authorisationView, CLEANUP_STEPS, parseAuthRecord, recordOn, STORY_KINDS } from "../build/mandate.js";
 import { checkFrameRecord, dataPolicy, RECORD_STATES } from "../build/policy.js";
 import { KIND_NAMES } from "../build/story/types.js";
+import { cliFiles } from "./support/cli-source.mjs";
 import { AUTH, authLines, dataDir, FIXED_NOW, testEnv, writeInstance } from "./support/cli.mjs";
 
 const FILE = path.join("cfg", "instances", "dev.env");
@@ -368,7 +369,7 @@ test("README's template is the parser's grammar, is refused until it is filled i
     "CHANGELOG.md",
     "docs/threat-model.md",
     "skills/ai-4-snow/SKILL.md",
-    "src/cli.ts",
+    ...cliFiles(),
     "src/mandate.ts",
     ...schemas,
   ])

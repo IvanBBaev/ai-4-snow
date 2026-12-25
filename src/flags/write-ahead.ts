@@ -37,7 +37,7 @@ export interface WriteAheadContext extends HistoryContext {
   values: WriteModeValues;
 }
 
-/** Writes to a sink; a closed pipe is ignored so it never changes the exit code (cli.ts's `write`). */
+/** Writes to a sink; a closed pipe is ignored so it never changes the exit code (cli/context.ts's `write`). */
 function write(sink: { write(chunk: string): unknown }, text: string): void {
   try {
     sink.write(text);

@@ -17,6 +17,7 @@ import { packageVersion } from "../build/version.js";
 import { parseArgv } from "../eval/lib/argv.mjs";
 import { buildHash, commitOf, fileHash, GUARD_SHIM_VERSION, guard, LOG_FILE, ROOT, RULES, RULES_SHA256, rulesHash, spawnCli } from "../tools/guard/guard.mjs";
 import { runCli, writeInstance } from "./support/cli.mjs";
+import { expectedPackFiles } from "./support/pack-list.mjs";
 import { DENYING, NOT_DENYING, recipeModel } from "./support/recipe-rules.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
@@ -903,7 +904,7 @@ test("the rule table, its record (RULES_SHA256) and the newest pin agree, the pi
 test("tools/ is not in the package's file list, and the guard's files hold no configuration (AC 3)", () => {
   const files = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).files;
   assert.ok(!files.some((entry) => entry.replace(/^!/, "").startsWith("tools")), files.join(", "));
-  const packed = readFileSync(path.join(root, "test", "pack-files.txt"), "utf8").split("\n");
+  const packed = expectedPackFiles();
   assert.ok(!packed.some((line) => line.startsWith("tools/")));
   assert.ok(packed.includes("build/invocation.js"), "the shared parse is packed with the CLI");
   assert.deepEqual(readdirSync(path.join(root, "tools", "guard")).sort(), ["README.md", "guard.mjs"]);

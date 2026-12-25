@@ -7,7 +7,7 @@
 //   - a file the branch changes (against origin/main) is more than 1 point below its record.
 //
 //   node scripts/coverage-ratchet.mjs --update [--from <file>]     raise records and add new files; never lowers one
-//   node scripts/coverage-ratchet.mjs --calibrate [--from <file>]  rewrite every record (B-123, after the CLI split)
+//   node scripts/coverage-ratchet.mjs --calibrate [--from <file>]  rewrite every record, lower ones included
 //
 // --from is coverage/measured.json (the default) or the log of a CI `check` job, which holds the same data on one line;
 // "-" reads it from stdin. Lowering a record by hand changes a review path, so it needs an approving review record.

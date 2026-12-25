@@ -1,7 +1,7 @@
 ---
 id: CHORE-015
 title: An unfinished coverage file of a stopped child no longer drops the whole coverage report
-status: todo
+status: done 8f403fe2
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CI's shards (CHORE-016; OD-79, E19-Q8). .github/workflows/ci.yml runs the coverage run on COVERAGE_SHARDS runners and
-// each Windows and Linux `test:unit` leg on TEST_SHARDS, split by the test runner's own --test-shard. The plan
+// each Windows and Linux leg of the offline tests on TEST_SHARDS, split by the test runner's own --test-shard. The plan
 // (scripts/ci-tier.mjs) makes the matrices from the two numbers here, and the merge (`node scripts/coverage.mjs merge`) asks for
 // as many reports, so a matrix that is changed alone fails.
 //
@@ -23,8 +23,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const COVERAGE_SHARDS = 3;
 export const TEST_SHARDS = 2;
-/** What the offline tests run with, here, in scripts/coverage.mjs and in package.json's test:unit: the preload, and the files with
- * the time limit. A hanging test fails instead of stalling the gate (B-256); slow tests set their own. */
+/** What the offline tests run with, here, in scripts/coverage.mjs and in package.json's test:unit and test:story together (B-159): the
+ * preload, and the files with the time limit. A shard and the coverage run keep the story tests. A hanging test fails instead of stalling the gate (B-256); slow tests set their own. */
 export const PRELOAD = ["--import", "./test/support/no-network.mjs"];
 export const TEST_ARGS = ["--test", "--test-timeout=300000", "test/**/*.test.js"];
 /** A coverage shard's artifact in ci.yml, and its folder where the merge reads it. */
@@ -187,7 +187,7 @@ export function readReports(dir, { total = COVERAGE_SHARDS, files = testFiles(),
   return { reports, problems };
 }
 
-/** One shard of `npm run test:unit`. Returns the exit code. */
+/** One shard of the offline tests, the files of `npm run test:unit` and `npm run test:story`. Returns the exit code. */
 function runTests() {
   const shard = shardOf();
   delete process.env.TEST_SHARD; // this run's, never a nested one's

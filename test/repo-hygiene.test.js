@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MIN_NODE } from "../build/node-guard.js";
-import { BRANCH_MACOS, FLOOR, GATED, NODES, OSES, legs } from "../scripts/ci-tier.mjs";
+import { BRANCH_MACOS, FLOOR, GATED, NODES, OSES, STORY_LEGS, legs } from "../scripts/ci-tier.mjs";
 import { tempDir } from "./support/tmp.mjs";
 import { jobField, jobNeeds, permissionsAt, workflowJobs } from "./support/workflows.mjs";
 
@@ -66,7 +66,7 @@ test("the Node floor agrees across engines, the runtime guard, CI's plan and the
 });
 
 test("CI runs on work branches before merge, runs on main are never cancelled, and neither are nightly runs (OD-26, U19)", () => {
-  assert.match(ci, /^\s+branches: \[main, 'wp\/\*\*'\]$/m);
+  assert.match(ci, /^\s+branches: \[main, 'wp\/\*\*', 'train\/\*\*'\]$/m);
   assert.match(ci, /^\s+cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m);
   // A shared group on main would cancel a pending run whenever a newer one is queued (U19).
   const group = /^concurrency:\n\s+group: (.+)$/m.exec(ci)?.[1];
@@ -93,8 +93,9 @@ test("CI runs on work branches before merge, runs on main are never cancelled, a
   assert.deepEqual(macosScripts(legs({ tier: "branch", platform: true, macos: true })), ["test:unit"]);
 });
 
-test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does (B-118)", () => {
-  const claim = "!(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]')";
+test("a claim push (a new wp/** branch without commits) runs no CI job, every other push does, a new train/** branch without commits too (B-118, B-159)", () => {
+  const claim =
+    "!(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]' && !startsWith(github.ref, 'refs/heads/train/'))";
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
   assert.equal(jobField(ciJobs.get("audit"), "if"), `\${{ ${mainPush} }}`, "the audit runs on a push to main only, never on a claim");
   assert.equal(jobField(ciJobs.get("plan"), "if"), `\${{ !cancelled() && ${claim} && !(${mainPush} && needs.audit.outputs.green == 'true') }}`);
@@ -104,11 +105,13 @@ test("a claim push (a new wp/** branch without commits) runs no CI job, every ot
     coverage: "${{ !cancelled() && needs.plan.result == 'success' }}",
     "coverage-merge": "${{ !cancelled() && needs.coverage.result == 'success' }}",
     test: "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test != '[]' }}",
+    story: "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.story != '[]' }}",
     "pack-smoke": "${{ !cancelled() && needs.check.result == 'success' && needs.plan.outputs.pack != '[]' }}",
     review: "${{ !cancelled() && needs.plan.result == 'success' }}",
     gate: `\${{ !cancelled() && needs.plan.result != 'skipped' && !(${mainPush}) }}`,
   };
-  assert.deepEqual([...ciJobs.keys()].sort(), ["audit", "plan", ...Object.keys(guards)].sort());
+  // The mutants job (B-151) has its own test below.
+  assert.deepEqual([...ciJobs.keys()].filter((id) => id !== "mutants").sort(), ["audit", "plan", ...Object.keys(guards)].sort());
   for (const [id, guard] of Object.entries(guards)) {
     assert.equal(jobField(ciJobs.get(id), "if"), guard, id);
     assert.ok(jobNeeds(ciJobs.get(id)).includes("plan"), `${id} needs the plan`);
@@ -137,6 +140,7 @@ test("the legs of each tier: ci.yml takes its matrices and floor from the plan a
   for (const [id, output] of [
     ["coverage", "coverage"],
     ["test", "test"],
+    ["story", "story"],
     ["pack-smoke", "pack"],
   ]) {
     // The whole block: an `exclude` would drop a shard, or a leg, with the job still green.
@@ -267,6 +271,52 @@ test("the gate needs every job but the audit and sums the run up; the plan needs
   assert.deepEqual(jobNeeds(ciJobs.get("plan")), ["audit"]);
   assert.match(ciJobs.get("audit"), /^ {6}green: \$\{\{ steps\.audit\.outputs\.green \}\}$/m);
   assert.match(ciJobs.get("audit"), /^ {10}SHA: \$\{\{ github\.event\.after \}\}\n {8}run: node scripts\/ci-audit\.mjs --sha "\$SHA"$/m);
+});
+
+test("the story job: three OSes with Node 24.x, 3 minutes for its test step, summed up by the gate (B-159)", () => {
+  const story = ciJobs.get("story");
+  assert.deepEqual(STORY_LEGS, [
+    { os: "ubuntu-latest", node: "24.x" },
+    { os: "windows-latest", node: "24.x" },
+    { os: "macos-latest", node: "24.x" },
+  ]);
+  assert.deepEqual(jobNeeds(story), ["plan"]);
+  assert.match(story, /^ {10}node-version: \$\{\{ matrix\.node \}\}$/m);
+  assert.match(story, /\n {6}- run: npm run test:story\n {8}timeout-minutes: 3\n(?:\n| {2}#.*\n)*$/, "its last step");
+  assert.ok(Number(jobField(story, "timeout-minutes")) > 3, "the job's limit leaves the step its 3 minutes");
+  assert.doesNotMatch(story, /^ {8}if:/m, "no step of it is left out");
+  assert.ok(jobNeeds(ciJobs.get("gate")).includes("story"));
+});
+
+/** What is wrong with a workflow's `mutants` job (B-151): nothing without one. */
+function mutantsProblems(text) {
+  const jobs = workflowJobs(text);
+  const job = jobs.get("mutants");
+  if (job === undefined) return [];
+  const problems = [];
+  const guard = jobField(job, "if") ?? "";
+  if (!/^\$\{\{ .+ \}\}$/.test(guard) || guard.includes("||") || !/ && needs\.plan\.outputs\.critical == 'true'(?= && | \}\}$)/.test(guard))
+    problems.push("it does not run only on the critical flag");
+  if (!jobNeeds(job).includes("plan")) problems.push("it does not need the plan");
+  if (!jobNeeds(jobs.get("gate") ?? "").includes("mutants")) problems.push("the gate does not need it");
+  return problems;
+}
+
+test("the plan hands on the critical flag, and a mutants job, when there is one, runs only on it (B-159, B-151)", () => {
+  assert.match(ciJobs.get("plan"), /^ {6}critical: \$\{\{ steps\.plan\.outputs\.critical \}\}$/m);
+  assert.deepEqual(mutantsProblems(ci), []);
+  const planted = (guard, needs = "[plan, mutants]") =>
+    `x: y\njobs:\n  mutants:\n    needs: plan\n${guard ? `    if: ${guard}\n` : ""}    runs-on: ubuntu-latest\n  gate:\n    needs: ${needs}\n`;
+  const good = "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.critical == 'true' }}";
+  assert.deepEqual(mutantsProblems(planted(good)), []);
+  for (const guard of [
+    "",
+    "${{ !cancelled() && needs.plan.result == 'success' }}",
+    good.replace("== 'true'", "!= 'true'"),
+    good.replace(" }}", " || github.ref == 'refs/heads/main' }}"),
+  ])
+    assert.deepEqual(mutantsProblems(planted(guard)), ["it does not run only on the critical flag"], guard);
+  assert.deepEqual(mutantsProblems(planted(good, "plan")), ["the gate does not need it"]);
 });
 
 test("the review job checks the pushed branch or the pull request's head against main, with every commit (B-120)", () => {

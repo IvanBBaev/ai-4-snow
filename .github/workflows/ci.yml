@@ -1,9 +1,10 @@
 name: CI
 
-# Tiered CI (B-128; OD-38 C15, refined by OD-57 I4-U15). An item merges into main only
+# Tiered CI (B-128, B-159; OD-38 C15, refined by OD-57 I4-U15). An item merges into main only
 # once its exact SHA has a green `gate` from its pushed wp/<id> branch (OD-26, OD-38). `plan`
 # (scripts/ci-tier.mjs) diffs the push against the newest ancestor on the branch with a green gate,
-# else the merge base with main, and sorts the paths with scripts/ci-paths.json. The tiers, and
+# else the merge base with main (for a merge train always that merge base), and sorts the paths
+# with scripts/ci-paths.json. The tiers, and
 # their cost per push once the repository is private:
 #   docs    every path is documentation: `check`, and `coverage` in three
 #           shards with their merge (Linux, Node 22.13.0)                      about $0.01-0.03
@@ -14,8 +15,11 @@ name: CI
 #           one that runs `check` 45 (OD-77, E17-Q3), a Windows leg 25 (OD-75). A leg that no hosted
 #           runner acquires still fails after about 15 minutes, whatever its limit; only a re-run helps)
 #           a packaging path adds `pack-smoke` on Linux and Windows            about +$0.05
-#   full    a dispatch: every OS with every Node version running `npm run check`
-#           (perf tests included), and every pack smoke                        about $1.1-2.6
+#   full    a merge train (train/**, B-119) unless its whole diff against main is
+#           documentation, or a dispatch: every OS with every Node version running
+#           `npm run check` (perf tests included), and every pack smoke        about $1.1-2.6
+# The branch and full tiers also run `story`: the story tests on Linux, Windows and macOS with
+# Node 24.x, at most 3 minutes each (OD-57, I4-U15).
 # The coverage run goes to three runners, and a Windows or Linux `test:unit` leg to two (CHORE-016; OD-79,
 # E19-Q8; scripts/ci-shards.mjs has the numbers). `coverage-merge` holds every threshold over the three reports.
 # `gate` passes only when every job the plan wanted passed. On main, `audit` (scripts/ci-audit.mjs)
@@ -25,7 +29,7 @@ name: CI
 # Actions spend in the billing settings (proposed $50; $150 in the story wave's month, then $50).
 on:
   push:
-    branches: [main, 'wp/**']
+    branches: [main, 'wp/**', 'train/**']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -73,10 +77,11 @@ jobs:
   # A claim (B-118) pushes a new wp/<id> branch at a commit main already has: nothing new to test,
   # so the plan is skipped, and with it every other job. Each job below checks the plan's result in
   # its own `if:`: without a status function a job is skipped when any job it depends on, even
-  # through another, was skipped, and the audit is skipped on every push but main's.
+  # through another, was skipped, and the audit is skipped on every push but main's. A new train/** branch may
+  # also bring no new commit (its items were pushed on wp/**), and it is never a claim: it is planned.
   plan:
     needs: audit
-    if: ${{ !cancelled() && !(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]') && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.audit.outputs.green == 'true') }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.event.created && toJSON(github.event.commits) == '[]' && !startsWith(github.ref, 'refs/heads/train/')) && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.audit.outputs.green == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -86,9 +91,11 @@ jobs:
       tier: ${{ steps.plan.outputs.tier }}
       platform: ${{ steps.plan.outputs.platform }}
       packaging: ${{ steps.plan.outputs.packaging }}
+      critical: ${{ steps.plan.outputs.critical }}
       floor: ${{ steps.plan.outputs.floor }}
       coverage: ${{ steps.plan.outputs.coverage }}
       test: ${{ steps.plan.outputs.test }}
+      story: ${{ steps.plan.outputs.story }}
       pack: ${{ steps.plan.outputs.pack }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,6 +299,31 @@ jobs:
           AI4SNOW_DENYLIST_REQUIRED: ${{ vars.AI4SNOW_DENYLIST_REQUIRED }}
           TEST_SHARD: ${{ matrix.shard }}
 
+  # The story tests alone (test/story/**, B-159; OD-57, I4-U15), on every OS with Node 24.x, on the branch and full
+  # tiers. The shards of `test`, the coverage run and `npm run check` keep these files too. The 3 minutes are
+  # the budget of `npm run test:story`, its build included; the job's own limit covers the setup.
+  story:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.story != '[]' }}
+    name: story (${{ matrix.os }}, Node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.story) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run test:story
+        timeout-minutes: 3
+
   # Packs the tarball (prepack rebuilds build/), installs it globally into a temporary prefix
   # and runs --version, --help, guide, instances and a usage error (exit 64) through the
   # installed shims with an empty AI4SNOW_HOME. Windows covers Git Bash, PowerShell 7,
@@ -344,9 +376,10 @@ jobs:
 
   # The one check of a run (B-119 reads it; GitHub can require it): it passes only if the plan
   # passed and every other job passed or was left out by the plan. It never runs on a push to
-  # main, so a gate on a main SHA comes from that SHA's own branch (or a dispatch).
+  # main, so a gate on a main SHA comes from that SHA's own branch (or a dispatch). It names the tier
+  # it summed up in its log, its summary and an annotation of its check run (B-119 reads that one).
   gate:
-    needs: [plan, check, coverage, coverage-merge, test, pack-smoke, review]
+    needs: [plan, check, coverage, coverage-merge, test, story, pack-smoke, review]
     if: ${{ !cancelled() && needs.plan.result != 'skipped' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

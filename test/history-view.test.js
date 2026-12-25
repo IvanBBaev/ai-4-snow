@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendHistory, historyFile, maskLine, readHistory } from "../build/history.js";
-import { maskShown, shownText } from "../build/history-view.js";
+import { maskShown, maskStored, shownText } from "../build/history-view.js";
 import { MARKER, MASK_VERSION, maskLogLine } from "../build/mask/index.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
@@ -383,4 +383,23 @@ test("FIX-212: shownText reads each member alike and masks to itself, so that a 
   assert.equal(shownText("rule", "PERF-LIMIT", {}), "PERF-LIMIT");
   assert.deepEqual(maskShown({ message: `m ${a}` }), { message: `m ${M}` });
   assert.equal(maskShown({ script }).script, shownText("script", script, { script }));
+});
+
+test("a value nested deeper than the view reads is stored as the marker when it holds any text, and as it is when it holds none", () => {
+  const deep = (value) => {
+    let nested = value;
+    for (let level = 0; level < 200; level += 1) nested = [nested];
+    return nested;
+  };
+  const outermost = (value) => {
+    const line = { v: 2, extra: deep(value) };
+    const stored = maskStored(line);
+    return { same: stored === line, marked: JSON.stringify(stored).includes(JSON.stringify(M)) };
+  };
+  for (const text of ["words", { member: 1 }, [1, "words"], [{}, { member: null }]]) {
+    assert.deepEqual(outermost(text), { same: false, marked: true }, JSON.stringify(text));
+  }
+  for (const none of [1, true, null, {}, [], [1, null, {}, [false]]]) {
+    assert.deepEqual(outermost(none), { same: true, marked: false }, JSON.stringify(none));
+  }
 });

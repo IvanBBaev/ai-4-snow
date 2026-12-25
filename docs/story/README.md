@@ -70,6 +70,6 @@ B-903, the offline Story v0 (OD-51 I4-Q4): S0, then S1, end to end on the fake r
 - **The rule for every story item.** The item that fills a module deletes that module's row in the port table and
   keeps [skeleton.test.js](../../test/story/skeleton.test.js) and the invariant tests green. A row whose module is
   built fails the skeleton test, and so does a stub the skeleton reaches without a row. In the same change, the
-  item adds a row for each unbuilt module its real module now reaches (B-915 needs `kinds` and `environments`).
+  item adds a row for each unbuilt module its real module now reaches.
   It also gives the harness what its module reads: B-913 its test key's record in the harness's key folder, which
   is the `approvalKeyDir` the harness passes to `main`.

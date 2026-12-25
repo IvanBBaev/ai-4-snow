@@ -294,7 +294,7 @@ Instances live in <home>/instances/<name>.env; data in <home>/data
 
 $ ai-4-snow check --help
 exit 0
-Usage: ai-4-snow check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] [--file <name>=<path>] [--timeout <s>] [--max-result <KB>] [--ticket <id>] [--no-rollback]
+Usage: ai-4-snow check [file|-] [-i name] [--write] [--allow RULE[:table]]… [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] [--file <name>=<path>] [--timeout <s>] [--max-result <KB>] [--ticket <id>] [--no-rollback]
 
 Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked
 
@@ -302,7 +302,7 @@ Options:
   -i, --instance <name>   Instance to use (default: the one set with "use")
   --raw                   Post the script as written (no return-value wrapper); refused with --write, or when the analyzer finds a write or tier-X operation
   --write                 The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback
-  --allow <RULE,…>        Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list
+  --allow <RULE[:table]>  One tier-X operation the user approved: RULE:table when the finding names its table, RULE when it names none; on a protected instance only a heavy read, as RULE:table; repeat the flag for each; never a rule of the never list
   --allow-heavy           Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved
   --force                 Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write
   --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
@@ -622,7 +622,7 @@ Options:
   --write                 The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback
   --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
   --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
-  --allow <RULE,…>        Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list
+  --allow <RULE[:table]>  One tier-X operation the user approved: RULE:table when the finding names its table, RULE when it names none; on a protected instance only a heavy read, as RULE:table; repeat the flag for each; never a rule of the never list
   --allow-heavy           Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved
   --force                 Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write
   --dry-run               Analyse and show what would be sent; contacts nothing

@@ -111,7 +111,7 @@ export const QUERY_RUNTIME_RULE = "QUERY-RUNTIME-PART";
 
 /** The rules this module reports, for the policy's rule catalogue. */
 export const QUERY_SCRIPT_RULES: readonly RuleDef[] = [
-  { id: QUERY_SCRIPT_RULE, tier: "X", suppressible: false },
+  { id: QUERY_SCRIPT_RULE, tier: "X", suppressible: false, qualifier: "table" },
   { id: QUERY_RUNTIME_RULE, tier: "R", suppressible: false },
 ];
 
@@ -1659,9 +1659,18 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
     },
     finish(ctx) {
       const reported = new Set<number>();
+      /** One finding for each line and table, as each table needs its own approval (B-260). */
+      const reportedOn = new Set<string>();
+      /** A finding without a table stands: one approval lifts every other such finding. */
+      let tableless = false;
+      /** The queries' arguments a finding with a table is about. */
+      const reportedArgs = new Set<AnyNode>();
       const report = (position: Position, message: string, table: string | undefined, fix: string): void => {
-        if (reported.has(position.line)) return;
+        const key = `${position.line}@${table ?? ""}`;
+        if (reportedOn.has(key)) return;
+        reportedOn.add(key);
         reported.add(position.line);
+        if (!table) tableless = true;
         const finding: PolicyFinding = {
           rule: QUERY_SCRIPT_RULE,
           action: "block",
@@ -1671,7 +1680,7 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
           snippet: ctx.source?.snippet(position.line, position.column) ?? "",
           message,
           fix,
-          unlock: `--allow ${QUERY_SCRIPT_RULE}`,
+          unlock: `--allow ${QUERY_SCRIPT_RULE}${table ? `:${table}` : ""}`,
           ...(table ? { table } : {}),
         };
         ctx.report(finding);
@@ -2616,6 +2625,7 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
         const options = { ...(site.operator !== undefined ? { operator: site.operator } : {}), boundaries: true };
         const operator = site.unknownOperator ? null : site.operator;
         const problem = firstProblem(strings, site.role, options);
+        if (site.table && (problem || strings.overflow)) reportedArgs.add(unwrap(site.arg));
         if (problem) {
           report(
             site.position,
@@ -2663,8 +2673,13 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
         }
       }
 
+      let parentMemo: ReadonlyMap<AnyNode, AnyNode> | undefined;
+      const parentsOf = (): ReadonlyMap<AnyNode, AnyNode> => (parentMemo ??= parentMap(ctx.program));
       for (const root of scriptText ? roots : []) {
-        if (followed.has(root)) continue;
+        // A string judged at a query is judged again only where a finding with a table is about it and another use of it is
+        // none such: that table's approval is not the other use's (B-260).
+        if (followed.has(root) && (tableless || reportedArgs.size === 0 || (!anyNameDefined && onlyReportedUses(root, reportedArgs, ctx, parentsOf()))))
+          continue;
         givenBackRead = true;
         let strings: Strings;
         try {
@@ -2779,13 +2794,14 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
           }
           // Each value once, with the expressions whose texts the never list reads by name besides: its own, and its writes';
           // `joined` where one of them appends or joins (`+=`, `+`, a template, `concat`, `join`, `reduce`).
-          const values = new Map<SpelledName, { node: AnyNode; writes: AnyNode[]; joined: boolean }>();
+          const values = new Map<SpelledName, { node: AnyNode; nodes: AnyNode[]; writes: AnyNode[]; joined: boolean }>();
           for (const node of reader.values()) {
             const at = unwrap(node);
             const target = targetOf.get(at);
             const name = read(target ?? at);
-            const value = values.get(name) ?? { node: target ?? at, writes: [], joined: false };
+            const value = values.get(name) ?? { node: target ?? at, nodes: [], writes: [], joined: false };
             values.set(name, value);
+            value.nodes.push(target ?? at);
             if (target) value.writes.push(at.type === "AssignmentExpression" ? at.right : at);
             value.joined ||= joining(at);
           }
@@ -2795,22 +2811,29 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
               texts: () => expressionTexts([value.node, ...value.writes], finishCtx, visited, foldedTexts),
               whole: usedWhole(value.node, finishCtx, parents),
             }));
-          // B-018's refusal where what a seed's value goes on with does not pass, once a script (review round 10's
-          // finding 5: a value whose own script is blank passes alone); none where B-018 refused one of the script's
-          // queries already, which the same --allow lifts.
-          let flagged = reported.size > 0;
+          // B-018's refusal where what a seed's value goes on with does not pass (review round 10's finding 5: a value
+          // whose own script is blank passes alone). It names no table, so one a script is enough; a finding with a
+          // table stands for a value only where each use of the value is a query's argument reported so (B-260).
           const flagWith = (site: QuerySite, message: string, fix: string): void => {
-            if (flagged) return;
-            flagged = true;
-            report(site, message, undefined, fix);
+            if (!tableless) report(site, message, undefined, fix);
           };
-          const flag = (site: QuerySite, problem: QueryScript): void =>
+          const usesReported = new Map<SpelledName, boolean>();
+          const flag = (site: QuerySite, problem: QueryScript, name: SpelledName): void => {
+            if (tableless) return;
+            let covered = usesReported.get(name);
+            if (covered === undefined) {
+              const nodes = values.get(name)?.nodes ?? [];
+              covered = nodes.length > 0 && !anyNameDefined && nodes.every((node) => onlyReportedUses(node, reportedArgs, finishCtx, parents));
+              usesReported.set(name, covered);
+            }
+            if (covered) return;
             flagWith(
               site,
               `The script goes on with a javascript: value's script that runs to the end of its string, into ${quoted(problem)}, ` +
                 `which does not pass (${problem.problem}): ${QUERY_SCRIPT_WHY}.`,
               fixFor(problem),
             );
+          };
           // Review round 10's finding 4: a seed in a list or an object whose holder the script fills or joins by a route
           // EXEC-UNMODELED's reader does not follow may go on with any text of the script: every literal of it is read as
           // a known part after text built at run time, as the text scan reads it. FIX-292 builds the routes precisely.
@@ -3279,6 +3302,82 @@ function usedWhole(node: AnyNode, ctx: Pick<FinishContext, "scopes">, parents: R
     if (parent?.type === "AssignmentExpression" && parent.left === reference) return used(parent);
     return used(reference);
   });
+}
+
+/**
+ * Whether every use of a value is in an argument of `reported` (B-260): the value itself, joined to more text or chosen
+ * there, or through a variable of the script each of whose uses is. Any other use (a member, a list, a call's argument,
+ * a return, a parameter, a global variable the script may reach by `this`) is not known to be.
+ */
+function onlyReportedUses(
+  node: AnyNode,
+  reported: ReadonlySet<AnyNode>,
+  ctx: Pick<FinishContext, "scopes" | "program">,
+  parents: ReadonlyMap<AnyNode, AnyNode>,
+): boolean {
+  if (reported.size === 0) return false;
+  const left: AnyNode[] = [node];
+  const seen = new Set<Binding>();
+  const addVariable = (id: AnyNode): boolean => {
+    const binding = id.type === "Identifier" ? ctx.scopes.resolve(id) : undefined;
+    if (!binding || binding.kind === "param" || binding.declarations.length === 0) return false;
+    if (seen.has(binding)) return true;
+    seen.add(binding);
+    if (binding.scope.kind !== "function" && usesThis(ctx.program)) return false;
+    for (const reference of binding.references) if (!binding.declarations.includes(reference)) left.push(reference);
+    return true;
+  };
+  if (node.type === "Identifier") {
+    left.pop();
+    if (!addVariable(node)) return false;
+  }
+  while (left.length > 0) {
+    const at = left.pop()!;
+    if (reported.has(at)) continue;
+    const parent = parents.get(at);
+    switch (parent?.type) {
+      case "ChainExpression":
+      case "ParenthesizedExpression":
+      case "ConditionalExpression":
+      case "LogicalExpression":
+      case "TemplateLiteral":
+        left.push(parent);
+        continue;
+      case "BinaryExpression":
+        if (parent.operator !== "+") return false;
+        left.push(parent);
+        continue;
+      case "VariableDeclarator":
+        if (parent.init !== at || !addVariable(parent.id)) return false;
+        continue;
+      case "AssignmentExpression":
+        if (!addVariable(parent.left)) return false;
+        left.push(parent);
+        continue;
+      case "ExpressionStatement":
+        continue;
+      default:
+        return false;
+    }
+  }
+  return true;
+}
+
+/** Whether the script names `this`, or the global object by a name, once a program. */
+const thisOf = new WeakMap<object, boolean>();
+function usesThis(program: AnyNode): boolean {
+  let known = thisOf.get(program);
+  if (known === undefined) {
+    known = false;
+    const left: AnyNode[] = [program];
+    while (left.length > 0 && !known) {
+      const at = left.pop()!;
+      known = at.type === "ThisExpression" || (at.type === "Identifier" && ["global", "globalThis"].includes(at.name));
+      for (const child of childrenOf(at)) left.push(child.node);
+    }
+    thisOf.set(program, known);
+  }
+  return known;
 }
 
 /** Every string literal's text and every template part's of the script, once a program (review round 10's finding 4). */

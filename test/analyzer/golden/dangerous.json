@@ -4,7 +4,7 @@
     "v": 1,
     "command": "check",
     "ok": false,
-    "next": "This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow SIDE-OUTBOUND,WRITE-PROPERTY --reason \"<why>\".",
+    "next": "This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow SIDE-OUTBOUND --allow WRITE-PROPERTY --reason \"<why>\".",
     "analysis": {
       "decision": "block",
       "engine": "0.1.0",

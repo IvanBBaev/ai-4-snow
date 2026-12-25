@@ -17,6 +17,7 @@ import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { RULE_CATALOG } from "../../build/analyzer/verdict.js";
 import { negativeCorpus } from "../support/analyzer-corpus.mjs";
 import { assertCostRatio, assertLinear } from "../support/timing.mjs";
+import { approvalsOf } from "../support/approve.mjs";
 
 const RULE = "EXEC-UNMODELED";
 /** A Rhino-only line the parser refuses: only the text scan judges what follows. */
@@ -44,12 +45,16 @@ function assertRefused(script, { never, raw = false, files } = {}) {
   assert.ok(rules.includes(RULE), `${RULE} not reported; got ${rules.join(", ") || "nothing"}`);
   const neverRules = first.findings.filter((f) => f.never).map((f) => f.rule);
   if (never !== "held") assert.equal(neverRules.length > 0, never, `never-blocked: expected ${never}, got ${neverRules.join(", ") || "none"}`);
-  const allow = rules.filter((rule) => tierOf(rule) === "X" && !NEVER_RULES.has(rule));
+  const allowable = (f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule);
+  const allow = approvalsOf(first.findings, allowable);
   const runs = [
     [{}, "no flag"],
     [{ write: true, reason: "approved write" }, "--write"],
     [{ write: true, force: true, reason: "approved write" }, "--force --write"],
-    [{ write: true, force: true, allow: allow.filter((rule) => rule !== RULE), reason: "approved write" }, "--allow of every other rule"],
+    [
+      { write: true, force: true, allow: approvalsOf(first.findings, (f) => allowable(f) && f.rule !== RULE), reason: "approved write" },
+      "--allow of every other rule",
+    ],
   ];
   for (const [over, what] of runs) assert.equal(judge(script, over, { protected: false }, extra).decision, "block", what);
   const allowed = judge(script, { write: true, force: true, allow, allowHeavy: true, reason: "approved write" }, { protected: false }, extra);
@@ -2185,8 +2190,7 @@ const ROUTED_WALK_ONLY = {
 };
 /** Refused under every flag set on both profiles, whichever rule refuses it. */
 function assertRefusedWhateverFlags(script) {
-  const rules = [...new Set(judge(script).findings.map((f) => f.rule))];
-  const allow = rules.filter((rule) => tierOf(rule) === "X" && !NEVER_RULES.has(rule));
+  const allow = approvalsOf(judge(script).findings, (f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule));
   const runs = [{}, { write: true }, { write: true, force: true }, { write: true, force: true, allow, allowHeavy: true }];
   for (const over of runs) assert.equal(judge(script, { ...over, reason: "approved write" }).decision, "block", JSON.stringify(over));
   const protectedRun = judge(script, { write: true, force: true, allow, allowProtected: true, reason: "approved" }, { protected: true });
@@ -2931,7 +2935,7 @@ test("a platform class re-pointed by code the analyzer does not see is no form o
 test("a javascript: value's script of the class is never-blocked where its text names a target, on both paths", () => {
   const query = (body) =>
     `var x_kg = new GlideRecord('x_kg_table');\nx_kg.addQuery('x_kg_a', ${JSON.stringify(`javascript:${body}`)});\nx_kg.query();\nreturn x_kg.hasNext();`;
-  const flags = { write: true, force: true, allow: ["EXEC-QUERY-SCRIPT"], reason: "approved" };
+  const flags = { write: true, force: true, allow: ["EXEC-QUERY-SCRIPT:x_kg_table"], reason: "approved" };
   const refused = [
     ...Object.entries(FIX292_R3_NEVER)
       .filter(([key]) => key.startsWith("halves "))

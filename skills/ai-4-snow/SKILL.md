@@ -177,7 +177,7 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 - With `--write`, `--no-rollback`, `--no-history` and `--raw` exit 64. Every write run prints `historyId`, `rollbackContext`, `reversible`
   and `rollbackUntil` (`"unknown"` when the date could not be read). A rollback is the user's action, not a
   command: Script Execution History <historyId> → Rollback Script Execution, until <date>; records changed later are not restored; outbound calls, e-mail, events, async jobs and schema changes are not undone; never re-run it. Say so first.
-- `--allow RULE[,RULE]` unlocks a tier-X operation (outbound call, system property, a write on a table not named as a literal, code `WRITE-CODE`, MID queue `EXEC-REMOTE-MID`, …) only
+- `--allow RULE:table` (`--allow RULE` when the finding names no table; one flag for each approval) unlocks a tier-X operation (outbound call, system property, a write on a table not named as a literal, code `WRITE-CODE`, MID queue `EXEC-REMOTE-MID`, …) only
   when `next` names it and the user approved that operation. On a protected instance it unlocks only a heavy read, as the finding's `unlock` writes it (`RULE:table`): first fix the script; if the question needs that read, tell the user what it costs and let them decide with the confirmation. `SN_PERF_ALLOW` (indexed fields) is the user's to write.
 - Report the affected count; only `insert()` / `update()` return values prove a write. After
   `platformMessages.error` or `platformLog` (a business rule's error), even with `ok: true`, check
@@ -188,8 +188,8 @@ Only on an unprotected instance, after hard rule 3: count read-only, show the sc
 ```
 ai-4-snow run [file|-] -i <name> [--kb <build>] [--timeout <s>] [--dry-run]
               [--write --reason "<why>" [--ticket <id>]]
-              [--allow RULE[,RULE]] [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
-ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE]  # offline
+              [--allow RULE[:table]]... [--allow-heavy] [--force] [--file <name>=<path>] [--raw]
+ai-4-snow check [file|-] -i <name> [--write --reason "<why>"] [--allow RULE[:table]]...  # offline
 ai-4-snow probe -i <name>        # sign-in check; runs nothing
 ai-4-snow instances              # name, host, protected, dataClass, role, production, authorisation, ready, default
 ai-4-snow doctor [-i <name>]     # setup check (offline); show the user what fails

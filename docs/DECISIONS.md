@@ -409,7 +409,7 @@ status. D1–D4 continue as owner decisions in the review's OD list.
   most 10); `protected` keeps its own envelope. `next` is built deterministically: "Fix the N
   finding(s) with resolve=fix and run again." for fixable blocks, and for approvals one sentence
   naming the exact unlock flags, with every `--allow` rule in one comma-separated list (a
-  repeated `--allow` keeps only the last) and `--reason "<why>"` whenever `--write` or `--allow`
+  repeated `--allow` keeps only the last; amended by B-260: one repeated `--allow RULE[:table]` for each) and `--reason "<why>"` whenever `--write` or `--allow`
   is named. `check` runs without credentials and prints its own `check` document even when it
   blocks (exit 0 pass/warn, 3 block, 64 usage). `--write` implies `record_for_rollback` unless
   `--no-rollback`. A dry run needs no protected confirmation, since it sends nothing.

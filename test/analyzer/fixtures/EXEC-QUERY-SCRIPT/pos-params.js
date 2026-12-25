@@ -28,6 +28,8 @@ function x_kg_list([x_kg_a, x_kg_b]) {
   x_kg.addEncodedQuery('x_kg_field=j' + x_kg_b);
 }
 x_kg_list(['x', 'avascript:kgfix()']);
+// A finding without a table too: not every use of the value is known to be a reported query (B-260).
+// expect: EXEC-QUERY-SCRIPT@+1
 var { x_kg_d } = { x_kg_d: 'avascript:kgfix()' };
 // expect: EXEC-QUERY-SCRIPT@+1
 x_kg.addEncodedQuery('x_kg_field=j' + x_kg_d);

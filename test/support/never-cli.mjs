@@ -10,6 +10,7 @@ import { NEVER_RULES } from "../../build/never/index.js";
 import { runCli, testEnv, writeInstance } from "./cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "./fake-fetch.mjs";
 import { tempDir } from "./tmp.mjs";
+import { approvalsOf } from "./approve.mjs";
 
 /** One form of each rule: joined, in another case, through a variable or `global.GlideRecord`. */
 export const SCRIPTS = {
@@ -58,11 +59,20 @@ export async function cli(argv, script, profile = PROFILES.unprotected, { approv
   return { ...out, instance, inputHash };
 }
 
-/** The tier-X rules besides the never rule that the script triggers: what an `--allow` could name. */
-export function othersOf(script) {
-  const verdict = judgeScript(script, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, all: true });
-  return [...new Set(verdict.findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
-}
+/** The tier-X findings besides the never rule's that the script triggers. */
+const otherFindings = (script) =>
+  judgeScript(script, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, all: true }).findings.filter(
+    (f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule),
+  );
+
+/** Their rules: what a comment could name. */
+export const othersOf = (script) => [...new Set(otherFindings(script).map((f) => f.rule))];
+
+/** The entries that approve them, one for each rule and table (B-260). */
+export const allowOthers = (script) => approvalsOf(otherFindings(script));
+
+/** One `--allow` for each entry. */
+export const allowFlags = (script) => allowOthers(script).flatMap((entry) => ["--allow", entry]);
 
 export function assertRefused(rule, { exit, json, instance }, at) {
   assert.equal(exit, 3, at);
@@ -111,7 +121,7 @@ export function refusedEverywhere(entries) {
     test(`${what} (${rule}), literal and aliased: refused on every profile with every flag combination, nothing sent (B-946)`, async () => {
       for (const script of scripts) {
         const others = othersOf(script);
-        const allow = others.length ? ["--allow", others.join(",")] : [];
+        const allow = allowFlags(script);
         const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
         for (const [name, profile] of Object.entries(PROFILES)) {
           const write = ["--write", "--reason", "x"];

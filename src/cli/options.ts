@@ -45,7 +45,7 @@ export const OPTIONS = {
   write: { type: "boolean" },
   reason: { type: "string" },
   ticket: { type: "string" },
-  allow: { type: "string" },
+  allow: { type: "string", multiple: true },
   force: { type: "boolean" },
   "dry-run": { type: "boolean" },
   "no-rollback": { type: "boolean" },
@@ -103,8 +103,8 @@ export const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password",
   ],
   allow: [
-    "--allow <RULE,…>",
-    "Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list",
+    "--allow <RULE[:table]>",
+    "One tier-X operation the user approved: RULE:table when the finding names its table, RULE when it names none; on a protected instance only a heavy read, as RULE:table; repeat the flag for each; never a rule of the never list",
   ],
   force: [
     "--force",

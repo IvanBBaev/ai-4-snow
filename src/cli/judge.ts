@@ -107,13 +107,9 @@ export function fileGuard(ctx: Context): FileGuardOptions {
 
 /** The policy flags from the command line (--write, --allow, --force, the protected confirmation, --reason). */
 export function policyFlagsOf(ctx: Context): PolicyFlags {
-  const allow = (ctx.values.allow ?? "")
-    .split(",")
-    .map((rule) => rule.trim())
-    .filter(Boolean);
   return {
     write: Boolean(ctx.values.write),
-    allow,
+    allow: ctx.values.allow ?? [],
     force: Boolean(ctx.values.force),
     allowProtected: Boolean(ctx.values["allow-protected"]),
     ...(ctx.values["allow-heavy"] ? { allowHeavy: true } : {}),

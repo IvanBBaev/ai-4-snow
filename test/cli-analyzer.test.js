@@ -94,7 +94,7 @@ test("a write method as a template's tag needs --write --reason: --allow EXEC-DY
 test("a write method run by .call, .apply, .bind or Reflect.apply needs --write --reason: --allow EXEC-DYNAMIC-MEMBER alone never sends it (FIX-106)", async () => {
   for (const form of ["gr.update.call(gr);", "gr.update.apply(gr, []);", "gr.update.bind(gr)();", "Reflect.apply(gr.update, gr, []);"]) {
     // Reflect is a form of EXEC-UNMODELED's class (FIX-152), which the user allows too.
-    const allow = ["--force", "--allow", form.startsWith("Reflect") ? "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED" : "EXEC-DYNAMIC-MEMBER", "--reason", "user asked"];
+    const allow = ["--force", "--allow", "EXEC-DYNAMIC-MEMBER", ...(form.startsWith("Reflect") ? ["--allow", "EXEC-UNMODELED"] : []), "--reason", "user asked"];
     const script = WRITE.replace("gr.update();", form);
     const unapproved = await run(script, allow);
     assert.deepEqual([unapproved.exit, unapproved.json.failure, unapproved.json.ran], [3, "blocked", "no"], form);
@@ -111,7 +111,7 @@ test("a secret read as a template's tag or by .call, .apply, .bind or Reflect.ap
   const forms = ["gs.getProperty`K`", "gs.getProperty.call(gs, 'K')", "gs.getProperty.apply(gs, ['K'])", "gs.getProperty.bind(gs, 'K')()"];
   for (const form of ["gs.getProperty('K')", ...forms, "Reflect.apply(gs.getProperty, gs, ['K'])", "gs.getProperty`K${''}`"]) {
     const script = `return ${form.replace("K", "glide.smtp.password")};`;
-    const allow = (rules) => ["--force", "--allow", rules, "--reason", "user asked"];
+    const allow = (...rules) => ["--force", ...rules.flatMap((rule) => ["--allow", rule]), "--reason", "user asked"];
     const unapproved = await run(script, allow("EXEC-DYNAMIC-MEMBER"));
     assert.deepEqual([unapproved.exit, unapproved.json.failure, unapproved.json.ran], [3, "blocked", "no"], form);
     assert.deepEqual(unapproved.instance.calls, [], form);
@@ -120,10 +120,10 @@ test("a secret read as a template's tag or by .call, .apply, .bind or Reflect.ap
       form,
     );
     // Reflect is a form of EXEC-UNMODELED's class (FIX-152), which the user allows too.
-    const rules = `EXEC-DYNAMIC-MEMBER,DATA-SECRET-PROPERTY${form.startsWith("Reflect") ? ",EXEC-UNMODELED" : ""}`;
-    const approved = await run(script, allow(rules));
+    const rules = ["EXEC-DYNAMIC-MEMBER", "DATA-SECRET-PROPERTY", ...(form.startsWith("Reflect") ? ["EXEC-UNMODELED"] : [])];
+    const approved = await run(script, allow(...rules));
     assert.equal(approved.exit, 0, form);
-    const prod = await run(script, [...allow(rules), "--allow-protected", "--ticket", "CHG1"], {
+    const prod = await run(script, [...allow(...rules), "--allow-protected", "--ticket", "CHG1"], {
       protectedProd: true,
       instance: "prod",
     });
@@ -681,8 +681,8 @@ test("the wrapper's write helpers taken without a call, through an alias or dest
     // Once the user approves the write (and the dynamic member), the run is a write: rollback is
     // recorded. A helper taken without a call may run on any record, so the run's parameters name no
     // table of it, and no allow sends it (FIX-159).
-    const allow = ["EXEC-DYNAMIC-MEMBER", ...(taken ? ["WRITE-UNRESOLVED-TABLE"] : [])].join(",");
-    const sent = await run(script, [...extra, "--write", "--reason", "user asked", "--allow", allow]);
+    const allow = ["EXEC-DYNAMIC-MEMBER", ...(taken ? ["WRITE-UNRESOLVED-TABLE"] : [])].flatMap((rule) => ["--allow", rule]);
+    const sent = await run(script, [...extra, "--write", "--reason", "user asked", ...allow]);
     if (taken) {
       assert.deepEqual([sent.exit, sent.json.failure, sent.instance.calls], [3, "blocked", []], script);
       const held = sent.json.analysis.findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
@@ -702,7 +702,8 @@ const POLICY_WRITES = {
 };
 // B-019: WRITE-POLICY-PROPERTY is the never list's first row, so `--allow WRITE-POLICY-PROPERTY`
 // is a usage error (exit 64); the last combination allows the other rules the script triggers.
-const POLICY_FLAGS = [[], ["--write", "--reason", "x"], ["--force"], ["--write", "--reason", "x", "--force", "--allow", "WRITE-PROPERTY,WRITE-SECURITY-TABLE"]];
+const OTHERS = ["--allow", "WRITE-PROPERTY", "--allow", "WRITE-SECURITY-TABLE"];
+const POLICY_FLAGS = [[], ["--write", "--reason", "x"], ["--force"], ["--write", "--reason", "x", "--force", ...OTHERS]];
 
 for (const [name, script] of Object.entries(POLICY_WRITES)) {
   test(`a write of ai4snow.policy (${name}) is refused with every flag combination and sends nothing`, async () => {
@@ -716,7 +717,7 @@ for (const [name, script] of Object.entries(POLICY_WRITES)) {
       assert.match(json.next, /instance owner sets it, in the instance/);
       assert.ok(!json.next.includes("--allow"));
     }
-    const allowed = await run(script, ["--write", "--reason", "x", "--allow", "WRITE-POLICY-PROPERTY,WRITE-PROPERTY,WRITE-SECURITY-TABLE"]);
+    const allowed = await run(script, ["--write", "--reason", "x", "--allow", "WRITE-POLICY-PROPERTY", ...OTHERS]);
     assert.deepEqual([allowed.exit, allowed.json.failure], [64, "usage"]);
     assert.match(allowed.json.message, /--allow WRITE-POLICY-PROPERTY: WRITE-POLICY-PROPERTY is on the never list; no flag unlocks it/);
     assert.deepEqual(allowed.instance.calls, []);

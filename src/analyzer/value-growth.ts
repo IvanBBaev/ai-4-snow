@@ -521,8 +521,8 @@ export interface GrowthOptions {
    * judged from the script it starts as well.
    */
   readonly chains?: KeywordChains;
-  /** B-018's refusal where an alternative does not pass (`EXEC-QUERY-SCRIPT`), at the site of the seed that reaches it (finding 5). */
-  readonly flag?: (site: QuerySite, problem: QueryScript) => void;
+  /** B-018's refusal where an alternative of a value does not pass (`EXEC-QUERY-SCRIPT`), at the site of the seed that reaches it (finding 5): asked for each such value (B-260). */
+  readonly flag?: (site: QuerySite, problem: QueryScript, value: SpelledName) => void;
   readonly report: (finding: Finding) => void;
 }
 
@@ -591,7 +591,8 @@ export function judgeGrowth(options: GrowthOptions): void {
   for (const leaf of leaves) reach(leaf, options.site);
 
   const reader = new Reader(options.runTime?.texts, options.once, chains);
-  const judged = new Set<string>();
+  /** Each alternative judged, with what does not pass in it: equal ones are judged once, and flagged for each value. */
+  const judged = new Map<string, QueryScript | undefined>();
   let text = 0;
   let refused = false;
   const refuse = (site: QuerySite): void => {
@@ -615,14 +616,21 @@ export function judgeGrowth(options: GrowthOptions): void {
     if (value.whole === false) continue;
     for (const seq of read.seqs as ReadonlyArray<readonly QueryPiece[]>) {
       const key = keyOf(seq);
-      if (judged.has(key)) continue;
-      judged.add(key);
+      if (judged.has(key)) {
+        const known = judged.get(key);
+        if (known) options.flag?.(site, known, value.name);
+        continue;
+      }
+      const problem = sequenceProblem(seq, "either", { blank: true, boundaries: true });
+      judged.set(key, problem);
       text += key.length;
       if (text > MAX_GROWTH_TEXT) {
         refuse(site);
         break;
       }
-      judgeSequence(judge, seq, site, report, options.flag);
+      if (!problem) continue;
+      options.flag?.(site, problem, value.name);
+      judgeSequence(judge, seq, problem, site, report);
     }
     if (text > MAX_GROWTH_TEXT) break;
   }
@@ -704,17 +712,8 @@ export function chainsAt(chains: KeywordChains, text: string): boolean {
   return chains.completing.has(keywordState(0, text)) || chains.ends.has(text);
 }
 
-/** One alternative, as B-018 judges a string: where it does not pass, the never list judges its values' scripts (judgeBodies). */
-function judgeSequence(
-  judge: QueryBodyJudge,
-  seq: readonly QueryPiece[],
-  site: QuerySite,
-  report: (finding: Finding) => void,
-  flag?: (site: QuerySite, problem: QueryScript) => void,
-): void {
-  const problem = sequenceProblem(seq, "either", { blank: true, boundaries: true });
-  if (!problem) return;
-  flag?.(site, problem);
+/** One alternative that does not pass as B-018 judges a string: the never list judges its values' scripts (judgeBodies). */
+function judgeSequence(judge: QueryBodyJudge, seq: readonly QueryPiece[], problem: QueryScript, site: QuerySite, report: (finding: Finding) => void): void {
   const runs = joinPieces(seq);
   if (runs.every((run) => "text" in run)) {
     // The instance runs the joined text as one script: one that does not parse is refused, also where it runs into

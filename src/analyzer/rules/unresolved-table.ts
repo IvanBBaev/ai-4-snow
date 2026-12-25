@@ -125,13 +125,16 @@ import { isInsert, logInsert, logTable } from "./write.js";
 export const UNRESOLVED_TABLE_RULE = "WRITE-UNRESOLVED-TABLE";
 
 /** The rule this module adds, for the policy's rule catalogue. */
-export const UNRESOLVED_TABLE_RULES: readonly RuleDef[] = [{ id: UNRESOLVED_TABLE_RULE, tier: "X", suppressible: false }];
+export const UNRESOLVED_TABLE_RULES: readonly RuleDef[] = [{ id: UNRESOLVED_TABLE_RULE, tier: "X", suppressible: false, qualifier: "table" }];
 
 /** Variables and parameters followed from one record to where it is created, at most: past it the table is not resolved. */
 export const MAX_RECORD_STEPS = 16;
 
 /** Tables one record is followed to, at most: past it the table is not resolved. A helper's tables beside the unknown value count apart (FIX-142, FIX-197). */
 export const MAX_RECORD_TABLES = 64;
+
+/** Findings of a write's further tables under one rule, at most: past it such a rule and table is reported only where it is new (B-260). A write's first finding of each rule is always reported. */
+export const MAX_TABLE_REPORTS = 1024;
 
 /**
  * How only a record of the helper beside the unknown value gives a table, by which goes first past
@@ -273,8 +276,8 @@ interface Site {
   escape?: true;
 }
 
-/** The tier-X rules of some tables: the first table each comes from, and how many more have it. */
-type TableRules = ReadonlyMap<string, { table: string; entry: TableEntry; more: number }>;
+/** The tier-X rules of some tables: one for each rule and table, as each needs its own approval (B-260). */
+type TableRules = ReadonlyArray<{ rule: string; table: string; entry: TableEntry }>;
 
 /** Where a followed record comes from: the literal tables it is on, and whether it may be another value too. */
 interface RecordTables {
@@ -1279,11 +1282,18 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
 
   const rulesOfTable = new Map<string, ReadonlyMap<string, TableEntry>>();
   const rulesOfSet = new Map<ReadonlySet<string>, TableRules>();
-  /** The tier-X rules of a record's tables, one finding each however many of the tables have it. */
+  const firstOfSet = new Map<TableRules, TableRules>();
+  /** The first entry of each rule. */
+  const firstOfRules = (rules: TableRules): TableRules => {
+    let first = firstOfSet.get(rules);
+    if (!first) firstOfSet.set(rules, (first = [...new Map([...rules].reverse().map((r) => [r.rule, r])).values()].reverse()));
+    return first;
+  };
+  /** The tier-X rules of a record's tables, one for each table that has it: at most MAX_RECORD_TABLES tables. */
   const rulesOf = (tables: ReadonlySet<string>): TableRules => {
     const known = rulesOfSet.get(tables);
     if (known) return known;
-    const out = new Map<string, { table: string; entry: TableEntry; more: number }>();
+    const out: Array<{ rule: string; table: string; entry: TableEntry }> = [];
     for (const table of tables) {
       let rules = rulesOfTable.get(table);
       if (!rules) {
@@ -1291,11 +1301,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         for (const entry of tableEffects(table)) for (const rule of entry.rules) if (TIER_X.has(rule) && !byRule.has(rule)) byRule.set(rule, entry);
         rulesOfTable.set(table, (rules = byRule));
       }
-      for (const [rule, entry] of rules) {
-        const first = out.get(rule);
-        if (first) first.more++;
-        else out.set(rule, { table, entry, more: 0 });
-      }
+      for (const [rule, entry] of rules) out.push({ rule, table, entry });
     }
     rulesOfSet.set(tables, out);
     return out;
@@ -1312,7 +1318,7 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       column,
       snippet: ctx.source?.snippet(line, column) ?? "",
       message,
-      ...(held ? {} : { unlock: `--allow ${rule}` }),
+      ...(held ? {} : { unlock: `--allow ${rule}${more.table === undefined ? "" : `:${more.table}`}` }),
       ...more,
     } as PolicyFinding;
     if (trimmed) TRIMMED.add(finding);
@@ -1416,6 +1422,10 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
       let recordLetGo: boolean | undefined;
       const letsGo = (): boolean =>
         (recordLetGo ??= bindsRecordClass(ctx.scopes) || escaped.some((node) => ctx.valueOf(node).some((v) => v.kind === "GR" || v.kind === "GQ")));
+      // Every rule and table is reported at least once; past the bound, not again at each further write (B-260).
+      const reportedPairs = new Set<string>();
+      const allReported = new Set<TableRules>();
+      let tableReports = 0;
       /** Reports a write; true where it reports WRITE-UNRESOLVED-TABLE as a run on a value the analyzer cannot type would: held, or in a frame. */
       const judge = (site: Site): boolean => {
         if (site.escaped && !letsGo()) return false;
@@ -1457,9 +1467,21 @@ export function unresolvedTableRules(options: UnresolvedTableOptions = {}): Walk
         // The table rules see the tables written here (`seen`), and no other: the others' findings come from here.
         const seen = site.seen;
         const tables = seen?.size ? new Set([...found.tables].filter((table) => !seen.has(table))) : found.tables;
-        for (const [rule, { table, entry, more }] of rulesOf(tables)) {
-          report(ctx, rule, site, tableMessage(site.what, more > 0 ? `${table} and ${more} more such table${more > 1 ? "s" : ""}` : table, entry));
+        const named = new Set<string>();
+        const rules = rulesOf(tables);
+        // Past the bound, tables that are all reported give no more than each rule's first: the cost stays bounded too.
+        const firstOnly = tableReports >= MAX_TABLE_REPORTS && allReported.has(rules);
+        for (const { rule, table, entry } of firstOnly ? firstOfRules(rules) : rules) {
+          const pair = `${rule}:${table}`;
+          if (named.has(rule)) {
+            if (tableReports >= MAX_TABLE_REPORTS && reportedPairs.has(pair)) continue;
+            tableReports++;
+          }
+          named.add(rule);
+          reportedPairs.add(pair);
+          report(ctx, rule, site, tableMessage(site.what, table, entry), { table });
         }
+        allReported.add(rules);
         // As the write rules report an insert into the system log where they see its table (write.ts, B-947).
         const log = site.inserts !== undefined && logTable(seen ?? []) === undefined ? logTable(found.tables) : undefined;
         if (log !== undefined) {

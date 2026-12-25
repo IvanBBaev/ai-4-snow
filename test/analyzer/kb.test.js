@@ -18,6 +18,7 @@ import { syntheticScript } from "../support/analyzer-synthetic.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { assertCostRatio } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
+import { judgeApproved } from "../support/approve.mjs";
 
 let knowledge;
 before(() => {
@@ -1280,7 +1281,7 @@ test("FIX-120: a condition the analyzer reads keeps its verdict on a bulk write"
     // Rows of the negated query are read, and the write's rows are selected by others'.
     `${incident("gr.addQuery('assigned_to', '!=', A4S.params.user);\ngr.setLimit(5);\ngr.query();", "while (gr.next()) gs.info(gr.getValue('number'));")}\nvar d = new GlideRecord('problem');\nd.addQuery('active', false);\nd.deleteMultiple();`,
   ]) {
-    const verdict = judge(script, writing({ allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNFILTERED-BULK", "SIDE-EVENT"] }));
+    const verdict = judgeApproved((flags) => judge(script, writing(flags)), { allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNFILTERED-BULK", "SIDE-EVENT"] });
     assert.deepEqual([kbFindings(verdict.findings).map((f) => f.message), verdict.decision === "block"], [[], false], script);
   }
 });
@@ -1370,9 +1371,14 @@ test("a table whose knowledge has a script field is WRITE-CODE (X), current or s
   for (const stale of [undefined, "the knowledge is 45 days old"]) {
     const verdict = judge(script, { stale, flags: { write: true, reason: "r" } });
     const code = verdict.findings.find((f) => f.rule === "WRITE-CODE");
-    assert.deepEqual([code?.action, code?.unlock, code?.table, verdict.decision], ["block", "--allow WRITE-CODE", "x_acme_wo_rule", "block"], String(stale));
+    assert.deepEqual(
+      [code?.action, code?.unlock, code?.table, verdict.decision],
+      ["block", "--allow WRITE-CODE:x_acme_wo_rule", "x_acme_wo_rule", "block"],
+      String(stale),
+    );
   }
-  assert.equal(judge(script, { flags: { write: true, reason: "r", allow: ["WRITE-CODE"] } }).decision, "warn");
+  assert.equal(judge(script, { flags: { write: true, reason: "r", allow: ["WRITE-CODE"] } }).decision, "block", "the bare rule");
+  assert.equal(judge(script, { flags: { write: true, reason: "r", allow: ["WRITE-CODE:x_acme_wo_rule"] } }).decision, "warn");
   const order = judge(script.replace("x_acme_wo_rule", "x_acme_wo_order").replace("u_name = 'Route'", "u_priority = 2"), {
     flags: { write: true, reason: "r" },
   });

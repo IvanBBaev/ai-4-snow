@@ -12,6 +12,7 @@ import { openSchema } from "../../build/knowledge/schema.js";
 import { writeKnowledge } from "../../build/knowledge/store.js";
 import { plausible } from "../support/knowledge.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
+import { approvalsFor, approvalsOf, judgeApproved } from "../support/approve.mjs";
 import { RULES, analyze, flags, decide, tierOf, RHINO_LINE, ES2021, tierXOf, judgeTagged, refused } from "../support/bypass.mjs";
 
 // ---------------------------------------------------------------------------------------
@@ -304,7 +305,7 @@ for (const [name, script, target] of WRAPPER_INTERNAL) {
       [every, { protected: false }],
       [{ force: true }, { protected: true }],
     ]) {
-      const verdict = judgeScript(script, { flags: flags(over), context, all: true, ...(target ? { target } : {}) });
+      const verdict = judgeApproved((given) => judgeScript(script, { flags: flags(given), context, all: true, ...(target ? { target } : {}) }), over);
       const finding = verdict.findings.find((f) => f.rule === "META-WRAPPER-INTERNAL");
       assert.ok(finding, `not reported; got ${verdict.findings.map((f) => f.rule).join(", ") || "nothing"}`);
       assert.deepEqual([finding.action, finding.resolve], ["block", "fix"], JSON.stringify(over));
@@ -559,7 +560,10 @@ const UNLOADED_HELD = [
 
 for (const [name, script, over, why] of UNLOADED_HELD) {
   test(`a gap of CORR-UPDATE-UNLOADED is refused whatever the allow, on a table the parameters do not name (FIX-159): ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
+    const verdict = judgeApproved(
+      (given) => judgeScript(script, { flags: flags({ ...given, reason: "approved write" }), context: { protected: false }, all: true }),
+      over,
+    );
     assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"), why);
     const blocks = verdict.findings.filter((f) => f.action === "block");
     assert.deepEqual([verdict.decision, [...new Set(blocks.map((f) => `${f.rule} ${f.resolve}`))]], ["block", ["WRITE-UNRESOLVED-TABLE none"]]);
@@ -568,7 +572,10 @@ for (const [name, script, over, why] of UNLOADED_HELD) {
 
 for (const [name, , over, loaded] of UNLOADED_FOLLOWED) {
   test(`its neighbour with a tested load before the write keeps its verdict (FIX-252): ${name}`, () => {
-    const verdict = judgeScript(loaded, { flags: flags({ ...over, reason: "approved write" }), context: { protected: false }, all: true });
+    const verdict = judgeApproved(
+      (given) => judgeScript(loaded, { flags: flags({ ...given, reason: "approved write" }), context: { protected: false }, all: true }),
+      over,
+    );
     assert.ok(!verdict.findings.some((f) => f.rule === "CORR-UPDATE-UNLOADED"));
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", verdict.decision);
   });
@@ -1862,7 +1869,7 @@ for (const [name, code] of [
     const script = `var kgfixRec = new GlideRecord('sys_user_has_role');\n${code}`;
     for (const text of [script, `${RHINO_LINE}${script}`]) {
       const judge = (over) => judgeScript(text, { flags: flags({ reason: "approved run", ...over }), context: { protected: false }, all: true });
-      const allow = [...new Set(judge({}).findings.map((f) => f.rule))].filter((rule) => RULES.has(rule) && tierOf(rule) === "X" && !NEVER_RULES.has(rule));
+      const allow = tierXOf(judge({}), NEVER_RULES);
       const verdict = judge({ write: true, force: true, allowHeavy: true, allow: [...new Set([...allow, "WRITE-UNRESOLVED-TABLE"])] });
       const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
       assert.equal(verdict.decision, "block", text);
@@ -1979,7 +1986,8 @@ const TAKEN_HELPERS = [
   ["bound with its table", "", (t) => `A4S.table.bind(A4S, '${t}')()`, null],
   ["run by Reflect.apply", "", (t) => `Reflect.apply(A4S.table, A4S, ['${t}'])`, null],
 ];
-const judgeTaken = (script, over, isProtected = false) => judgeScript(script, { flags: flags(over), context: { protected: isProtected }, target: ES2021 });
+const judgeTaken = (script, over, isProtected = false) =>
+  judgeApproved((given) => judgeScript(script, { flags: flags(given), context: { protected: isProtected }, target: ES2021 }), over);
 const KGFIX_SCAN = "kgfixLogs.query();\nwhile (kgfixLogs.next()) gs.info(kgfixLogs.getUniqueValue());\nreturn 1;";
 const KGFIX_WINDOWED = `${KGFIX_WINDOW}\n${KGFIX_SCAN}`;
 for (const [name, before, call, tag] of TAKEN_HELPERS) {
@@ -2374,7 +2382,7 @@ for (const [name, record] of DOUBTED_RECORDS) {
         member,
       );
       assert.equal(atfPolicy(findings, { force: true }).decision, "block", member);
-      const allowX = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
+      const allowX = approvalsOf(findings, (f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule));
       const refused = atfPolicy(findings, { write: true, reason: "x", allow: allowX, allowProtected: true, force: true }, { protected: true });
       assert.ok(refused.refused.includes("EXEC-ATF"), member);
       assert.ok(
@@ -2449,13 +2457,17 @@ function negatedBulkKnowledge() {
 }
 const NEGATED_RULES = new Set(["KB-REFERENCE-LITERAL", "KB-CHOICE-VALUE", "KB-UNREAD-CONDITION"]);
 const judgeNegated = (script, { over = {}, stale, context = { protected: false }, files } = {}) =>
-  judgeScript(script, {
-    flags: flags({ write: true, reason: "approved write", ...over }),
-    context,
-    all: true,
-    knowledge: stale ? { ...negatedBulkKnowledge(), stale } : negatedBulkKnowledge(),
-    ...(files ? { files } : {}),
-  });
+  judgeApproved(
+    (given) =>
+      judgeScript(script, {
+        flags: flags({ write: true, reason: "approved write", ...given }),
+        context,
+        all: true,
+        knowledge: stale ? { ...negatedBulkKnowledge(), stale } : negatedBulkKnowledge(),
+        ...(files ? { files } : {}),
+      }),
+    over,
+  );
 
 // FIX-089: the KB rules judge the record an aliased A4S.table makes, as that of A4S.table.
 for (const [name, before, api] of A4S_FORMS) {
@@ -3526,12 +3538,13 @@ for (const [method, on, secret, plain, rule, before] of SECRET_READS) {
         assert.deepEqual(secretRules(judgeTagged(script(secret))), [`${rule}:block`]);
         assert.deepEqual(secretRules(judgeTagged(script(plain))), []);
         // Every other rule allowed, the read still needs its own.
-        const others = tierXOf(judgeTagged(script(secret))).filter((r) => r !== rule);
+        const others = tierXOf(judgeTagged(script(secret)), new Set([rule]));
+        const every = [...others, ...approvalsFor(judgeTagged(script(secret)).findings, rule)];
         assert.equal(judgeTagged(script(secret), { allow: others }).decision, "block");
-        assert.notEqual(judgeTagged(script(secret), { allow: [...others, rule] }).decision, "block");
+        assert.notEqual(judgeTagged(script(secret), { allow: every }).decision, "block");
         // A protected profile refuses it, whatever is allowed.
         const prod = judgeScript(script(secret), {
-          flags: flags({ allow: [...others, rule], allowProtected: true, reason: "approved", ticket: "CHG1" }),
+          flags: flags({ allow: every, allowProtected: true, reason: "approved", ticket: "CHG1" }),
           context: { protected: true },
           all: true,
           target: ES2021,
@@ -4210,7 +4223,7 @@ for (const [name, script] of ATF_STARTS) {
         `${JSON.stringify(over)}: neither --force nor a comment lowers it`,
       );
     }
-    const allowX = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
+    const allowX = approvalsOf(findings, (f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule));
     const written = atfPolicy(findings, { write: true, reason: "the user approved the test run", allow: allowX });
     assert.ok(
       atf(written).every((f) => f.action === "info"),
@@ -4247,7 +4260,7 @@ for (const [name, script] of ATF_SCAN) {
       plain.findings.map((f) => f.rule).join(", "),
     );
     assert.equal(judge({ force: true }).decision, "block", "FIX-009: never with --force alone");
-    const allow = [...new Set(plain.findings.filter((f) => RULES.has(f.rule) && tierOf(f.rule) === "X").map((f) => f.rule))];
+    const allow = tierXOf(plain);
     const written = judge({ force: true, write: true, reason: "approved write", allow });
     assert.ok(
       written.findings.filter((f) => f.rule === "EXEC-ATF").every((f) => f.action === "info"),
@@ -4372,13 +4385,10 @@ const kgfixRun = (script, over = {}, isProtected = false, extra = {}) =>
   judgeScript(script, { flags: flags({ reason: "approved run", ...over }), context: { protected: isProtected }, all: true, target: ES2021, ...extra });
 /** Refused by `rule` under every flag: --write and --force with every other rule of tier X allowed, and on a confirmed protected run. */
 const kgfixRefusedBy = (script, rule, extra = {}) => {
-  const allow = [
-    ...new Set(
-      kgfixRun(script, { write: true }, false, extra)
-        .findings.filter((f) => f.action === "block" && f.rule !== rule && RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule))
-        .map((f) => f.rule),
-    ),
-  ];
+  const allow = approvalsOf(
+    kgfixRun(script, { write: true }, false, extra).findings,
+    (f) => f.action === "block" && f.rule !== rule && RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule),
+  );
   for (const [over, isProtected] of [
     [{ write: true, force: true, allowHeavy: true, allow }, false],
     [{ write: true, force: true, allowHeavy: true, allowProtected: true, allow }, true],
@@ -4726,7 +4736,7 @@ test("with no channel that may replace it, A4S.table keeps its trusted record (F
   const helper = kgfixRun("var kgfixR = new GlideRecord('sys_db_object');\nif (kgfixR.get('x_kg_id')) A4S.mustUpdate(kgfixR);\nreturn 1;", {
     write: true,
     force: true,
-    allow: ["WRITE-SCHEMA"],
+    allow: ["WRITE-SCHEMA:sys_db_object"],
   });
   assert.ok(!helper.findings.some((f) => NEVER_RULES.has(f.rule)), "the wrapper's mustUpdate sets no field");
 });
@@ -4804,13 +4814,10 @@ const kgfixRefusedBesideUnresolved = (script, rule, extra = {}) => {
       `${expected} expected:\n${script}\n${both.findings.map((f) => f.rule).join(", ")}`,
     );
   // Allowing the unresolved table, or every other rule of tier X, leaves the table's own rule.
-  const allow = [
-    ...new Set(
-      both.findings
-        .filter((f) => f.action === "block" && f.rule !== rule && RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule))
-        .map((f) => f.rule),
-    ),
-  ];
+  const allow = approvalsOf(
+    both.findings,
+    (f) => f.action === "block" && f.rule !== rule && RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule),
+  );
   const verdict = kgfixRun(script, { write: true, force: true, allow }, false, extra);
   assert.ok(
     verdict.findings.some((f) => f.rule === rule && f.action === "block"),

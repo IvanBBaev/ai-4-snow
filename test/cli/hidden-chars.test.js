@@ -64,7 +64,7 @@ const EVERY_PATH = [
   ["run", ["-i", "dev"]],
   ["run", ["-i", "dev", "--force"]],
   ["run", ["-i", "dev", "--write", "--reason", "the user asked"]],
-  ["run", ["-i", "dev", "--force", "--write", "--reason", "the user asked", "--allow", `${RULE},WRITE-DML`]],
+  ["run", ["-i", "dev", "--force", "--write", "--reason", "the user asked", "--allow", RULE, "--allow", "WRITE-DML"]],
   ["run", ["-i", "dev", "--allow", RULE]],
   ["run", ["-i", "dev", "--allow-heavy"]],
   ["run", ["-i", "dev", "--raw", "--force"]],

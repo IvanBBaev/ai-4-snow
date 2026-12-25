@@ -165,7 +165,9 @@ These hold today, on `main`:
   properties, security tables, code tables, MID server writes, schema changes and table drops
   (`TableUtils.drop*`, B-035), encryption, dynamic evaluation, Java access, scheduled
   jobs, unfiltered bulk writes, writes on a table the analyzer cannot resolve, …) also need
-  `--allow RULE`, except the rules of [the never list](#the-never-list) (role and group grants,
+  `--allow RULE:<table>` for each table the finding names, or `--allow RULE` where it names none (B-260:
+  a bare rule never unlocks a finding on a known table, and neither form anything on a protected
+  instance but a heavy read), except the rules of [the never list](#the-never-list) (role and group grants,
   impersonation, decryption, writes of passwords and credentials, … B-946), which no flag unlocks
   (`--allow` of one exits 64), and a write on a table the analyzer cannot resolve that the run's
   parameters do not name, which no flag sends either ([FIX-159](#writes-on-a-table-the-analyzer-cannot-resolve)). Tiers W
@@ -672,7 +674,7 @@ through `.call` or `.apply` or of a name taken without a call, so it refuses suc
 the flags, and counts a drop of extensions there as one of every listed table. Failing closed, that
 refuses a customer table's drops in those forms too: call the method on the `TableUtils` of that
 table (`new TableUtils('x_acme_tmp').dropTableAndExtensions()`). A drop of another table keeps its
-tier, `WRITE-SCHEMA` (X), which `--allow WRITE-SCHEMA` sends on a profile that is not protected
+tier, `WRITE-SCHEMA` (X), which `--allow WRITE-SCHEMA:<table>` sends on a profile that is not protected
 ([Analyzer limits](#analyzer-limits)).
 
 **Rights and credentials (B-946).** Four rows refuse what only a person does: grant a role or a group,
@@ -828,7 +830,7 @@ frame yet (B-915). `--allow NEVER-TABLEUTILS-DROP` exits 64, inside a frame and 
 frame opens, FRAME-READ-STRICT (B-967) refuses any `TableUtils` call in it before any request,
 with this row behind it. Outside a frame a drop of a listed table is refused as that table's rows
 (FIX-154, above), and a drop of another table keeps its tier, `WRITE-SCHEMA` (X):
-`--allow WRITE-SCHEMA` unlocks it on a profile that is not protected, a protected profile refuses
+`--allow WRITE-SCHEMA:<table>` unlocks it on a profile that is not protected, a protected profile refuses
 it whatever the flags, its dry run with `--allow-protected` included, in the forms the analyzer
 sees ([Analyzer limits](#analyzer-limits)), and the finding's `table` names the table from the
 method's literal argument, or else from the constructor's (absent when the analyzer cannot
@@ -1345,8 +1347,8 @@ is the frame's row inside one (FIX-154, the lead's call of 06:49, 2026-12-17), a
 it, up to the first text built at run time, where the script, or another such value's script of it,
 may change the global object or a platform global first (FIX-265, below); its literal write targets
 join the script's for `before()`. A never-list
-write there is refused like any other, on every profile, and `--allow EXEC-QUERY-SCRIPT` lifts only
-B-018's own finding. A condition with text built at run time may hold or start such a script
+write there is refused like any other, on every profile, and `--allow EXEC-QUERY-SCRIPT:<table>`
+(the bare rule for a finding without a table) lifts only B-018's own finding. A condition with text built at run time may hold or start such a script
 (FIX-156): there the never list reads every known text of the condition (its parts, the known texts
 a call's result may hold, its receiver's and its arguments', and every literal and fold's text of
 the condition's expression, a function's inside it included; on the text scan also the literals of
@@ -1691,9 +1693,9 @@ an update set's, an attachment's, a job run's or a flow's), a name that runs cod
 a call by a name computed at run time. The refusal names the first such change, by its line and an
 excerpt (another value's script's by the line of its string), in its message, its fix and `next`,
 and `next` names no flag, only the two fixes: leave the global object and the platform's globals as
-they are, or make the write in the script itself. `--allow EXEC-QUERY-SCRIPT` lifts B-018's finding
-only, and no `--file` names its table, as `A4S.params` there holds no run's parameters (the value's
-script runs outside the wrapper's function, where a global the script sets may stand under that
+they are, or make the write in the script itself. `--allow EXEC-QUERY-SCRIPT:<table>` (the
+bare rule for a finding without a table) lifts B-018's finding only, and no
+`--file` names its table, as `A4S.params` there holds no run's parameters (the value's script runs outside the wrapper's function, where a global the script sets may stand under that
 name). A `TableUtils` drop
 (FIX-154 review round 3), which deletes every record of its table, is such a write where the
 analyzer cannot resolve the table it drops (its table argument, else the one its `TableUtils` is

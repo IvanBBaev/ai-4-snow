@@ -14,6 +14,10 @@ import { knowledgeDir } from "../../build/knowledge/store.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
+import { allowOf, approvalsFor, approvalsOf } from "../support/approve.mjs";
+
+/** One `--allow` for each entry. */
+const flagsOf = (entries) => entries.flatMap((entry) => ["--allow", entry]);
 
 /** The profiles, by protection and class. */
 const PROFILES = {
@@ -102,14 +106,15 @@ test("B-035: p19 and each TableUtils drop, in each form, are tier X on an unprot
     assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"], what);
     assert.deepEqual(instance.calls, [], `${what}: nothing is sent`);
     const allow = dropRules(what, json, table);
+    const entries = approvalsFor(json.analysis.findings, ...allow).sort();
     for (const rule of allow) {
       const finding = json.analysis.findings.find((f) => f.rule === rule);
-      assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "approve", `--allow ${rule}`], `${what}: ${rule}`);
+      assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "approve", `--allow ${allowOf(finding)}`], `${what}: ${rule}`);
     }
-    assert.match(json.next, new RegExp(`--allow ${allow.join(",")}`), what);
+    assert.ok(json.next.includes(` ${flagsOf(entries).join(" ")} `), `${what}: ${json.next}`);
     // The allow of its X rules lifts their block (a member read by a computed key the analyzer cannot
     // resolve stays META-WRAPPER-INTERNAL's, FIX-041).
-    const allowed = await run(["check", "--write", "--reason", "x", "--allow", allow.join(",")], script);
+    const allowed = await run(["check", "--write", "--reason", "x", ...flagsOf(entries)], script);
     const blocks = allowed.json.analysis.findings.filter((f) => f.action === "block").map((f) => f.rule);
     assert.deepEqual(blocks, what.endsWith("cannot resolve") ? ["META-WRAPPER-INTERNAL"] : [], what);
   }
@@ -122,14 +127,14 @@ test("B-035: p19 and each TableUtils drop, in each form, are tier X on an unprot
     [["--allow-heavy"], P19, "blocked"],
     [["--dry-run", "--write", "--reason", "x"], P19, "blocked"],
     [["--raw"], P19.replace("return 1;", "gs.print(1);"), "blocked"],
-    [["--raw", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA"], P19.replace("return 1;", "gs.print(1);"), "usage"],
+    [["--raw", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA:x_acme_tmp"], P19.replace("return 1;", "gs.print(1);"), "usage"],
   ]) {
     const { exit, json, instance } = await run(["run", ...flags], text);
     assert.deepEqual([exit, json.failure], [failure === "usage" ? 64 : 3, failure], `${flags.join(" ")}\n${JSON.stringify(json)}`);
     assert.deepEqual(instance.calls, [], `${flags.join(" ")}: nothing is sent`);
     if (failure === "blocked") assert.equal(json.analysis.findings.find((f) => f.rule === "WRITE-SCHEMA")?.action, "block", flags.join(" "));
   }
-  const dry = await run(["run", "--dry-run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA"], P19);
+  const dry = await run(["run", "--dry-run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA:x_acme_tmp"], P19);
   assert.deepEqual([dry.exit, dry.json.dryRun, dry.json.analysis.decision], [0, true, "pass"], dry.stdout);
   assert.deepEqual(dry.instance.calls, []);
 });
@@ -155,7 +160,12 @@ test("B-035: p19 and each TableUtils drop, in each form, are refused on a protec
     const allow = dropRules(what, checked.json, table);
     assert.deepEqual([...checked.json.analysis.refused].sort(), allow, what);
     const comment = `// ai4snow-disable-file ${allow.join(", ")} -- the user approved it\n`;
-    await refused(["run", ...TICKET, "--write", "--force", "--allow", allow.join(",")], comment + script, allow, `${what}: every consent`);
+    await refused(
+      ["run", ...TICKET, "--write", "--force", ...flagsOf(approvalsFor(checked.json.analysis.findings, ...allow))],
+      comment + script,
+      allow,
+      `${what}: every consent`,
+    );
     await refused(["run", "--dry-run", ...TICKET], script, allow, `${what}: the dry run`);
   }
   // p19 under every combination of the flags and a comment.
@@ -164,9 +174,9 @@ test("B-035: p19 and each TableUtils drop, in each form, are refused on a protec
     [["run"], P19],
     [["run", ...TICKET], P19],
     [["run", "--write"], P19],
-    [["run", ...TICKET, "--write", "--allow", "WRITE-SCHEMA"], P19],
+    [["run", ...TICKET, "--write", "--allow", "WRITE-SCHEMA:x_acme_tmp"], P19],
     [["run", ...TICKET, "--force"], comment + P19],
-    [["run", "--dry-run", ...TICKET, "--write", "--force", "--allow", "WRITE-SCHEMA"], comment + P19],
+    [["run", "--dry-run", ...TICKET, "--write", "--force", "--allow", "WRITE-SCHEMA:x_acme_tmp"], comment + P19],
   ]) {
     await refused(argv, text, ["WRITE-SCHEMA"], `p19: ${argv.join(" ")}`);
   }
@@ -196,8 +206,8 @@ test("FIX-154 review round 3: a drop of a table the analyzer cannot resolve is r
     `new global['GlideRecord']('${TABLE}').deleteMultiple();\nreturn 1;`,
   ]) {
     const checked = await run(["check", "--write", "--reason", "x"], script);
-    const allow = [...new Set(checked.json.analysis.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never).map((f) => f.rule))];
-    const { exit, json, instance } = await run(["run", "--write", "--reason", "x", "--force", "--allow", allow.join(",")], script);
+    const allow = approvalsOf(checked.json.analysis.findings, (f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never);
+    const { exit, json, instance } = await run(["run", "--write", "--reason", "x", "--force", ...flagsOf(allow)], script);
     assert.deepEqual([exit, json.failure, json.ran], [3, "blocked", "no"], script);
     assert.deepEqual(instance.calls, [], `${script}: nothing is sent`);
     const finding = json.analysis.findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
@@ -211,7 +221,7 @@ test("FIX-154 review round 3: a drop of a table the analyzer cannot resolve is r
   const checked = await run(["check", "--write", "--reason", "x", "--file", `t=${file}`], params);
   const allow = [...new Set(checked.json.analysis.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X").map((f) => f.rule))].sort();
   assert.deepEqual(allow, ["WRITE-SCHEMA", "WRITE-UNRESOLVED-TABLE"], JSON.stringify(checked.json.analysis.findings));
-  const allowed = await run(["check", "--write", "--reason", "x", "--allow", allow.join(","), "--file", `t=${file}`], params);
+  const allowed = await run(["check", "--write", "--reason", "x", ...flagsOf(allow), "--file", `t=${file}`], params);
   assert.deepEqual(
     allowed.json.analysis.findings.filter((f) => f.action === "block").map((f) => f.rule),
     [],
@@ -251,8 +261,8 @@ test("B-035, FIX-154: a TableUtils drop taken by destructuring, in each form, is
     const comment = "// ai4snow-disable-file EXEC-DYNAMIC-MEMBER -- the user approved it\n";
     for (const [argv, text] of [
       [["run", ...TICKET], script],
-      [["run", ...TICKET, "--write", "--force", "--allow", "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED"], comment + script],
-      [["run", "--dry-run", ...TICKET, "--allow", "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED"], script],
+      [["run", ...TICKET, "--write", "--force", ...flagsOf(["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"])], comment + script],
+      [["run", "--dry-run", ...TICKET, ...flagsOf(["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"])], script],
     ]) {
       const at = `${what}: ${argv.join(" ")}`;
       const { exit, json, instance } = await run(argv, text, "prod");
@@ -267,7 +277,7 @@ test("B-035, FIX-154: a TableUtils drop taken by destructuring, in each form, is
     assert.equal(blocked.json.analysis.findings.find((f) => f.rule === "EXEC-DYNAMIC-MEMBER")?.unlock, "--allow EXEC-DYNAMIC-MEMBER", what);
     // The allow lifts EXEC-DYNAMIC-MEMBER's and EXEC-UNMODELED's blocks only: the computed write's, or
     // META-WRAPPER-INTERNAL's, stays.
-    const allowed = await run(["check", "--allow", "EXEC-DYNAMIC-MEMBER,EXEC-UNMODELED"], script);
+    const allowed = await run(["check", ...flagsOf(["EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED"])], script);
     const blocks = allowed.json.analysis.findings.filter((f) => f.action === "block").map((f) => f.rule);
     assert.deepEqual(blocks, unread ? ["META-WRAPPER-INTERNAL"] : ["WRITE-UNRESOLVED-TABLE"], what);
   }

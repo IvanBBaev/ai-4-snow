@@ -69,7 +69,8 @@ export interface Finding {
   /**
    * The table the finding is about, when the analyzer knows it (EXEC-QUERY-SCRIPT: the table of the
    * query, B-018; the table rules and the never list's table rows, B-259; WRITE-SCHEMA of a
-   * TableUtils drop: the table it drops, B-035). Absent when the analyzer cannot resolve it.
+   * TableUtils drop: the table it drops, B-035). Absent when the analyzer cannot resolve it. A tier-X
+   * finding with a table is unlocked only by `--allow RULE:table`, one without by the bare rule (B-260).
    */
   table?: string;
 }

@@ -185,7 +185,7 @@ const ORDER_TABLE = "x_acme_wo_order";
 const insertOf = (table) => `var r = new GlideRecord('${table}');\nr.initialize();\nr.setValue('sys_id', 'x');\nr.insert();\n`;
 const readOf = (table) => `var r = new GlideRecord('${table}');\nr.setLimit(1);\nr.query();\nreturn r.getRowCount();\n`;
 const codeOf = (json) => json.analysis.findings.filter((f) => f.rule === "WRITE-CODE").map((f) => [f.table, f.action, f.unlock]);
-const refusedCode = (table) => [[table, "block", "--allow WRITE-CODE"]];
+const refusedCode = (table) => [[table, "block", `--allow WRITE-CODE:${table}`]];
 const codeMessage = (json) => json.analysis.findings.find((f) => f.rule === "WRITE-CODE")?.message;
 const UNREAD_FIELDS = /may have a script field: the fields of the instance's knowledge build could not be read\. .*ai-4-snow discover/;
 const fieldsFile = (ctx) => path.join(ctx.dir(ctx.build), "fields.tsv");
@@ -265,7 +265,7 @@ for (const [name, why, damage] of UNREAD) {
       assert.deepEqual(codeOf(ran.json), refusedCode(table));
       // --force is no approval of it; its own --allow is.
       assert.equal((await judge(ctx, script, ...REASON, "--force")).exit, 3);
-      assert.equal((await judge(ctx, script, ...REASON, "--allow", "WRITE-CODE")).exit, 0);
+      assert.equal((await judge(ctx, script, ...REASON, "--allow", `WRITE-CODE:${table}`)).exit, 0);
     }
     const read = await judge(ctx, readOf(RULE_TABLE));
     assert.deepEqual(
@@ -357,7 +357,7 @@ const pointer = (ctx) => path.join(ctx.root, CURRENT_FILE);
 const inBuild = (name) => (ctx) => path.join(ctx.dir(ctx.build), name);
 const ID = "\\d{8}T\\d{6}Z-[0-9a-f]{6}";
 const newerMeta = (file) => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), format: 99 }));
-/** [the file, how it is lost, the damage, the reason in the message, whether --allow WRITE-CODE alone lets the write through] */
+/** [the file, how it is lost, the damage, the reason in the message, whether --allow WRITE-CODE:<table> alone lets the write through] */
 const LOST = [
   ...NOT_READ.map(([how, damage]) => ["current.txt", how, (ctx) => damage(pointer(ctx), ctx), "its current\\.txt cannot be read"]),
   ["current.txt", "empty", (ctx) => writeFileSync(pointer(ctx), ""), "its current\\.txt cannot be read"],
@@ -398,7 +398,7 @@ for (const [file, how, damage, why, allowed = true] of LOST) {
       assert.match(codeMessage(checked.json), message);
       assert.deepEqual(codeOf((await judge(ctx, script)).json), refusedCode(table), "without --write the analyzer finds the write");
       assert.equal((await judge(ctx, script, ...REASON, "--force")).exit, 3, "--force is no approval of it");
-      assert.equal((await judge(ctx, script, ...REASON, "--allow", "WRITE-CODE")).exit, allowed ? 0 : 3);
+      assert.equal((await judge(ctx, script, ...REASON, "--allow", `WRITE-CODE:${table}`)).exit, allowed ? 0 : 3);
 
       const fake = instance(OLD_TAG);
       const ran = await runCli(["run", "-", "-i", "dev", ...REASON], { env: ctx.env, stdin: script, fetchImpl: fake.fetchImpl });

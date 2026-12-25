@@ -28,5 +28,7 @@ function x_kg_find(x_kg_p) {
   // expect: EXEC-QUERY-SCRIPT@+1
   x_kg.addEncodedQuery('x_kg_field=j' + x_kg_p);
 }
+// A finding without a table too: not every use of the value is known to be a reported query (B-260).
+// expect: EXEC-QUERY-SCRIPT@+1
 x_kg_find.call(null, 'avascript:kgfix()');
 x_kg.query();

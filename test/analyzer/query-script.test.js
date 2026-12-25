@@ -13,6 +13,7 @@ import { MAX_QUERY_DEPTH } from "../../build/analyzer/rules/query-script.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST } from "../../build/never/index.js";
 import { assertLinear } from "../support/timing.mjs";
+import { approvalsFor } from "../support/approve.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RULE = "EXEC-QUERY-SCRIPT";
@@ -63,7 +64,7 @@ test("the finding: tier X, the query's table, the script cut to 80 characters, t
   assert.deepEqual(rest, []);
   assert.deepEqual(
     [finding.action, finding.resolve, finding.unlock, finding.line, finding.table],
-    ["block", "approve", "--allow EXEC-QUERY-SCRIPT", 2, "x_acme_ticket"],
+    ["block", "approve", "--allow EXEC-QUERY-SCRIPT:x_acme_ticket", 2, "x_acme_ticket"],
   );
   assert.equal(finding.fix, "Compute the value in the script (e.g. a GlideDateTime) or use an allow-listed helper with literal arguments.");
   const shown = /`javascript:([^`]*)`/.exec(finding.message)[1];
@@ -92,21 +93,22 @@ test("one finding per line; a string the analyzer cannot follow to a query carri
   assert.equal(counted.table, "incident");
 });
 
-test("the policy: X off a protected instance needs --allow EXEC-QUERY-SCRIPT; --write, --force and a comment do not lift it; a protected instance refuses it", () => {
+test("the policy: X off a protected instance needs --allow EXEC-QUERY-SCRIPT:<table>; --write, --force and a comment do not lift it; a protected instance refuses it", () => {
   const judge = (script, over, isProtected = false) => judgeScript(script, { flags: flags(over), context: { protected: isProtected } });
   const blocked = judge(IIFE);
   assert.equal(blocked.decision, "block");
   assert.equal(blocked.mode, "write");
   assert.equal(
     blocked.next,
-    'This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow EXEC-QUERY-SCRIPT --reason "<why>".',
+    'This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow EXEC-QUERY-SCRIPT:x_acme_ticket --reason "<why>".',
   );
   assert.equal(judge(IIFE, { write: true, reason: "x" }).decision, "block");
   assert.equal(judge(IIFE, { force: true }).decision, "block");
   const comment = `// ai4snow-disable-file ${RULE} -- the user said so\n${IIFE}`;
   assert.equal(judge(comment).decision, "block");
-  assert.equal(judge(IIFE, { allow: [RULE], reason: "the user approved" }).decision, "pass");
-  const refused = judge(IIFE, { allow: [RULE], allowProtected: true, reason: "x" }, true);
+  assert.equal(judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], reason: "the user approved" }).decision, "pass");
+  for (const entry of [RULE, `${RULE}:x_acme_other`]) assert.equal(judge(IIFE, { allow: [entry], reason: "the user approved" }).decision, "block", entry);
+  const refused = judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], allowProtected: true, reason: "x" }, true);
   assert.deepEqual([refused.decision, refused.refused, refused.writeRefused], ["protected", [RULE], true]);
   const finding = refused.findings.find((f) => f.rule === RULE);
   assert.deepEqual([finding.resolve, finding.unlock, finding.table], ["none", undefined, "x_acme_ticket"]);
@@ -148,6 +150,8 @@ test(`a value is followed through at most ${MAX_QUERY_DEPTH} variables, paramete
 // part, runs as one script when the parts are joined.
 const pre = "var x_kg = new GlideRecord('x_kg_table');\n";
 const lines = (script) => found(pre + script).map((f) => f.line);
+/** Each finding's line and table: one without a table needs its own approval (B-260). */
+const places = (script) => found(pre + script).map((f) => [f.line, f.table]);
 
 test("a query is judged on its parts joined in order: a javascript: split across them does not pass", () => {
   for (const [form, script, line] of [
@@ -226,7 +230,6 @@ test("a parameter is followed with its default, destructured from an object or l
     ["a list literal destructured", "function f([a, b]) { x_kg.addEncodedQuery('x_kg_field=j' + b); }\nf(['x', 'avascript:kgfix()']);"],
     ["a default inside a pattern", "function f({ q = 'avascript:kgfix()' }) { x_kg.addEncodedQuery('x_kg_field=j' + q); }\nf({});"],
     ["a nested pattern", "function f({ o: { q } }) { x_kg.addEncodedQuery('x_kg_field=j' + q); }\nf({ o: { q: 'avascript:kgfix()' } });"],
-    ["a destructuring declaration", "var { q } = { q: 'avascript:kgfix()' };\nx_kg.addEncodedQuery('x_kg_field=j' + q);"],
     ["another call without the argument", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf('avascript:kgfix()');\nf();"],
     ["a spread list literal", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf(...['avascript:kgfix()']);"],
     ["new", "function F(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nnew F('avascript:kgfix()');"],
@@ -237,6 +240,11 @@ test("a parameter is followed with its default, destructured from an object or l
     assert.deepEqual(rest, [], form);
     assert.match(finding?.message ?? "", /gets `javascript:kgfix\(\)`, which does not pass \(kgfix is not an allow-listed helper\)/, form);
   }
+  // The object may go elsewhere: the query's finding does not stand for that use.
+  assert.deepEqual(places("var { q } = { q: 'avascript:kgfix()' };\nx_kg.addEncodedQuery('x_kg_field=j' + q);"), [
+    [3, "x_kg_table"],
+    [2, undefined],
+  ]);
 });
 
 test("a method the analyzer does not evaluate gives text built at run time that may hold its receiver's and arguments' texts anywhere", () => {
@@ -258,7 +266,10 @@ test("a method the analyzer does not evaluate gives text built at run time that 
     assert.deepEqual(lines(script), [], form);
   }
   // A method of an object the script makes is not a record's: its arguments are judged.
-  assert.deepEqual(lines("var o = { getValue: function (k) { return 'x_kg_field=j' + k; } };\nx_kg.addEncodedQuery(o.getValue('avascript:kgfix()'));"), [3]);
+  assert.deepEqual(places("var o = { getValue: function (k) { return 'x_kg_field=j' + k; } };\nx_kg.addEncodedQuery(o.getValue('avascript:kgfix()'));"), [
+    [3, "x_kg_table"],
+    [2, undefined],
+  ]);
   // A regular expression's pattern is a string the script spells (`.source`).
   assert.deepEqual(lines("x_kg.addEncodedQuery(/x_kg_field=javascript:kgfix()/.source);"), [2]);
   assert.deepEqual(lines("if (/^javascript:/i.test(A4S.params.x_kg)) gs.info('x');"), []);
@@ -463,15 +474,24 @@ test("the arguments of a function: a variable index joined as text, arguments as
       "function f() { x_kg.addEncodedQuery(Array.prototype.slice.call(arguments).join('')); }\nf('x_kg_field=jav', 'ascr', 'ipt:kgfix()');",
     ],
     ["arguments.callee", "function f(p) { if (p === 'go') return arguments.callee('avascript:kgfix()'); x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf('go');"],
-    ["call", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf.call(null, 'avascript:kgfix()');"],
-    ["apply", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf.apply(null, ['avascript:kgfix()']);"],
-    ["a call through an alias", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nvar g = f;\ng.call(null, 'avascript:kgfix()');"],
     [
       "the return of a function called through an alias",
       "function part() { return 'avascript:kgfix()'; }\nvar g = part;\nx_kg.addEncodedQuery('x_kg_field=j' + g());",
     ],
   ]) {
     assert.equal(lines(script).length, 1, form);
+  }
+  // An argument handed on this way may also go elsewhere: a second finding, without a table.
+  for (const [form, script] of [
+    ["call", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf.call(null, 'avascript:kgfix()');"],
+    ["apply", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nf.apply(null, ['avascript:kgfix()']);"],
+    ["a call through an alias", "function f(p) { x_kg.addEncodedQuery('x_kg_field=j' + p); }\nvar g = f;\ng.call(null, 'avascript:kgfix()');"],
+  ]) {
+    assert.deepEqual(
+      places(script).map(([, table]) => table),
+      ["x_kg_table", undefined],
+      form,
+    );
   }
 });
 
@@ -496,8 +516,11 @@ test("a tagged template is judged by its raw text too; javascript: is found in a
 test("a function the script lets escape: its parameter takes each visible call's argument and text built at run time", () => {
   const script = "var gr = new GlideRecord('incident');\nvar f = function (q) { gr.addEncodedQuery(q); };\n[1].forEach(f);\nf('sys_id=javascript:purge()');";
   assert.deepEqual(
-    found(script).map((f) => f.line),
-    [2],
+    found(script).map((f) => [f.line, f.table]),
+    [
+      [2, "incident"],
+      [4, undefined],
+    ],
   );
   assert.deepEqual(lines("var f = function (p) { x_kg.addEncodedQuery('x_kg_field=j' + p); };\n[1].forEach(f);\nf('avascript:kgfix()');"), [2]);
 });
@@ -691,7 +714,7 @@ test("a value's script that does not parse, where the instance runs it, is refus
     `${pre}x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:kgfixRun(');\nx_kg.query();`,
     `${pre}var x_kg_note = 'x_kg_a=see javascript:kgfixRun(';\nreturn x_kg_note;`,
   ]) {
-    const verdict = verdictOf(script, { allow: [RULE], reason: "x" });
+    const verdict = verdictOf(script, { allow: approvalsFor(verdictOf(script).findings, RULE), reason: "x" });
     assert.ok(["pass", "warn"].includes(verdict.decision), `${script}: ${verdict.decision}`);
     assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL" || f.never), script);
   }

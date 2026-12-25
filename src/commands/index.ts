@@ -66,7 +66,7 @@ export const COMMANDS: readonly Command[] = [
   {
     name: "check",
     usage:
-      "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] " +
+      "check [file|-] [-i name] [--write] [--allow RULE[:table]]… [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] " +
       "[--file <name>=<path>] [--timeout <s>] [--max-result <KB>] [--ticket <id>] [--no-rollback]",
     summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
     maxArgs: 1,

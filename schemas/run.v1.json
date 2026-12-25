@@ -1187,7 +1187,7 @@
         },
         "allowed": {
           "type": "array",
-          "description": "What --allow unlocked (B-273): a tier-X rule, or RULE:table for a heavy read on a protected instance.",
+          "description": "What --allow unlocked, one entry for each approval (B-260): RULE:table, or the rule alone for findings that name no table; on a protected instance only a heavy read, as RULE:table (B-273).",
           "items": {
             "type": "string"
           }

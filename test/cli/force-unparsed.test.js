@@ -176,7 +176,7 @@ test("a record's method called by its bare name inside `with`: the scan sees the
   );
   assert.deepEqual(instance.calls, []);
   // The scan reads no table of the run's parameters: the allow sends nothing (FIX-159), with EXEC-UNMODELED's too (FIX-152).
-  const refused = await cli([...argv, "--allow", "EXEC-UNMODELED,WRITE-UNRESOLVED-TABLE"], { approve: true });
+  const refused = await cli([...argv, "--allow", "EXEC-UNMODELED", "--allow", "WRITE-UNRESOLVED-TABLE"], { approve: true });
   assert.deepEqual([refused.exit, refused.json.failure, refused.json.ran], [3, "blocked", "no"]);
   assert.deepEqual(instance.calls, []);
 });

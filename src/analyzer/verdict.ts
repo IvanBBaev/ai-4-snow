@@ -148,7 +148,7 @@ export interface Verdict {
   /** Findings not shown (beyond the first 10). */
   omitted: number;
   forced: string[];
-  /** What `--allow` unlocked: tier X rule IDs, and `<RULE>:<table>` on a protected instance (B-273). */
+  /** What `--allow` unlocked, as given: `<RULE>:<table>`, or a tier-X rule ID for a finding that names no table (B-260). */
   allowed: string[];
   /** Rule IDs of the warnings neither `--force` nor `--allow` made (B-273); hidden findings count too. */
   warned: string[];
@@ -420,13 +420,13 @@ export function nextStep(
   if (approve.length || needsWrite) {
     const unlocks = [...approve.map((f) => f.unlock ?? ""), ...(needsWrite ? ["--force --write"] : [])];
     const flags = [...new Set(unlocks.flatMap((unlock) => unlock.split(" --").map((part, i) => (i ? `--${part}` : part))))].filter(Boolean);
-    // --allow takes one comma-separated list (a repeated --allow keeps only the last).
+    // One --allow for each approval, by rule and table (B-260).
     const allowed = flags
       .filter((flag) => flag.startsWith("--allow "))
       .map((flag) => flag.slice("--allow ".length))
       .sort();
     const others = flags.filter((flag) => !flag.startsWith("--allow ")).sort();
-    const unlock = [...others, ...(allowed.length ? [`--allow ${allowed.join(",")}`] : [])];
+    const unlock = [...others, ...allowed.map((entry) => `--allow ${entry}`)];
     const reason = others.includes("--write") || allowed.length ? ' --reason "<why>"' : "";
     // B-273: only a protected instance has a PERF finding a flag unlocks, and nothing else is unlocked there.
     if (approve.length > 0 && approve.every(isPerf)) {
@@ -594,7 +594,16 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
   const atBound = (f: Finding): boolean => f.rule === "CORR-UNDEFINED-VAR" && stopped.has(f.message);
   const grouped = groupFindings(
     visible.map(
-      ({ binding: _binding, schemaRef: _schemaRef, certain: _certain, writtenValue: _writtenValue, unproven: _unproven, sole: _sole, ...finding }) => finding,
+      ({
+        binding: _binding,
+        schemaRef: _schemaRef,
+        certain: _certain,
+        writtenValue: _writtenValue,
+        unproven: _unproven,
+        sole: _sole,
+        tables: _tables,
+        ...finding
+      }) => finding,
     ),
   ).sort(
     (a, b) =>

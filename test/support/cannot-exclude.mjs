@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_RULES } from "../../build/never/index.js";
 import { flags, RHINO_LINE, WALK_CRASH } from "./bypass.mjs";
+import { approvalsOf } from "./approve.mjs";
 
 /**
  * The runs a case is judged as: no flag, --write, --force --write, --allow of every rule it has
@@ -14,13 +15,13 @@ function cannotExcludeRuns(script, raw) {
   const judge = (over, isProtected = false) =>
     judgeScript(script, { flags: flags(over), context: { protected: isProtected }, all: true, ...(raw ? { raw: true } : {}) });
   const first = judge({});
-  const allow = [...new Set(first.findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
+  const allow = approvalsOf(first.findings, (f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule));
   const every = { write: true, force: true, allow, reason: "x" };
   return [
     ["no flag", first],
     ["--write", judge({ write: true, reason: "x" })],
     ["--force --write", judge({ write: true, force: true, reason: "x" })],
-    [`--allow ${allow.join(",") || "(no rule)"} --force --write --allow-heavy`, judge({ ...every, allowHeavy: true })],
+    [`--allow ${allow.join(" --allow ") || "(no rule)"} --force --write --allow-heavy`, judge({ ...every, allowHeavy: true })],
     ["a protected profile with --allow-protected --force --write --allow", judge({ ...every, allowProtected: true }, true)],
   ];
 }

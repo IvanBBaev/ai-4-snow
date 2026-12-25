@@ -280,7 +280,7 @@ test("a write forced past the unknown-field block is still checked on the instan
   const blocked = await run([]);
   assert.equal(blocked.exit, 3, "the --write refusal is unchanged");
   assert.equal(kbFinding(blocked.json).action, "block");
-  const forced = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER"]);
+  const forced = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER:incident"]);
   assert.equal(forced.exit, 1);
   assert.deepEqual(forced.json.analysis.forced, ["KB-UNKNOWN-FIELD"]);
   assert.deepEqual(forced.json.analysis.asserted, ["incident.actve"]);
@@ -290,11 +290,11 @@ test("a write forced past the unknown-field block is still checked on the instan
   assert.match(forced.json.next, /^Fix the names in precondition\.missing/);
   // --raw posts no wrapper, so nothing could check the name: a write with --raw is refused before its script is read
   // (B-024), so neither --force nor a suppression comment gets it sent.
-  const raw = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER", "--raw"]);
+  const raw = await run(["--force", "--allow", "WRITE-UNVERIFIED-FILTER:incident", "--raw"]);
   assert.deepEqual([raw.exit, raw.json.failure], [64, "usage"]);
   assert.match(raw.json.message, /^--raw is refused with --write/);
   const comment = "// ai4snow-disable-next-line KB-UNKNOWN-FIELD -- user says it was added today\ngr.addQuery";
-  const commented = await run(["--allow", "WRITE-UNVERIFIED-FILTER", "--raw"], script.replace("gr.addQuery", comment));
+  const commented = await run(["--allow", "WRITE-UNVERIFIED-FILTER:incident", "--raw"], script.replace("gr.addQuery", comment));
   assert.deepEqual([commented.exit, commented.json.failure], [64, "usage"]);
   assert.equal(runtime.runs.length, 1, "only the wrapped run was sent");
   assert.deepEqual(runtime.writes, []);

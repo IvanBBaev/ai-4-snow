@@ -22,8 +22,8 @@ export const BODY_FORMS = {
 /** The flags that unlock EXEC-QUERY-SCRIPT and force the rest: none lifts a never finding. */
 export const QUERY_FLAGS = [
   {},
-  { write: true, reason: "approved", allow: ["EXEC-QUERY-SCRIPT"] },
-  { write: true, reason: "approved", allow: ["EXEC-QUERY-SCRIPT"], force: true },
+  { write: true, reason: "approved", allow: ["EXEC-QUERY-SCRIPT:x_kg_table"] },
+  { write: true, reason: "approved", allow: ["EXEC-QUERY-SCRIPT:x_kg_table"], force: true },
 ];
 
 /** A value's script that writes `targets` with literal names, and holds their sys_ids (FIX-273): the targets the analyzer hands `before()`. */

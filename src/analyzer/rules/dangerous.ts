@@ -54,12 +54,12 @@ import { recordBindingKey } from "./write.js";
 
 /** The rules this module reports, for the policy's rule catalogue. */
 export const DANGEROUS_RULES: readonly RuleDef[] = [
-  { id: "WRITE-UNFILTERED-BULK", tier: "X", suppressible: false },
-  { id: "WRITE-SECURITY-TABLE", tier: "X", suppressible: false },
+  { id: "WRITE-UNFILTERED-BULK", tier: "X", suppressible: false, qualifier: "table" },
+  { id: "WRITE-SECURITY-TABLE", tier: "X", suppressible: false, qualifier: "table" },
   { id: "WRITE-PROPERTY", tier: "X", suppressible: false },
-  { id: "WRITE-SCHEMA", tier: "X", suppressible: false },
+  { id: "WRITE-SCHEMA", tier: "X", suppressible: false, qualifier: "table" },
   // Code tables (B-259): tier X until B-266's four checks exist (OD-35).
-  { id: "WRITE-CODE", tier: "X", suppressible: false },
+  { id: "WRITE-CODE", tier: "X", suppressible: false, qualifier: "table" },
   // GlideUpdateManager2.saveRecord (B-259): a record put into the update set; later the off kind data-to-promote.
   { id: "WRITE-UPDATESET-ADD", tier: "X", suppressible: false },
   { id: "SIDE-OUTBOUND", tier: "X", suppressible: false },
@@ -68,7 +68,7 @@ export const DANGEROUS_RULES: readonly RuleDef[] = [
   { id: "EXEC-JAVA", tier: "X", suppressible: false },
   { id: "EXEC-ASYNC-JOB", tier: "X", suppressible: false },
   // Writes to the MID server's queue and agents (B-259; OD-22 Q2).
-  { id: "EXEC-REMOTE-MID", tier: "X", suppressible: false, frame: "never" },
+  { id: "EXEC-REMOTE-MID", tier: "X", suppressible: false, frame: "never", qualifier: "table" },
   { id: "EXEC-DYNAMIC-MEMBER", tier: "X", suppressible: false },
   { id: "SEC-DECRYPT", tier: "X", suppressible: false },
   { id: "SEC-IMPERSONATE", tier: "X", suppressible: false },
@@ -690,7 +690,7 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       message: r.message,
     };
     if (r.fix) finding.fix = r.fix;
-    if (tierX) finding.unlock = `--allow ${r.rule}`;
+    if (tierX) finding.unlock = `--allow ${r.rule}${r.table === undefined ? "" : `:${r.table}`}`;
     if (r.confidence) finding.confidence = r.confidence;
     if (r.binding !== undefined) finding.binding = r.binding;
     if (r.table !== undefined) finding.table = r.table;
@@ -1170,20 +1170,23 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
       for (const site of bulkSites) {
         const state = bulkFilter(site, ctx, groups);
         if (state === "filtered") continue;
-        const known = site.tables.filter((t): t is string => t !== null);
-        const where = known.length > 0 ? ` in ${known.join(", ")}` : "";
-        const message =
-          state === "unfiltered"
-            ? `${site.what} ${site.effect}, and the analyzer sees no filter on it (addQuery, addEncodedQuery, addNullQuery, ` +
-              `addActiveQuery, get or a GlideQuery where), so it acts on every record${where}.`
-            : `${site.what} ${site.effect}, and its filter is computed at run time and may be empty, so it may act on every record${where}.`;
-        report(ctx, {
-          rule: "WRITE-UNFILTERED-BULK",
-          message,
-          position: site.position,
-          binding: site.binding,
-          fix: "Filter the records with a literal addQuery/addEncodedQuery (or a GlideQuery where) before the bulk write.",
-        });
+        // One finding for each table the write may reach, and one without a table for what is not resolved (B-260).
+        for (const table of new Set(site.tables.length > 0 ? site.tables : [null])) {
+          const where = table === null ? "" : ` in ${table}`;
+          const message =
+            state === "unfiltered"
+              ? `${site.what} ${site.effect}, and the analyzer sees no filter on it (addQuery, addEncodedQuery, addNullQuery, ` +
+                `addActiveQuery, get or a GlideQuery where), so it acts on every record${where}.`
+              : `${site.what} ${site.effect}, and its filter is computed at run time and may be empty, so it may act on every record${where}.`;
+          report(ctx, {
+            rule: "WRITE-UNFILTERED-BULK",
+            message,
+            position: site.position,
+            binding: site.binding,
+            ...(table === null ? {} : { table }),
+            fix: "Filter the records with a literal addQuery/addEncodedQuery (or a GlideQuery where) before the bulk write.",
+          });
+        }
       }
     },
   };

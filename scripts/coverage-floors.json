@@ -22,6 +22,7 @@
     "src/analyzer/never-text.ts": { "lines": 98.51, "branches": 92.63 },
     "src/analyzer/params-trust.ts": { "lines": 98.54, "branches": 93.75 },
     "src/analyzer/parse.ts": { "lines": 100, "branches": 100 },
+    "src/analyzer/policy/allow.ts": { "lines": 100, "branches": 100 },
     "src/analyzer/policy/prerun.ts": { "lines": 100, "branches": 99.53 },
     "src/analyzer/query-body.ts": { "lines": 99.26, "branches": 95.95 },
     "src/analyzer/reach.ts": { "lines": 98.77, "branches": 97.53 },

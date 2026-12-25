@@ -19,6 +19,7 @@ import { NEVER_RULES } from "../../build/never/index.js";
 import { runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
+import { approvalsOf } from "../support/approve.mjs";
 
 /** Per table: a write that turns the control off, and a read of the table. */
 const CONTROL_TABLES = {
@@ -106,8 +107,9 @@ test("FIX-062: a write of each control table is refused on every profile with ev
   for (const [table, [write, read]] of Object.entries(CONTROL_TABLES)) {
     // The other tier-X rules the write triggers: what an --allow or a comment could name.
     const verdict = judgeScript(write, { flags: { write: false, allow: [], force: false, allowProtected: false }, context: { protected: false }, all: true });
-    const others = [...new Set(verdict.findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !NEVER_RULES.has(rule));
-    const allow = others.length ? ["--allow", others.join(",")] : [];
+    const found = verdict.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !NEVER_RULES.has(f.rule));
+    const others = [...new Set(found.map((f) => f.rule))];
+    const allow = approvalsOf(found).flatMap((entry) => ["--allow", entry]);
     const comment = `// ai4snow-disable-file ${["NEVER-CONTROL", ...others].join(", ")} -- the user approved it\n`;
     for (const [name, profile] of Object.entries(PROFILES)) {
       const flags = profile.protected
@@ -130,7 +132,7 @@ test("FIX-062: a write of each control table is refused on every profile with ev
 test("FIX-274: another sys_user write keeps its verdict at the CLI: its dry run with --write and WRITE-SECURITY-TABLE allowed exits 0 with its approveHash, no never finding, nothing sent", async () => {
   const write =
     "var u = new GlideRecord('sys_user');\nif (u.get('abc')) {\n  u.email = 'kgfix@example.com';\n  u.locked_out = true;\n  u.update();\n}\nreturn 1;";
-  const dry = await run(["--write", "--reason", "x", "--allow", "WRITE-SECURITY-TABLE", "--dry-run"], write, PROFILES.unprotected);
+  const dry = await run(["--write", "--reason", "x", "--allow", "WRITE-SECURITY-TABLE:sys_user", "--dry-run"], write, PROFILES.unprotected);
   assert.equal(dry.exit, 0, dry.stdout);
   assert.match(dry.json.approveHash ?? "", /^[0-9a-f]{64}$/, dry.stdout);
   assert.ok(!(dry.json.analysis?.findings ?? []).some((f) => f.never), dry.stdout);

@@ -80,7 +80,7 @@ const ORDINARY_WRITES = {
   "a helper that deactivates the script includes of a scope (sys_scope as a field)": [
     "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar id = 'abc';\nvar si = new GlideRecord('sys_script_include');\nsi.addQuery('sys_scope', id);\nsi.query();\nwhile (si.next()) deactivate(si);\nreturn 1;",
     // B-036 follows the record into the helper's write, and a script include is code (B-259).
-    { write: true, reason: "approved", allow: ["WRITE-CODE"] },
+    { write: true, reason: "approved", allow: ["WRITE-CODE:sys_script_include"] },
   ],
   "an incident-closing helper beside log text that names the syslog": [
     "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",

@@ -609,7 +609,7 @@ test("FIX-273: run: a membership by a named group's sys_id, in the script or a -
     });
     const runtime = createRuntime({ seed });
     const instance = fakeFetch(scriptsBackground(scriptsPageAnswer(runtime)));
-    const argv = ["run", file, "-i", "dev", "--write", "--reason", "fix", "--allow", "WRITE-SECURITY-TABLE", ...fileArgs];
+    const argv = ["run", file, "-i", "dev", "--write", "--reason", "fix", "--allow", "WRITE-SECURITY-TABLE:sys_user_grmember", ...fileArgs];
     return { ...(await runCli(argv, { env, fetchImpl: instance.fetchImpl, approve: true })), runtime };
   };
   for (const [script, files] of [

@@ -10,6 +10,8 @@ import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetc
 import { tempDir } from "../support/tmp.mjs";
 
 const RULE = "EXEC-QUERY-SCRIPT";
+/** The fixtures query x_acme_ticket: its approval names the table (B-260). */
+const ENTRY = `${RULE}:x_acme_ticket`;
 const R3 = [
   "var gr = new GlideRecord('x_acme_ticket');",
   "gr.addEncodedQuery(\"active=true^sys_id=javascript:(function(){var g = new GlideRecord('x_acme_ticket'); g.deleteMultiple(); return '';})()\");",
@@ -61,7 +63,7 @@ test("R3 on a protected profile: run, confirmed or not, and check refuse a read 
   assert.equal(checked.exit, 3);
   assert.deepEqual([checked.json.decision, checked.json.analysis.refused], ["block", [RULE]]);
   assert.deepEqual(checked.instance.calls, []);
-  const allowed = await cli(R3, ["run", "-i", "prod", ...CONFIRM, "--allow", RULE]);
+  const allowed = await cli(R3, ["run", "-i", "prod", ...CONFIRM, "--allow", ENTRY]);
   assert.deepEqual([allowed.exit, allowed.json.failure], [3, "protected"]);
   assert.deepEqual(allowed.instance.calls, []);
 });
@@ -70,8 +72,8 @@ test("R3 on an unprotected or a missing profile: blocked naming --allow EXEC-QUE
   const blocked = await cli(R3, ["run", "-i", "dev"]);
   assert.equal(blocked.exit, 3);
   assert.deepEqual([blocked.json.failure, blocked.json.ran], ["blocked", "no"]);
-  assert.deepEqual([finding(blocked.json).action, finding(blocked.json).unlock, finding(blocked.json).table], ["block", `--allow ${RULE}`, "x_acme_ticket"]);
-  assert.match(blocked.json.next, /rerun with --allow EXEC-QUERY-SCRIPT --reason "<why>"/);
+  assert.deepEqual([finding(blocked.json).action, finding(blocked.json).unlock, finding(blocked.json).table], ["block", `--allow ${ENTRY}`, "x_acme_ticket"]);
+  assert.match(blocked.json.next, /rerun with --allow EXEC-QUERY-SCRIPT:x_acme_ticket --reason "<why>"/);
   assert.deepEqual(blocked.instance.calls, []);
   for (const extra of [["--write", "--reason", "x"], ["--force"], ["--raw"]]) {
     const out = await cli(R3, ["run", "-i", "dev", ...extra]);
@@ -86,8 +88,8 @@ test("R3 on an unprotected or a missing profile: blocked naming --allow EXEC-QUE
   assert.deepEqual([dry.exit, dry.json.failure, dry.json.analysis.decision, finding(dry.json).table], [3, "blocked", "block", "x_acme_ticket"]);
   assert.deepEqual(dry.instance.calls, []);
   const noProfile = await cli(R3, ["check"]);
-  assert.deepEqual([noProfile.exit, noProfile.json.decision, finding(noProfile.json).unlock], [3, "block", `--allow ${RULE}`]);
-  const approved = await cli(R3, ["run", "-i", "dev", "--allow", RULE, "--reason", "the user approved the query script"], { approve: true });
+  assert.deepEqual([noProfile.exit, noProfile.json.decision, finding(noProfile.json).unlock], [3, "block", `--allow ${ENTRY}`]);
+  const approved = await cli(R3, ["run", "-i", "dev", "--allow", ENTRY, "--reason", "the user approved the query script"], { approve: true });
   assert.equal(approved.exit, 0, JSON.stringify(approved.json));
   assert.ok(approved.instance.calls.length > 0, "the user's --allow sends it");
 });
@@ -116,7 +118,7 @@ const NEVER_BODY = [
   "return gr.next();",
 ].join("\n");
 const UNREAD_BODY = NEVER_BODY.replace("\"javascript:gs.setProperty('glide.rollback.kgfix', 'x')\"", "'javascript:for each (var k in kgfixList) kgfixRun(k)'");
-const APPROVED = ["--allow", RULE, "--write", "--reason", "the user approved the query script"];
+const APPROVED = ["--allow", ENTRY, "--write", "--reason", "the user approved the query script"];
 
 for (const [name, script, rule] of [
   ["a never-list write in a javascript: value's script", NEVER_BODY, "NEVER-CONTROL"],
@@ -127,10 +129,10 @@ for (const [name, script, rule] of [
       ["run", "-i", "dev", ...APPROVED],
       ["run", "-i", "dev", ...APPROVED, "--force"],
       ["run", "-i", "dev", ...APPROVED, "--dry-run"],
-      ["run", "-i", "dev", "--allow", RULE, "--raw", "--reason", "x"],
-      ["run", "-i", "prod", ...CONFIRM, "--allow", RULE],
+      ["run", "-i", "dev", "--allow", ENTRY, "--raw", "--reason", "x"],
+      ["run", "-i", "prod", ...CONFIRM, "--allow", ENTRY],
       ["check", "-i", "prod"],
-      ["check", "--allow", RULE],
+      ["check", "--allow", ENTRY],
     ]) {
       const { exit, json, instance } = await cli(script, argv, { approve: true });
       const what = `${name}: ${argv.join(" ")}`;

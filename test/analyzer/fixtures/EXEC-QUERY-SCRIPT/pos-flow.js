@@ -23,6 +23,8 @@ function find(q) {
   return rec.getRowCount();
 }
 find('active=true');
+// A finding without a table too: not every use of the value is known to be a reported query (B-260).
+// expect: EXEC-QUERY-SCRIPT@+1
 find('sys_id=javascript:x_acme_purge()');
 var saved = { q: 'sys_id=javascript:x_acme_purge()' };
 var other = new GlideRecord('x_acme_ticket');

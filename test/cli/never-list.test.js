@@ -8,13 +8,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runCli, testEnv } from "../support/cli.mjs";
-import { PROFILES, RHINO, SCRIPTS, TICKET, assertRefused, cli, othersOf, refusedTwice } from "../support/never-cli.mjs";
+import { PROFILES, RHINO, SCRIPTS, TICKET, allowFlags, assertRefused, cli, othersOf, refusedTwice } from "../support/never-cli.mjs";
 
 for (const [rule, script] of Object.entries(SCRIPTS)) {
   for (const [name, profile] of Object.entries(PROFILES)) {
     test(`${rule} on the ${name} profile: refused with every flag combination and a comment, nothing sent`, async () => {
       const others = othersOf(script);
-      const allow = others.length ? ["--allow", others.join(",")] : [];
+      const allow = allowFlags(script);
       const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
       const combinations = [
         [[], script],
@@ -56,7 +56,7 @@ const UNSEEN_RULE = "WRITE-POLICY-PROPERTY";
 for (const [name, script] of Object.entries(UNSEEN)) {
   test(`${name}: refused as ai4snow.policy's write on every profile, with every flag combination and a comment, nothing sent (FIX-048)`, async () => {
     const others = othersOf(script);
-    const allow = others.length ? ["--allow", others.join(",")] : [];
+    const allow = allowFlags(script);
     const comment = `// ai4snow-disable-file ${[UNSEEN_RULE, ...others].join(", ")} -- the user approved it\n`;
     for (const [profileName, profile] of Object.entries(PROFILES)) {
       for (const [flags, text] of [
@@ -91,7 +91,7 @@ test("a property write whose script shows its name is WRITE-PROPERTY, which --al
     const blocked = await cli(["run", "--write", "--reason", "x"], script);
     assert.deepEqual([blocked.exit, blocked.json.failure, blocked.instance.calls], [3, "blocked", []], script);
     assert.ok(!blocked.json.analysis.findings.some((f) => f.never), script);
-    const allow = ["--allow", othersOf(script).join(",")];
+    const allow = allowFlags(script);
     const sent = await cli(["run", "--write", "--reason", "x", ...allow], script, PROFILES.unprotected, { approve: true });
     assert.equal(sent.exit, 0, `${script}\n${sent.stdout}`);
     assert.ok(sent.instance.calls.length > 0, script);

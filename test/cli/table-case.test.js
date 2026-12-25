@@ -55,12 +55,12 @@ for (const isProtected of [false, true]) {
 test("check reports the rule for the name in capitals, and --allow unlocks it off a protected profile only", async () => {
   const checked = await cli(["check"], body("SYS_USER_ROLE_CONTAINS"));
   assert.ok((checked.json.analysis ?? checked.json).findings.some((f) => f.rule === RULE && f.action === "block"));
-  const allow = [...WRITE, "--allow", RULE];
-  const sent = await cli(["run", ...allow], body("SYS_USER_ROLE_CONTAINS"), { approve: true });
+  const allow = (table) => [...WRITE, "--allow", `${RULE}:${table}`];
+  const sent = await cli(["run", ...allow("sys_user_role_contains")], body("SYS_USER_ROLE_CONTAINS"), { approve: true });
   assert.equal(sent.exit, 0, JSON.stringify(sent.json));
-  const granted = await cli(["run", ...allow], body("SYS_USER_HAS_ROLE"), { approve: true });
+  const granted = await cli(["run", ...allow("sys_user_has_role")], body("SYS_USER_HAS_ROLE"), { approve: true });
   assert.deepEqual([granted.exit, granted.json.failure, granted.instance.calls.length], [3, "blocked", 0]);
   assert.ok(granted.json.analysis.findings.some((f) => f.rule === "NEVER-GRANT" && f.action === "block"));
-  const refused = await cli(["run", ...allow], body("SYS_USER_ROLE_CONTAINS"), { isProtected: true });
+  const refused = await cli(["run", ...allow("sys_user_role_contains")], body("SYS_USER_ROLE_CONTAINS"), { isProtected: true });
   assert.deepEqual([refused.exit, refused.json.failure, refused.instance.calls.length], [3, "protected", 0]);
 });

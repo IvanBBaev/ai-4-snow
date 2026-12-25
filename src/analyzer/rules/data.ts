@@ -2,7 +2,7 @@
 // Pure: no I/O.
 //
 // Secrets read by a script would leave the instance in the result or the logs, so a read is
-// tier X: only the user unlocks it, with `--allow <RULE>`, and on a protected instance it is
+// tier X: only the user unlocks it, with `--allow <RULE>[:<table>]` (B-260), and on a protected instance it is
 // refused (R-23, OD-11). `--allow DATA-SECRET-FIELD` also turns off the CLI's secret redaction for
 // that run (src/redact.ts). DATA-SECRET-* findings are never lowered by a suppression comment.
 //
@@ -25,7 +25,7 @@ import type { WalkContext, WalkRule } from "../walk.js";
 export const DATA_RULES: readonly RuleDef[] = [
   { id: "DATA-SECRET-FIELD", tier: "X", suppressible: false },
   { id: "DATA-SECRET-PROPERTY", tier: "X", suppressible: false },
-  { id: "DATA-CREDENTIAL-TABLE", tier: "X", suppressible: false },
+  { id: "DATA-CREDENTIAL-TABLE", tier: "X", suppressible: false, qualifier: "table" },
 ];
 
 /** Element methods that do not expose the value: emptiness and change checks, writes, metadata. */
@@ -101,6 +101,8 @@ interface Reported {
   position: Position;
   confidence?: Confidence;
   fix?: string;
+  /** The credential table the finding is about: one finding for each on a line (B-260). */
+  table?: string;
 }
 
 /** DATA-SECRET-FIELD, DATA-SECRET-PROPERTY and DATA-CREDENTIAL-TABLE, as one rule of the shared walk. */
@@ -109,7 +111,7 @@ export function dataRule(): WalkRule {
 
   const report = (ctx: WalkContext, r: Reported): void => {
     const { line, column } = r.position;
-    const key = `${r.rule}@${line}`;
+    const key = `${r.rule}@${line}@${r.table ?? ""}`;
     if (reported.has(key)) return;
     reported.add(key);
     const finding: PolicyFinding = {
@@ -120,8 +122,9 @@ export function dataRule(): WalkRule {
       column,
       snippet: ctx.source?.snippet(line, column) ?? "",
       message: r.message,
-      unlock: `--allow ${r.rule}`,
+      unlock: `--allow ${r.rule}${r.table === undefined ? "" : `:${r.table}`}`,
     };
+    if (r.table !== undefined) finding.table = r.table;
     if (r.fix) finding.fix = r.fix;
     if (r.confidence) finding.confidence = r.confidence;
     ctx.report(finding);
@@ -278,9 +281,9 @@ export function dataRule(): WalkRule {
         rule: "DATA-CREDENTIAL-TABLE",
         message: `new ${cls}('${table}') reads ${table}, a table that holds credentials; its records must not leave the instance.`,
         position: positionOf(node),
+        table,
         fix: "To count the records, use GlideAggregate.",
       });
-      return;
     }
   };
 

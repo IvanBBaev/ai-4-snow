@@ -116,8 +116,8 @@ test("the comparison catches a changed action of a finding the policy adds, and 
     // The policy decides an X finding's action whatever its rule gave it, so the change is made there.
     [
       "action",
-      'f.action = unlocked ? "info" : "block"',
-      'f.action = unlocked ? "info" : f.rule === "WRITE-UNVERIFIED-FILTER" ? "warn" : "block"',
+      'if (!approved.has(key)) {\n      f.action = "block";',
+      'if (!approved.has(key)) {\n      f.action = f.rule === "WRITE-UNVERIFIED-FILTER" ? "warn" : "block";',
       /WRITE-UNVERIFIED-FILTER's script, knowledge/,
     ],
     ["quote", /\n(\s+)quoteInstance\(/, "\n$1((..._) => {})(", /KB-CHOICE-VALUE's script, knowledge/],

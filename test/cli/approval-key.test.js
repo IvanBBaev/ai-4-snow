@@ -273,10 +273,13 @@ test("a static test: no flag or variable reaches the reader or the key's folder"
     "bin.ts wires the reader once, to the terminal reader",
   );
   assert.doesNotMatch(bin, /approvalKeyDir/, "only tests give the key's folder");
-  const cli = read("src/cli.ts");
+  const cli = read("src/commands/index.ts");
   const row = cli.slice(cli.indexOf('name: "approval-key"'), cli.indexOf('name: "scratch"'));
+  assert.match(row, /load: \(\) => import\("\.\/approval-key\.js"\)/, "the row is read to its end");
   assert.match(row, /maxArgs: 0,\s+options: \[\],\s+raw: true,/);
-  assert.doesNotMatch(row, /values\.|process\./);
+  const module = read("src/commands/approval-key.ts");
+  assert.match(module, /approvalKeyDir/);
+  for (const text of [row, module]) assert.doesNotMatch(text, /values\.|process\./);
   const pinned = /export function defaultKeyDir[\s\S]*?\n}\n/.exec(read("src/approval/key-file.ts"))[0];
   assert.doesNotMatch(pinned, /env|XDG|AI4SNOW_|homedir\(/);
 });

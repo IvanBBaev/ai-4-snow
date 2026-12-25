@@ -733,7 +733,8 @@ test("the repository's own review-paths.txt and records lint clean, and the list
     ...["store", "index-db", "staging", "incremental"].map((name) => `src/knowledge/${name}.ts`),
     "skills/ai-4-snow/SKILL.md",
     "src/doctor.ts",
-    "src/doctor/checks.ts",
+    "src/doctor/index.ts",
+    "src/doctor/skill.ts",
     "src/flags/timeout.ts",
     "src/rollback-handles.ts",
     "src/horizon-defaults.json",
@@ -743,12 +744,24 @@ test("the repository's own review-paths.txt and records lint clean, and the list
   ];
   for (const file of security) assert.equal(classOf(file), "security", file);
   for (const file of contract) assert.equal(classOf(file), "contract", file);
-  for (const file of ["docs/BACKLOG.md", "README.md", "src/cli.ts", "test/redact.test.js", `${RECORDS_DIR}/B-257.md`]) assert.equal(classOf(file), null, file);
+  for (const file of [
+    "docs/BACKLOG.md",
+    "README.md",
+    "src/cli.ts",
+    "src/cli/context.ts",
+    "src/commands/run.ts",
+    "test/redact.test.js",
+    `${RECORDS_DIR}/B-257.md`,
+  ])
+    assert.equal(classOf(file), null, file);
 });
 
 /** Modules the test below finds that need no line of their own in review-paths.txt, and why. */
 const NO_REVIEW_PATH = {
-  "src/cli.ts": "B-120 leaves the command line off the list as a whole, though it calls redact.ts for what a run prints",
+  "src/cli/judge.ts": "B-120 leaves the command line off the list as a whole, though this part of it calls redact.ts for its messages",
+  "src/commands/history.ts": "the command line, as src/cli/judge.ts: takes the masking's version number only",
+  "src/commands/kb.ts": "the command line, as src/cli/judge.ts: takes the masking's version number only",
+  "src/commands/run.ts": "the command line, as src/cli/judge.ts: it calls redact.ts for what a run prints",
   "src/flags/not-built.ts": "refuses whatever no item has built yet, and nothing else",
   "src/knowledge/discover.ts": "takes the masking's version number only; its scripts and its reading of rows are in extract.ts",
   "src/rollback-text.ts": "the sentences about a rollback, and which of them a failed write gets",

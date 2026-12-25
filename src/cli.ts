@@ -165,7 +165,7 @@ import {
   type Snapshot,
 } from "./knowledge/store.js";
 import { domainNames, domainRef, type DomainRef } from "./knowledge/domains.js";
-import type { DomainScope } from "./knowledge/extract.js";
+import { viewsUnread, type DomainScope } from "./knowledge/extract.js";
 import { DEFAULT_MAX_HITS, grepKnowledge } from "./knowledge/grep.js";
 import { find } from "./knowledge/find.js";
 import { closeKnowledge, openKnowledge } from "./knowledge/index-db.js";
@@ -1221,7 +1221,8 @@ function analyzerKnowledge(
       const stale = staleness(ctx, name, build, schema.meta);
       const otherHost = sameHost(schema.meta.host) !== host.toLowerCase() || (identity && identity.key !== instanceKey(host));
       if (!otherHost && !(stale && stale.reason === "identity")) {
-        return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}) };
+        const unread = viewsUnread(schema.meta) ? { viewsUnread: true as const } : {};
+        return { schema, build: schema.meta.buildId || build.id, ...(stale ? { stale: stale.detail } : {}), ...unread };
       }
       reason = otherHost ? "describes another host than the profile points at" : "no longer matches the instance (a clone or a reset)";
     }

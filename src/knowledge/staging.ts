@@ -423,6 +423,13 @@ export class Staging implements PageTarget {
     this.save();
   }
 
+  /** Records the page of `file` that no script page answered (FIX-323); its stored pages stay, and page(), skip() and refill() drop the record. */
+  unanswered(file: string, page: number): void {
+    const prior = this.checkpoint.datasets[file] ?? { pages: 0, rows: 0, cursor: "", bytes: 0 };
+    this.checkpoint.datasets[file] = { ...prior, unanswered: page };
+    this.save();
+  }
+
   /**
    * Stages dataset `file` again from its first page, for a full read (B-329): its staged and merged rows go, and the
    * checkpoint records `reason`, so a resumed refresh reads it in full too.

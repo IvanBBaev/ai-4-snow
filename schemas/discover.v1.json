@@ -27,7 +27,8 @@
         "precondition",
         "busy",
         "io"
-      ]
+      ],
+      "description": "Failure only. csrf, auth and unknown also when the info script or a page of any dataset was not answered as a script (FIX-323): a CSRF rejection, a sign-in page (reason session_expired), or no script page at all, as an HTTP error. Each ends the discover: no further script is sent, nothing is published and the current build stays. extract: a script was answered, but what a required dataset or the instance info gave cannot be used."
     },
     "reason": {
       "enum": [
@@ -118,7 +119,7 @@
     },
     "resumable": {
       "const": true,
-      "description": "Failure only: the pages stored so far are kept; `discover --resume` (after the user agrees) continues from the last stored page instead of starting over."
+      "description": "Failure only: the pages stored so far are kept; `discover --resume` (after the user agrees) continues from the last stored page instead of starting over. When failure is unknown and the resumed discover gets no script page again at the same page of an optional dataset, it skips that dataset, and a warning names it (FIX-323)."
     },
     "published": {
       "type": "boolean",

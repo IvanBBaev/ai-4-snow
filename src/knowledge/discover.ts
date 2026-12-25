@@ -23,6 +23,9 @@
 // A script that the wrapper's check refuses, the info script or a page of any dataset, ends the
 // discover in every mode (FIX-319): nothing more is sent, nothing is published and the build stays.
 // The staged rows go when the instance said it is production, else they stay for --resume.
+// So does a script that is not answered as a script (FIX-323): a CSRF rejection, a sign-in page, an HTTP
+// error. Its rows stay staged, and the checkpoint keeps the page of an HTTP error: an optional dataset
+// that meets one there again on --resume is skipped.
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
@@ -51,6 +54,7 @@ import {
   extractInto,
   ExtractError,
   instanceInfo,
+  ScriptUnanswered,
   SESSION_DOMAINS,
   skippedWarning,
   type DatasetSpec,
@@ -303,6 +307,10 @@ function fencedPages(staging: Staging, lock: Lock): PageTarget {
       lock.renew();
       staging.skip(file, reason, missing);
     },
+    unanswered: (file, page) => {
+      lock.renew();
+      staging.unanswered(file, page);
+    },
   };
 }
 
@@ -482,6 +490,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       return { info, staging, read, plan, refresh, resumedAt, warnings: [...warnings, ...shortReads(staging, read)] };
     } catch (error) {
       if (error instanceof CheckRefused) return { refused: error, refusedAt: (now ?? Date.now)() };
+      if (error instanceof ScriptUnanswered) return { unanswered: error };
       if (error instanceof ExtractError) return { error: error.message };
       // Carried out of the session (which would read it as a session failure) and reported by discover().
       if (error instanceof LockLostError) return { lost: error };
@@ -517,6 +526,10 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     if (precondition.kind !== "production") return failed(result);
     dropStagedOfProduction(root, lock, notes);
     return withNotes(result);
+  }
+  if ("unanswered" in outcome.value) {
+    const { failure, message, detail } = outcome.value.unanswered as ScriptUnanswered;
+    return failed({ ok: false, failure, message, ...failureDetail(detail) });
   }
   if ("error" in outcome.value) return failed({ ok: false, failure: "extract", message: outcome.value.error ?? "" });
   if ("another" in outcome.value) {

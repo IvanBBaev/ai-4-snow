@@ -992,6 +992,13 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank
   value in an encoded query).
+- A `discover` whose session is lost ends, in every mode, and stays resumable (FIX-323). A CSRF rejection, a sign-in page
+  or an HTTP error, on the instance info script or on a page of any dataset, sends no further script, publishes nothing
+  and keeps the current build: exit 2 with `csrf`, `auth` or `unknown`, where a dataset that discover needs and the info
+  script gave `extract`. Before, each optional dataset from that page on was skipped, and a build without them took the
+  place of a complete one with exit 0. An optional dataset is skipped, with its warning, only when `--resume` gets
+  an HTTP error again at the same page. `KB-UNKNOWN-TABLE` says that a table may be a database view where a build
+  lacks the views because their read failed.
 - `PERF-HUGE-TABLE` and `PERF-HOT-TABLE-SCAN` judge a table whose name the script builds (`join`,
   `concat`, `split`, `slice`, `replace`, `+=`, a change of case, …), keeps in an object's property, or
   gets from a helper's return value, `.call`, `.apply`, `.bind` or a method of an object (FIX-124).

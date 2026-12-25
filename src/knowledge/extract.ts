@@ -16,7 +16,7 @@
 
 import { gunzipSync } from "node:zlib";
 import { maskColumn, maskLogLine, type MaskContext, type MaskRule } from "../mask/index.js";
-import type { ExecResult, ScriptExecutor } from "../runner.js";
+import type { ExecResult, FailureDetail, FailureKind, ScriptExecutor } from "../runner.js";
 import { attributionTrailer, freshAttribution, type Attribution, type LiveIdentity, type Precondition } from "../protocol.js";
 
 export interface DatasetSpec {
@@ -804,6 +804,34 @@ function checkRefusal(run: ExecResult, page?: string): CheckRefused | undefined 
   return new CheckRefused({ ...precondition, message }, run.live);
 }
 
+/**
+ * A script of the discover that was not answered as a script (FIX-323): the session is gone, or the instance or a gateway
+ * answered in its place. That says nothing of the script's table, so it ends every mode at that script, resumable.
+ */
+export class ScriptUnanswered extends ExtractError {
+  constructor(
+    readonly failure: FailureKind,
+    /** The answer, whose reason and hint the discover gives. */
+    readonly detail: FailureDetail & Pick<ExecResult, "message">,
+    page?: string,
+  ) {
+    super(`${detail.message ?? failure}. ${page === undefined ? "Nothing was read and nothing was published" : stoppedAt(page)}.`);
+  }
+}
+
+/** The failures that are of the script itself, or of its table: a `precondition` is one only with `schema` (checkRefusal). */
+const OWN_FAILURES: readonly (FailureKind | undefined)[] = ["script", "precondition", undefined];
+
+/**
+ * The failure of `run` when it was not answered as a script, or undefined: a CSRF rejection, a sign-in page, an answer
+ * with no script page, and any kind added later. A complete script page that proves no outcome (a script that the
+ * platform cut) is the script's own failure: the runner cancels, and so sets `cancel`, only where no such page came back.
+ */
+function unanswered(run: ExecResult): FailureKind | undefined {
+  if (run.ok || OWN_FAILURES.includes(run.failure) || (run.failure === "unknown" && run.cancel === undefined)) return undefined;
+  return run.failure;
+}
+
 /** Why a script failed. The platform's error line and a script error are instance output: masked as log lines, since a skipped dataset keeps its reason (B-250). */
 function describe(result: Awaited<ReturnType<ScriptExecutor["exec"]>>): string {
   const output = result.error?.message ?? result.platformError;
@@ -895,6 +923,11 @@ export interface DatasetState {
   skipped?: string;
   /** With `skipped`: the table does not exist, so its rows are gone rather than unread (B-329). */
   missing?: true;
+  /**
+   * The page after the stored ones that ended the discover because no script page answered it (FIX-323). It goes with the
+   * next page stored or a skip, so a resumed discover sees it only at that same page.
+   */
+  unanswered?: number;
   /** How the instance orders this dataset's sys_ids, fixed by the first page that only one order fits (FIX-259); absent while every page fits both. */
   order?: SysIdOrder;
 }
@@ -907,10 +940,27 @@ export interface PageTarget {
   page(file: string, rows: string[][], state: DatasetState): void;
   /** An optional dataset failed: drop its stored rows and record why; `missing` when its table does not exist. */
   skip(file: string, reason: string, missing?: boolean): void;
+  /** No script page answered page `page` of `file`, which ends the discover: records it beside the dataset's state (FIX-323). */
+  unanswered(file: string, page: number): void;
 }
 
 /** The warning for an optional dataset that was skipped. */
 export const skippedWarning = (file: string, reason: string): string => `${file} skipped: ${reason}`;
+
+/** Why a dataset without its table is skipped. */
+const missingTable = (table: string): string => `table ${table} does not exist`;
+
+/**
+ * Whether a build has no database views because their read failed (FIX-323), so that nothing tells which the instance has.
+ * False where they are there, and where the instance has no table of them.
+ */
+export function viewsUnread({ warnings, counts }: { warnings: readonly string[]; counts: Record<string, number> }): boolean {
+  const views = "db_views";
+  if (counts[views] !== undefined) return false;
+  const gone = skippedWarning(views, missingTable("sys_db_view"));
+  // A stored meta.json may hold anything here, and one that cannot tell must not cost the other knowledge rules.
+  return Array.isArray(warnings) && warnings.some((warning) => String(warning).startsWith(skippedWarning(views, "")) && warning !== gone);
+}
 
 /** Why a dataset could not be read; `missing` when its table does not exist. */
 interface Failure {
@@ -970,11 +1020,20 @@ async function extractDataset(
   for (;;) {
     const number = state.pages + 1;
     const run = await executor.exec(pageScript(spec, state.cursor), { trailer: pageTrailer(attribution, spec, number) });
-    const refused = checkRefusal(run, `${spec.file} page ${number}`);
+    const where = `${spec.file} page ${number}`;
+    const refused = checkRefusal(run, where);
     if (refused) throw refused;
+    const failure = unanswered(run);
+    // FIX-323: a table that the instance cannot serve must not keep it without knowledge for good. So no script page at the
+    // very page that ended the interrupted discover, and only there, is an optional dataset's own failure.
+    const again = failure === "unknown" && spec.optional === true && state.unanswered === number;
+    if (failure !== undefined && !again) {
+      if (failure === "unknown") target.unanswered(spec.file, number);
+      throw new ScriptUnanswered(failure, run, where);
+    }
     if (!run.ok) return { reason: describe(run) };
     const page = checkPage(run.result, spec);
-    if ("missing" in page) return { reason: `table ${spec.table} does not exist`, missing: true };
+    if ("missing" in page) return { reason: missingTable(spec.table), missing: true };
     if ("malformed" in page) return { reason: `page ${number} is malformed: ${page.malformed}` };
     if (state.pages === 0) limit = pageLimit(page.count, spec.pageSize);
     let order = state.order;
@@ -1011,11 +1070,13 @@ async function extractDataset(
   }
 }
 
-/** Runs the instance info script and checks its answer. Throws CheckRefused when the wrapper's check refused it. */
+/** Runs the instance info script and checks its answer. Throws CheckRefused when the wrapper's check refused it, ScriptUnanswered when it was not answered as a script. */
 export async function instanceInfo(executor: ScriptExecutor, attribution: Attribution): Promise<InstanceInfo> {
   const infoRun = await executor.exec(INSTANCE_SCRIPT, { trailer: infoTrailer(attribution) });
   const refused = checkRefusal(infoRun);
   if (refused) throw refused;
+  const failure = unanswered(infoRun);
+  if (failure !== undefined) throw new ScriptUnanswered(failure, infoRun);
   if (!infoRun.ok) throw new ExtractError(`instance info: ${describe(infoRun)}`);
   if (isRecord(infoRun.result) && infoRun.result.production === "true") throw new ProductionRefused(infoRun.live);
   const info = checkInfo(infoRun.result);
@@ -1026,7 +1087,8 @@ export async function instanceInfo(executor: ScriptExecutor, attribution: Attrib
 /**
  * Pages every dataset into `target`, continuing each from the state the target reports.
  * Returns the warnings (optional datasets skipped); throws ExtractError when a required
- * dataset fails, and CheckRefused when the wrapper's check refused a page of any dataset (FIX-319).
+ * dataset fails, CheckRefused when the wrapper's check refused a page of any dataset (FIX-319), and
+ * ScriptUnanswered when a page of any dataset was not answered as a script (FIX-323).
  * Session failures (network, timeout, interruption) propagate as thrown.
  * Every page carries the discover's attribution (B-257). `context`: the instance's host, for the masking.
  */
@@ -1069,6 +1131,7 @@ export async function extract(
     skip: (file) => {
       delete rows[file];
     },
+    unanswered: () => undefined,
   };
   const warnings = await extractInto(executor, target, attribution, progress, datasetsFor(info, datasets, reading));
   return { info, datasets: rows, warnings, domainNames: reading.names };

@@ -1505,8 +1505,8 @@ timeout, and after an answer that is not a script page (an HTTP 500, 502, 503 or
 transport's 502 for a status it cannot pass on, a page cut short), but for the CSRF rejection and
 the login page, which prove that it did not run (exit 2). `run` then exits 4 with
 `ran: "unknown"` and `cancel: "requested"` or `"failed"` (an error, HTTP 400 or more, or no answer
-within 15 s), also in its history's `finished` line. A `discover` whose page passes its 120 s or
-loses its connection stops at its checkpoint (`resumable: true`) and never retries on its own;
+within 15 s), also in its history's `finished` line. A `discover` whose page passes its 120 s,
+loses its connection or is answered with no script page stops at its checkpoint (`resumable: true`) and never retries on its own;
 `probe --capabilities` and `discover` send the cancel without reporting it. The cancel is sent
 once and never confirmed, so the script may still be running, and nothing says that the
 transaction was cancelled; nothing is retried. Before the POST, and once the script's page has
@@ -2186,13 +2186,24 @@ current build as it is. It exits 3 with `failure: "precondition"`, the kind in `
 `run --raw` is refused until a wrapped run reads `false`. After a refusal of any other kind the
 staged rows stay (`resumable: true`), and the command in `hint` continues from the refused page once
 the instance no longer refuses it; after an `--all-domains` discover, add `--all-domains --reason <why>`
-to it, since without them it starts over in the session's domains. Any other failure that
-a page is answered with is taken as its dataset's, be it a missing table, a script that fails, a CSRF
-rejection, a sign-in page or an HTTP error: an optional dataset is skipped with a warning and the
-build is published without it (an incremental refresh keeps the rows of the build it started from,
-but not those of a missing table), and a dataset that discover needs ends it with exit 2. A page that
-gets no answer (a lost connection, a timeout) or is interrupted ends the discover too: nothing is
-published, and `--resume` continues it.
+to it, since without them it starts over in the session's domains.
+
+A script that is not answered as a script ends the discover in the same way, whatever the dataset
+(FIX-323), since its answer says nothing of the table: a CSRF rejection (`failure: "csrf"`), a sign-in
+page (`auth`, reason `session_expired`) or no script page at all, as an HTTP error or a gateway's page
+(`unknown`). It exits 2, the staged rows stay, and `--resume` reads on from that page. A page that gets
+no answer (a lost connection, a timeout) or is interrupted ends the discover so too. One case differs, so that a table which the instance cannot serve does not
+keep it without knowledge: when `--resume` gets no script page again at the very page that ended the
+discover before it, and the dataset is optional, that dataset is skipped with a warning and the
+discover goes on. A CSRF rejection or a sign-in page never skips one, and a plain discover forgets
+which page failed.
+
+Any other failure that a page is answered with is its dataset's own, be it a missing table, a script
+that fails or a complete script page without its result: an optional dataset is skipped with a
+warning and the build is published without it (an incremental refresh keeps the rows of the build it
+started from, but not those of a missing table), and a dataset that discover needs ends it with exit 2
+(`extract`). Where a build has no database views because their read failed, the
+`KB-UNKNOWN-TABLE` finding of `check` and `run` says that the table may be one.
 
 `discover --incremental` reads the rows updated since the current build (by
 `sys_updated_on`, five minutes back for clock skew) and merges them by `sys_id` into the rows

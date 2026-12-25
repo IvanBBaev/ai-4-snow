@@ -135,6 +135,8 @@ export interface AnalyzerKnowledge {
   stale?: string;
   /** The build's fields.tsv is gone or cannot be read though its meta counts rows: no table can be told free of a script field (FIX-255). */
   fieldsUnread?: true;
+  /** The build has no database views because their read failed: a table that it lacks may be one (FIX-323). */
+  viewsUnread?: true;
 }
 
 /** The rules this module reports, for the policy's rule catalogue. */
@@ -2796,11 +2798,17 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           const exempts = checked
             ? " The script checks that it exists, but on a run that may write such a check exempts no table the knowledge lacks, as none of its fields can be checked."
             : "";
-          report("KB-UNKNOWN-TABLE", use, `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).${exempts}${newer}`, {
-            ...(names.length ? { suggestions: names } : {}),
-            fix,
-            schemaRef: { table: use.table, suggestions: names },
-          });
+          const unread = knowledge.viewsUnread ? " It may be a database view: that build has none, as their read failed." : "";
+          report(
+            "KB-UNKNOWN-TABLE",
+            use,
+            `${use.how}: the table ${use.table} is not in the knowledge of this instance (${built}).${unread}${exempts}${newer}`,
+            {
+              ...(names.length ? { suggestions: names } : {}),
+              fix,
+              schemaRef: { table: use.table, suggestions: names },
+            },
+          );
         }
         for (const use of queryUses) {
           const parsed = parseEncodedQuery(use.query);

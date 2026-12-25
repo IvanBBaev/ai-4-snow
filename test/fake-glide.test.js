@@ -1003,6 +1003,29 @@ test("a sys_dictionary insert writes its documentation companion, and each captu
   ]);
 });
 
+test("a write to a table of a special handler outside v1, or to one that extends it, throws and changes nothing (B-972): its capture is not known", () => {
+  const seed = loadSeed();
+  const row = { sys_id: "5".repeat(32), name: "one" };
+  seed.tables.sys_ui_section = { label: "Form Section", fields: { name: {} }, rows: [{ ...row }] };
+  seed.tables.x_acme_section = { label: "Acme Section", extends: "sys_ui_section", fields: {}, rows: [] };
+  seed.tables.sys_ui_list = { label: "List", fields: { name: {} }, rows: [] };
+  const runtime = createRuntime({ seed });
+  const error = /capture: \w+ is not modelled \(special handler outside v1\)/;
+  const before = runtime.rows("sys_ui_section").map((r) => ({ ...r }));
+  for (const table of ["sys_ui_section", "x_acme_section", "sys_ui_list"])
+    assert.match(evaluate(`var r = new GlideRecord('${table}'); r.name = 'two'; return r.insert();`, runtime).error.message, error, table);
+  const loaded = (call) =>
+    evaluate(`var r = new GlideRecord('sys_ui_section'); r.get('${row.sys_id}'); r.name = 'two'; return r.${call}();`, runtime).error.message;
+  assert.match(loaded("update"), error);
+  assert.match(loaded("deleteRecord"), error);
+  assert.throws(() => runtime.editInUi("sys_ui_section", row.sys_id, { name: "two" }), error);
+  const caught = runtime.run("var r = new GlideRecord('sys_ui_section'); try { r.insert(); } catch (e) {} gs.print('done');");
+  assert.match(caught.error.message, error, "a script that catches the throw still ends with the error");
+  assert.equal(runtime.run("gs.print('next');").error, undefined, "the next run starts clean");
+  assert.deepEqual(runtime.rows("sys_ui_section"), before);
+  assert.deepEqual([runtime.rows("sys_ui_list"), captures(runtime), runtime.writes], [[], [], []]);
+});
+
 test("a table is tracked by its collection's attributes, never by its kind (OD-51 I4-Q2, OD-43 D5): x_acme_story_item captures nothing, x_acme_story_tracked (update_synch) captures as <table>_<sys_id>", () => {
   const { runtime, set } = inStory();
   const id = result(

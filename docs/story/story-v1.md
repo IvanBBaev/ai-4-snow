@@ -75,6 +75,7 @@ Refusals and exits (R-01, OD-32) in B-279's `src/errors.ts` table:
 
 Names: `src/story/data/capture-names.v1.json` (B-971): `<table>_<sys_id>`, except
 `sys_dictionary`, `sys_documentation`, `sys_choice_set` and lists (OD-54 I4-U11). **Open (B-971):** the exact names.
+Forms, lists, related lists, layout: `unknown` (`special-handlers.v1.json`, B-972).
 
 ## 9. The engine
 

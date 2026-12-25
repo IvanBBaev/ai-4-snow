@@ -628,6 +628,7 @@ export class Database {
     if (values.sys_id && this.idTaken(id)) return this.refuse(`Duplicate sys_id '${id}': the id is taken`);
     const denied = this.denied(table, "insert");
     if (denied) return this.refuse(denied);
+    this.captureRule(this.captureFacts(table));
     const number = !values.number ? this.nextNumber(table) : "";
     const who = as ?? this.user?.user_name;
     const scoped = this.scopeName() !== "global" && !this.field(table, "sys_scope");
@@ -679,6 +680,7 @@ export class Database {
     this.lastAborted = false;
     const denied = this.denied(row.sys_class_name, "update");
     if (denied) return this.refuse(denied);
+    this.captureRule(this.captureFacts(row.sys_class_name));
     const merged = { ...row, ...changes };
     if (aborted || (rules && this.applyBefore(row.sys_class_name, "update", merged))) return this.refuse(null, true);
     const next = Object.fromEntries(Object.entries(merged).filter(([field, value]) => field in changes || row[field] !== value));
@@ -713,6 +715,7 @@ export class Database {
 
   /** An edit by someone else (or by the run user through the UI) between runs: it logs a write, runs no rules and no script; it captures as a script's write does. */
   edit(row, changes, { user, ui = false } = {}) {
+    this.captureRule(this.captureFacts(row.sys_class_name));
     const diff = {};
     for (const [field, to] of Object.entries(changes)) if (row[field] !== to) diff[field] = { from: row[field] ?? "", to };
     if (!Object.keys(diff).length) return row;
@@ -741,6 +744,7 @@ export class Database {
     this.lastAborted = false;
     const denied = this.denied(row.sys_class_name, "delete");
     if (denied) return this.refuse(denied) ?? false;
+    this.captureRule(this.captureFacts(row.sys_class_name));
     if (aborted || this.applyBefore(row.sys_class_name, "delete", { ...row })) return this.refuse(null, true) ?? false;
     this.beforeWrite();
     this.tick();
@@ -914,6 +918,20 @@ export class Database {
   }
 
   /**
+   * B-971's answer for a table. One of a special handler outside v1 (B-972), or one that extends it, has no known capture:
+   * a write there throws before it changes a row, since writing no capture would read as "the platform captured nothing".
+   * `unmodelled` keeps the message, so that the run reports it as its error even when the script catches the throw.
+   */
+  captureRule(facts) {
+    const rule = capturable(facts);
+    if (rule.reason === "special handler outside v1") {
+      this.unmodelled = `capture: ${facts.table} is not modelled (${rule.reason})`;
+      throw new Error(this.unmodelled);
+    }
+    return rule;
+  }
+
+  /**
    * A write to a tracked table, as B-971's rule decides it from the table's facts, upserts its capture under B-971's name
    * in the writer's current set of the record's application (an insert's: the session's), and writes the map's companions.
    */
@@ -921,7 +939,7 @@ export class Database {
     const table = row.sys_class_name;
     if (BOOKKEEPING.has(table) || !this.hasTable(table)) return;
     const facts = this.captureFacts(table);
-    if (capturable(facts).result !== "capturable") return;
+    if (this.captureRule(facts).result !== "capturable") return;
     const fields = Object.fromEntries(Object.entries(row).filter(([, value]) => typeof value === "string"));
     const names = expectedNames([{ op: op === "delete" ? "remove" : op, table, sysId: row.sys_id, fields }], [facts]);
     const own = names.expected.find((name) => !name.companion);

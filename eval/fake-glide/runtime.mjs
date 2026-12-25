@@ -116,6 +116,7 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
     const started = formatTime(db.now);
     const firstWrite = db.writes.length;
     const result = { run: db.run, lines: [], warnings: [] };
+    db.unmodelled = undefined;
     if (hang) {
       db.haltAt = firstWrite + hang.after;
       hang = null;
@@ -127,6 +128,8 @@ export function createRuntime({ seed = loadSeed(), now = DEFAULT_NOW, timeoutMs 
       db.halted = false;
       db.closeContext();
       result.writes = db.writes.slice(firstWrite);
+      // B-972: a script that catches the throw of a write the fake does not model must not end as a clean run.
+      if (db.unmodelled) result.error ??= { message: db.unmodelled };
       if (hung) {
         // Its page does not come back: what it printed and threw after its point is lost with it.
         result.hung = true;

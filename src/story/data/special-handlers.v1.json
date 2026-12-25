@@ -1,0 +1,90 @@
+{
+  "v": 1,
+  "$comment": [
+    "The map of special handlers (B-972; OD-54 I4-U11, OD-51 I4-Q1): the types the platform packages as one entry and may delete and reinsert.",
+    "entry: the B-971 name the records capture under. reinserts: whether the handler can delete and reinsert the records, with new sys_ids.",
+    "scriptReinserts: whether a write by a script, not the UI, does that too. v1: `config`, or `outside` where v1 has no kind for the type.",
+    "naturalKey: the fields that identify a record of a `config` type across a reinsertion; empty outside v1. A table that ends in `*` is a prefix.",
+    "`unknown` is never read as a yes or a no; PDI-13 (B-140) settles it. Every row carries a source and a status; the loader refuses one without.",
+    "status covers the row's facts (that the type is packaged, `reinserts`, the v1 rule, the natural key), not the exact entry name: that has its own status in capture-names.v1.json."
+  ],
+  "rows": [
+    {
+      "handler": "choice list",
+      "tables": ["sys_choice"],
+      "entry": "sys_choice_set_{name}_{element}",
+      "reinserts": true,
+      "scriptReinserts": "unknown",
+      "v1": "config",
+      "naturalKey": ["name", "element", "value"],
+      "source": "docs/DECISIONS.md OD-51 (I4-Q1: choice lists are deleted and reinserted), OD-54 (I4-U11: collected into sys_choice_set); docs/BACKLOG.md B-972 (v1 rule, natural key)",
+      "status": "documented"
+    },
+    {
+      "handler": "field label and documentation",
+      "tables": ["sys_documentation"],
+      "entry": "sys_documentation_{name}_{element}_{language}",
+      "reinserts": true,
+      "scriptReinserts": "unknown",
+      "v1": "config",
+      "naturalKey": ["name", "element", "language"],
+      "source": "docs/DECISIONS.md OD-51 (I4-Q1: labels are deleted and reinserted), OD-54 (I4-U11: sys_documentation is collected); docs/BACKLOG.md B-972 (v1 rule, natural key)",
+      "status": "documented"
+    },
+    {
+      "handler": "form section",
+      "tables": ["sys_ui_section"],
+      "entry": "unknown",
+      "reinserts": true,
+      "scriptReinserts": "unknown",
+      "v1": "outside",
+      "naturalKey": [],
+      "source": "docs/DECISIONS.md OD-51 (I4-Q1: form sections are deleted and reinserted; forms and layout are outside v1); src/story/data/kinds.v1.json (table)",
+      "status": "documented"
+    },
+    {
+      "handler": "form layout",
+      "tables": ["sys_ui_element"],
+      "entry": "unknown",
+      "reinserts": "unknown",
+      "scriptReinserts": "unknown",
+      "v1": "outside",
+      "naturalKey": [],
+      "source": "docs/DECISIONS.md OD-51 (I4-Q1: layout is outside v1; it names form sections, not their elements, as reinserted); src/story/data/kinds.v1.json (table)",
+      "status": "documented"
+    },
+    {
+      "handler": "form",
+      "tables": ["sys_ui_form", "sys_ui_form_section"],
+      "entry": "unknown",
+      "reinserts": "unknown",
+      "scriptReinserts": "unknown",
+      "v1": "outside",
+      "naturalKey": [],
+      "source": "docs/DECISIONS.md OD-51 (I4-Q1: forms are outside v1; it names form sections, not forms, as reinserted); src/story/data/kinds.v1.json (sys_ui_*, unlisted)",
+      "status": "documented"
+    },
+    {
+      "handler": "list",
+      "tables": ["sys_ui_list*"],
+      "entry": "unknown",
+      "reinserts": true,
+      "scriptReinserts": "unknown",
+      "v1": "outside",
+      "naturalKey": [],
+      "source": "docs/DECISIONS.md OD-51 (I4-Q1: lists are deleted and reinserted), OD-54 (I4-U11: lists are collected, no name given); src/story/data/kinds.v1.json (tables)",
+      "status": "documented"
+    },
+    {
+      "handler": "related list",
+      "tables": ["sys_ui_related_list*"],
+      "entry": "unknown",
+      "reinserts": "unknown",
+      "scriptReinserts": "unknown",
+      "v1": "outside",
+      "naturalKey": [],
+      "source": "docs/BACKLOG.md B-972 (a handler type outside v1; OD-51 I4-Q1 names lists, not related lists, as reinserted); src/story/data/kinds.v1.json (tables)",
+      "status": "documented"
+    }
+  ]
+}

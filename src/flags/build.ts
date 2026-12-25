@@ -25,7 +25,7 @@ export interface BuildContext {
   home: string;
 }
 
-/** What they read of `run --kb <build_id>`'s check (cli.ts's checkKb): the current build, and that build's meta. */
+/** What they read of `run --kb <build_id>`'s check (commands/run.ts's checkKb): the current build, and that build's meta. */
 export interface KbBuild {
   build: Snapshot;
   meta: KnowledgeMeta | undefined;
@@ -95,7 +95,7 @@ function fieldsUnreadable({ build, meta }: CurrentKnowledge): boolean {
   }
 }
 
-/** What a build without these files does to the verdict (judgeWith and judgeTarget in cli.ts). */
+/** What a build without these files does to the verdict (judgeWith and judgeTarget in cli/judge.ts). */
 function effectOf(gone: readonly string[]): string {
   const skipped = "the checks that need it were skipped";
   return gone.includes("tables") ? `${skipped} for a script that reads; a write may be refused for a table that exists` : skipped;

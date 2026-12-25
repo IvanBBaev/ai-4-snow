@@ -17,7 +17,7 @@ export const DIAGRAM_COMMANDS = ["erd", "process", "logic"] as const;
 /**
  * The flags of the views served here, each with its type and help line. The `kb` row parses them
  * from this table and hands their values on unread (B-919), so a view's flag (B-635's `--on` and
- * `--detail`) needs no src/cli.ts edit.
+ * `--detail`) needs no edit of the command line.
  */
 export const DIAGRAM_FLAGS = {
   diagrams: { type: "boolean", help: ["--diagrams", "kb logic: add a flowchart per operation (for people)"] },

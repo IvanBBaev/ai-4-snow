@@ -106,6 +106,7 @@ test("in src/, the flag --allow-protected appears only in the help texts", () =>
     assert.ok(!withoutHelp.includes("--allow-protected"), String(file));
   }
   assert.ok(readFileSync(path.join(root, "src", "cli.ts"), "utf8").includes("--allow-protected"), "help still documents it");
+  assert.ok(readFileSync(path.join(root, "src", "cli", "options.ts"), "utf8").includes("--allow-protected"), "and so does the options' help");
 });
 
 // --- OD-11 (B-227): a protected profile is read-only, with a ticket -----------------------

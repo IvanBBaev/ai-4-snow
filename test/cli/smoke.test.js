@@ -116,7 +116,7 @@ test("a request no test faked fails with 'network disabled in tests'", async () 
   assert.match(json.message, /network disabled in tests/);
 });
 
-test("importing cli.js performs no I/O", () => {
+test("importing cli.js and every command's module performs no I/O", () => {
   const probe = `
     import fs from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
@@ -136,6 +136,8 @@ test("importing cli.js performs no I/O", () => {
     process.stdout.write = process.stderr.write = () => { written++; return true; };
     globalThis.fetch = async () => { touched.push("fetch"); throw new Error("no"); };
     const cli = await import(${JSON.stringify(pathToFileURL(path.join(root, "build", "cli.js")).href)});
+    const { COMMANDS } = await import(${JSON.stringify(pathToFileURL(path.join(root, "build", "commands", "index.js")).href)});
+    for (const command of COMMANDS) if (typeof (await command.load()).handler !== "function") throw new Error(command.name);
     const config = await import(${JSON.stringify(pathToFileURL(path.join(root, "build", "config.js")).href)});
     const before = touched.length;
     config.listInstanceNames({ AI4SNOW_HOME: ${JSON.stringify(root)} });

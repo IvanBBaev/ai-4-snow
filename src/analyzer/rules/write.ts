@@ -176,7 +176,7 @@ interface Site {
   receiver?: AnyNode;
 }
 
-type Reported = Pick<PolicyFinding, "rule" | "message" | "binding" | "fix">;
+type Reported = Pick<PolicyFinding, "rule" | "message" | "binding" | "fix" | "tables">;
 
 /** The tier-W safety rules plus WRITE-NO-ROLLBACK, as one rule of the shared walk. */
 export function writeRule(options: WriteRuleOptions = {}): WalkRule {
@@ -200,6 +200,7 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
     };
     if (finding.binding !== undefined) out.binding = finding.binding;
     if (finding.fix !== undefined) out.fix = finding.fix;
+    if (finding.tables !== undefined) out.tables = finding.tables;
     ctx.report(out);
   };
 
@@ -228,7 +229,9 @@ export function writeRule(options: WriteRuleOptions = {}): WalkRule {
       if (tables.length > 0 || (rule !== null && rule.startsWith("WRITE-"))) isWrite = true;
       if (rule === null || !EFFECT_RULES.has(rule)) continue;
       const binding = RECORD_WRITE_RULES.has(rule) && site.receiver ? recordBindingKey(site.receiver, ctx.scopes) : undefined;
-      report(ctx, site, { rule, message: message ? message(match) : effectMessage(match, site, tables), binding });
+      // Every table the site writes in bulk: the finding is reported once for the site, and WRITE-UNVERIFIED-FILTER needs each (B-260).
+      const bulk = rule === "WRITE-BULK" ? { tables: [...new Set(matches.filter((m) => m.entry.rule === rule).flatMap(bulkTables))] } : {};
+      report(ctx, site, { rule, message: message ? message(match) : effectMessage(match, site, tables), binding, ...bulk });
       const log = isInsert(match) ? logTable(tables) : undefined;
       if (log !== undefined) report(ctx, site, logInsert(message ? message(match) : effectMessage(match, site, [log])));
     }
@@ -367,6 +370,12 @@ function takenMessage(what: string, match: EffectMatch): string {
 function writtenTables(match: EffectMatch): ReadonlyArray<string | null> {
   if (match.entry.kind === "method") return match.entry.dml ? match.tables : [];
   return match.entry.tableArg !== undefined ? match.tables : [];
+}
+
+/** The tables of a bulk write, `null` for one not resolved; a write that names none has one not resolved. */
+function bulkTables(match: EffectMatch): ReadonlyArray<string | null> {
+  const tables = writtenTables(match);
+  return tables.length > 0 ? tables : [null];
 }
 
 // A member call is reported at its method name, so a finding in a multi-line chain points

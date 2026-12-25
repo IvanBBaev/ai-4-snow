@@ -1480,8 +1480,10 @@ export function fallbackFindings(
 
   const hits = new Map<string, Hit>();
   const hit = (offset: number, rule: string, what: string, effect: string, table?: string): void => {
-    const found = hits.get(`${offset}|${rule}`);
-    if (!found) hits.set(`${offset}|${rule}`, { offset, rule, what, effects: [effect], ...(table !== undefined ? { table } : {}) });
+    // Each table a tier-X rule is about needs its own approval (B-260); a row of the never list has none, and one hit is enough.
+    const key = table === undefined || NEVER_RULES.has(rule) ? `${offset}|${rule}` : `${offset}|${rule}|${table}`;
+    const found = hits.get(key);
+    if (!found) hits.set(key, { offset, rule, what, effects: [effect], ...(table !== undefined ? { table } : {}) });
     else if (!found.effects.includes(effect)) found.effects.push(effect);
   };
 
@@ -4277,7 +4279,7 @@ export function fallbackFindings(
     rowWrite(offset, what, tables);
     // The never list's rows come from the text's names (below), whatever the write is tied to.
     for (const table of tables) {
-      for (const t of tableEffects(table)) for (const rule of t.rules) hit(offset, rule, `${what} on ${table}`, t.effect);
+      for (const t of tableEffects(table)) for (const rule of t.rules) hit(offset, rule, `${what} on ${table}`, t.effect, table);
     }
   }
 
@@ -5854,7 +5856,9 @@ export function fallbackFindings(
       if (untyped && untypedPropertyMethods.has(method)) propertyName(offset, `${method}() (which may be GlideProperties.set)`, paren);
       for (const entry of entries) {
         if (!holds(entry.when, paren)) continue;
-        if (entry.rule) hit(offset, entry.rule, `${method}()`, entry.effect);
+        // A TableUtils drop's finding names the table, where the scan can tell it (B-260).
+        const dropped = isTableDrop(entry) && r.name === "TableUtils" && r.table !== null ? r.table : undefined;
+        if (entry.rule) hit(offset, entry.rule, `${method}()${dropped === undefined ? "" : ` on ${dropped}`}`, entry.effect, dropped);
         // A TableUtils drop deletes its table with every record and field (FIX-154).
         // A call is a drop's, even of a name only the prefix row matches and through `.call` (review round 2),
         // but for a word only that row matches, on a receiver the scan cannot type, in a script that never

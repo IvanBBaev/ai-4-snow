@@ -21,6 +21,7 @@ import { CONDITION_METHODS, CONDITIONLESS_CLASSES, QUERY_RUNTIME_RULE } from "..
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { assertLinear } from "../support/timing.mjs";
+import { approvalsFor, approvalsOf } from "../support/approve.mjs";
 
 test("FIX-156: bounded split and join account for captured groups and explicit limits", () => {
   const budget = { ...foldBudget(), text: 12 };
@@ -74,11 +75,12 @@ function assertX(script, files) {
   assert.ok(!plain.findings.some((f) => f.never), `no never-list row: ${rules(plain)}`);
   if (!scan) assert.equal(judge(script, { write: true, ...REASON }, undefined, files).decision, "block", "--write does not lift it");
   // The form's other tier-X rules (a reflective call's), allowed beside: EXEC-QUERY-SCRIPT alone still blocks.
-  const others = [...new Set(plain.findings.filter((f) => f.rule !== RULE && RULE_CATALOG.get(f.rule)?.tier === "X").map((f) => f.rule))];
+  const others = approvalsOf(plain.findings, (f) => f.rule !== RULE && RULE_CATALOG.get(f.rule)?.tier === "X");
+  const own = approvalsFor(plain.findings, RULE);
   if (others.length > 0) assert.equal(judge(script, { ...base, allow: others, ...REASON }, undefined, files).decision, "block", "the others' --allow");
-  const allowed = judge(script, { ...base, write: true, allow: [RULE, ...others], ...REASON }, undefined, files);
+  const allowed = judge(script, { ...base, write: true, allow: [...own, ...others], ...REASON }, undefined, files);
   assert.ok(allowed.decision === "pass" || allowed.decision === "warn", `--allow ${RULE} lifts it: ${rules(allowed)}`);
-  const refused = judge(script, { ...base, write: true, allow: [RULE, ...others], allowProtected: true, ...REASON }, { protected: true }, files);
+  const refused = judge(script, { ...base, write: true, allow: [...own, ...others], allowProtected: true, ...REASON }, { protected: true }, files);
   assert.ok(refused.decision === "protected" || refused.decision === "block", `a protected profile refuses it: ${refused.decision}`);
   if (!scan) {
     for (const over of [{}, { write: true, force: true, allowHeavy: true, ...REASON }]) {

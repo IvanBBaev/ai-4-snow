@@ -16,6 +16,7 @@ import { MAX_FOLLOWED, preferenceRows } from "../build/analyzer/rules/property-r
 import { analyzeScopes } from "../build/analyzer/scope.js";
 import { judgeScript } from "../build/analyzer/verdict.js";
 import { walk } from "../build/analyzer/walk.js";
+import { everyAllow, judgeApproved } from "./support/approve.mjs";
 import { assertLinear } from "./support/timing.mjs";
 import {
   NEVER_LIST,
@@ -306,12 +307,12 @@ test("B-035: NEVER-TABLEUTILS-DROP is a frame row: its calls matcher meets Table
   const schema = outside.findings.find((f) => f.rule === "WRITE-SCHEMA");
   assert.deepEqual(
     [outside.decision, schema?.action, schema?.resolve, schema?.unlock, schema?.table, schema?.never],
-    ["block", "block", "approve", "--allow WRITE-SCHEMA", "x_acme_tmp", undefined],
+    ["block", "block", "approve", "--allow WRITE-SCHEMA:x_acme_tmp", "x_acme_tmp", undefined],
   );
   assert.ok(!outside.findings.some((f) => f.rule === row.rule || f.never));
   // In a frame the row is refused before any request, whatever the flags (B-947), behind B-967's read list; --allow of it is a usage error.
   const frame = { protected: false, frame: FRAME };
-  for (const flags of [{}, { write: true, reason: "approved", allow: ["WRITE-SCHEMA"], force: true }]) {
+  for (const flags of [{}, { write: true, reason: "approved", allow: ["WRITE-SCHEMA:x_acme_tmp"], force: true }]) {
     const framed = judge(p19, flags, frame);
     assert.equal(framed.decision, "block", JSON.stringify(flags));
     assert.ok(
@@ -631,7 +632,7 @@ test("a preference write the analyzer cannot tie to such names is refused under 
   const row = { rule: "WRITE-UPDATESET-SWITCH" };
   for (const script of Object.values(UNTIED_PREFERENCES)) {
     for (const context of [{ protected: false }, { protected: true }]) {
-      const others = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => rule !== row.rule);
+      const others = everyAllow(judge(script).findings);
       for (const flags of [{}, { write: true, reason: "approved", force: true, allowProtected: context.protected, allow: others }]) {
         assertRefused(row, judge(script, flags, context), script);
       }
@@ -905,8 +906,12 @@ test("read idioms and ordinary writes beside a listed name are judged by their o
     else assert.ok(["pass", "warn"].includes(verdict.decision), `${name}: ${blocks}`);
   }
   // A listed table that does reach the write is still refused: a record handed to the helper.
-  const handed = judge(
-    "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.query();\nwhile (s.next()) deactivate(s);",
+  const handed = judgeApproved(
+    (flags) =>
+      judge(
+        "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar s = new GlideRecord('sys_scope');\ns.addQuery('scope', 'x_acme_app');\ns.query();\nwhile (s.next()) deactivate(s);",
+        flags,
+      ),
     { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"] },
   );
   assert.equal(handed.findings.find((f) => f.rule === "NEVER-PLATFORM-APP")?.confidence, "medium");
@@ -914,7 +919,7 @@ test("read idioms and ordinary writes beside a listed name are judged by their o
 
 test("refused by design: a write the analyzer cannot tie to a table, in a script that spells a listed table in a counted position", () => {
   for (const [name, [script, rule]] of Object.entries(REFUSED_BY_DESIGN)) {
-    const verdict = judge(script, { write: true, reason: "approved", force: true, allow: ["WRITE-SECURITY-TABLE"] });
+    const verdict = judgeApproved((flags) => judge(script, flags), { write: true, reason: "approved", force: true, allow: ["WRITE-SECURITY-TABLE"] });
     const finding = verdict.findings.find((f) => f.rule === rule);
     assert.equal(verdict.decision, "block", name);
     assert.deepEqual([finding?.never, finding?.confidence], [true, "medium"], name);
@@ -935,7 +940,7 @@ test("a property row: a write the analyzer cannot tie to a table, in a script th
     for (const matcher of row.match.filter((m) => m.properties)) {
       for (const [form, script] of Object.entries(forms)) {
         const text = script(nameOf(matcher.properties[0]));
-        const verdict = judge(text, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE", "WRITE-PROPERTY"] });
+        const verdict = judgeApproved((flags) => judge(text, flags), { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE", "WRITE-PROPERTY"] });
         const finding = verdict.findings.find((f) => f.rule === row.rule);
         assert.deepEqual([verdict.decision, finding?.never, finding?.confidence], ["block", true, "medium"], `${matcher.id} ${form}`);
       }
@@ -1253,8 +1258,16 @@ test("a listed property named only in a --file counts as one the script spells, 
     for (const matcher of row.match.filter((m) => m.properties)) {
       const n = nameOf(matcher.properties[0]);
       for (const path of ["", RHINO]) {
-        assertRefused(row, judgeFiles({ n }, path + typed, flags), `${matcher.id} typed`);
-        assertRefused(row, judgeFiles({ t: "sys_properties", n }, path + untyped, flags), `${matcher.id} untyped`);
+        assertRefused(
+          row,
+          judgeApproved((over) => judgeFiles({ n }, path + typed, over), flags),
+          `${matcher.id} typed`,
+        );
+        assertRefused(
+          row,
+          judgeApproved((over) => judgeFiles({ t: "sys_properties", n }, path + untyped, over), flags),
+          `${matcher.id} untyped`,
+        );
       }
       assert.deepEqual(neverOf(judgeFiles({ t: "incident", n }, untyped, flags)), [], `${matcher.id}: no sys_properties named`);
     }
@@ -1375,7 +1388,7 @@ for (const [unseen, [script, message, fix]] of Object.entries(UNSEEN)) {
     assert.match(verdict.next, /No flag unlocks this\./);
     assert.doesNotMatch(verdict.next, /Remove the write to ai4snow\.policy|name the table where the record is created|--/);
     const row = neverRows().find((r) => r.rule === "WRITE-POLICY-PROPERTY");
-    const allow = [...new Set(verdict.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
+    const allow = everyAllow(verdict.findings);
     const flags = { write: true, allow, reason: "approved", force: true, allowHeavy: true, allowProtected: true };
     for (const isProtected of [false, true])
       assertRefused(row, judge(`// ai4snow-disable-file WRITE-POLICY-PROPERTY -- approved\n${script}`, flags, { protected: isProtected }), script);
@@ -1438,7 +1451,10 @@ test("a comment never lowers a never rule, and its META-SUPPRESS-IGNORED names n
     assert.deepEqual([suppressed, decision], [[], context.protected ? "protected" : "block"]);
     return findings.find((f) => f.rule === "META-SUPPRESS-IGNORED").fix;
   };
-  assert.equal(fixIn({ protected: false }), "Only the user unlocks it, on the command line (--allow WRITE-UNRESOLVED-TABLE).");
+  assert.equal(
+    fixIn({ protected: false }),
+    "Only the user unlocks it, on the command line (--allow WRITE-UNRESOLVED-TABLE, or WRITE-UNRESOLVED-TABLE:<table> when the finding names one).",
+  );
   assert.equal(fixIn({ protected: true }), "Change the script instead.");
   assert.equal(
     fixIn({ protected: false, frame: FRAME }),

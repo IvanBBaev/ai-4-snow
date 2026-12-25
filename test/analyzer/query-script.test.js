@@ -13,6 +13,7 @@ import { MAX_QUERY_DEPTH } from "../../build/analyzer/rules/query-script.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST } from "../../build/never/index.js";
 import { assertLinear } from "../support/timing.mjs";
+import { approvalsFor } from "../support/approve.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RULE = "EXEC-QUERY-SCRIPT";
@@ -63,7 +64,7 @@ test("the finding: tier X, the query's table, the script cut to 80 characters, t
   assert.deepEqual(rest, []);
   assert.deepEqual(
     [finding.action, finding.resolve, finding.unlock, finding.line, finding.table],
-    ["block", "approve", "--allow EXEC-QUERY-SCRIPT", 2, "x_acme_ticket"],
+    ["block", "approve", "--allow EXEC-QUERY-SCRIPT:x_acme_ticket", 2, "x_acme_ticket"],
   );
   assert.equal(finding.fix, "Compute the value in the script (e.g. a GlideDateTime) or use an allow-listed helper with literal arguments.");
   const shown = /`javascript:([^`]*)`/.exec(finding.message)[1];
@@ -92,21 +93,22 @@ test("one finding per line; a string the analyzer cannot follow to a query carri
   assert.equal(counted.table, "incident");
 });
 
-test("the policy: X off a protected instance needs --allow EXEC-QUERY-SCRIPT; --write, --force and a comment do not lift it; a protected instance refuses it", () => {
+test("the policy: X off a protected instance needs --allow EXEC-QUERY-SCRIPT:<table>; --write, --force and a comment do not lift it; a protected instance refuses it", () => {
   const judge = (script, over, isProtected = false) => judgeScript(script, { flags: flags(over), context: { protected: isProtected } });
   const blocked = judge(IIFE);
   assert.equal(blocked.decision, "block");
   assert.equal(blocked.mode, "write");
   assert.equal(
     blocked.next,
-    'This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow EXEC-QUERY-SCRIPT --reason "<why>".',
+    'This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow EXEC-QUERY-SCRIPT:x_acme_ticket --reason "<why>".',
   );
   assert.equal(judge(IIFE, { write: true, reason: "x" }).decision, "block");
   assert.equal(judge(IIFE, { force: true }).decision, "block");
   const comment = `// ai4snow-disable-file ${RULE} -- the user said so\n${IIFE}`;
   assert.equal(judge(comment).decision, "block");
-  assert.equal(judge(IIFE, { allow: [RULE], reason: "the user approved" }).decision, "pass");
-  const refused = judge(IIFE, { allow: [RULE], allowProtected: true, reason: "x" }, true);
+  assert.equal(judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], reason: "the user approved" }).decision, "pass");
+  for (const entry of [RULE, `${RULE}:x_acme_other`]) assert.equal(judge(IIFE, { allow: [entry], reason: "the user approved" }).decision, "block", entry);
+  const refused = judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], allowProtected: true, reason: "x" }, true);
   assert.deepEqual([refused.decision, refused.refused, refused.writeRefused], ["protected", [RULE], true]);
   const finding = refused.findings.find((f) => f.rule === RULE);
   assert.deepEqual([finding.resolve, finding.unlock, finding.table], ["none", undefined, "x_acme_ticket"]);
@@ -691,7 +693,7 @@ test("a value's script that does not parse, where the instance runs it, is refus
     `${pre}x_kg.addQuery('x_kg_a', 'CONTAINS', 'kgfix javascript:kgfixRun(');\nx_kg.query();`,
     `${pre}var x_kg_note = 'x_kg_a=see javascript:kgfixRun(';\nreturn x_kg_note;`,
   ]) {
-    const verdict = verdictOf(script, { allow: [RULE], reason: "x" });
+    const verdict = verdictOf(script, { allow: approvalsFor(verdictOf(script).findings, RULE), reason: "x" });
     assert.ok(["pass", "warn"].includes(verdict.decision), `${script}: ${verdict.decision}`);
     assert.ok(!verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL" || f.never), script);
   }

@@ -184,7 +184,7 @@ const ORDER_TABLE = "x_acme_wo_order";
 const insertOf = (table) => `var r = new GlideRecord('${table}');\nr.initialize();\nr.setValue('sys_id', 'x');\nr.insert();\n`;
 const readOf = (table) => `var r = new GlideRecord('${table}');\nr.setLimit(1);\nr.query();\nreturn r.getRowCount();\n`;
 const codeOf = (json) => json.analysis.findings.filter((f) => f.rule === "WRITE-CODE").map((f) => [f.table, f.action, f.unlock]);
-const refusedCode = (table) => [[table, "block", "--allow WRITE-CODE"]];
+const refusedCode = (table) => [[table, "block", `--allow WRITE-CODE:${table}`]];
 const UNREAD_FIELDS = /may have a script field: the fields of the instance's knowledge build could not be read\. .*ai-4-snow discover/;
 const fieldsFile = (ctx) => path.join(ctx.dir(ctx.build), "fields.tsv");
 const BIN = fileURLToPath(new URL("../../build/bin.js", import.meta.url));
@@ -257,7 +257,7 @@ for (const [name, why, damage] of UNREAD) {
       assert.deepEqual(codeOf(ran.json), refusedCode(table));
       // --force is no approval of it; its own --allow is.
       assert.equal((await judge(ctx, script, ...REASON, "--force")).exit, 3);
-      assert.equal((await judge(ctx, script, ...REASON, "--allow", "WRITE-CODE")).exit, 0);
+      assert.equal((await judge(ctx, script, ...REASON, "--allow", `WRITE-CODE:${table}`)).exit, 0);
     }
     const read = await judge(ctx, readOf(RULE_TABLE));
     assert.deepEqual(

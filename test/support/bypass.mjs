@@ -1,6 +1,7 @@
 // The bypass suite's shared helpers (FIX-222 moved them out of test/analyzer/bypass.test.js byte-identically, with
 // `export`, for the files the suite is split into): the rules the pre-run decision knows, the analysis as `run` runs
 // it, the flags, and the verdicts.
+import { approvalsOf } from "./approve.mjs";
 import { analyzeFailClosed, createSource, parseSource, syntaxFinding, fallbackFindings, FALLBACK_RULES } from "../../build/analyzer/index.js";
 import { walk } from "../../build/analyzer/walk.js";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
@@ -66,6 +67,8 @@ export const RHINO_LINE = "for each (var x in [1]) {}\n";
 /** A member chain deeper than the walk's recursion: the walk fails, and the text scan judges the script beside an ANALYZER-INTERNAL that no flag lowers (FIX-112). */
 export const WALK_CRASH = `var kgfixPad = {};\nkgfixPad${".k".repeat(10000)};\n`;
 export const ES2021 = { es: "es2021", scope: "global" };
-export const tierXOf = (verdict) => [...new Set(verdict.findings.map((f) => f.rule).filter((rule) => RULES.has(rule) && tierOf(rule) === "X"))];
+/** The `--allow` entries for a verdict's tier-X findings, but those of the `except` rules (B-260). */
+export const tierXOf = (verdict, except = new Set()) =>
+  approvalsOf(verdict.findings, (f) => RULES.has(f.rule) && tierOf(f.rule) === "X" && !except.has(f.rule));
 export const judgeTagged = (script, over = {}) => judgeScript(script, { flags: flags(over), context: { protected: false }, all: true, target: ES2021 });
 export const refused = (verdict) => verdict.decision === "block" || verdict.decision === "protected";

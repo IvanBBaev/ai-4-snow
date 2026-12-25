@@ -162,8 +162,9 @@ test("B-017 (AC 1): a bound flag, a --file's bytes or name, the host, the protec
   writeInstance(env, "reader", { host: "dev1.service-now.com", user: "acme.reader" });
   writeInstance(env, "upper", { host: "dev1.service-now.com", user: " ADMIN " });
   const files = [`rows=${rows}`, `map=${map}`];
-  const argv = ({ name = "dev", file = files, allow = "SIDE-OUTBOUND,EXEC-DYNAMIC", more = [] } = {}) => [
-    ...["run", script, "-i", name, "--reason", "count rows", "--allow", allow],
+  const argv = ({ name = "dev", file = files, allow = ["SIDE-OUTBOUND", "EXEC-DYNAMIC"], more = [] } = {}) => [
+    ...["run", script, "-i", name, "--reason", "count rows"],
+    ...allow.flatMap((a) => ["--allow", a]),
     ...file.flatMap((f) => ["--file", f]),
     ...more,
   ];
@@ -172,7 +173,7 @@ test("B-017 (AC 1): a bound flag, a --file's bytes or name, the host, the protec
   const seen = new Map([[base, "the base"]]);
   const changed = {
     "--write": { more: ["--write"] },
-    "--allow": { allow: "SIDE-OUTBOUND" },
+    "--allow": { allow: ["SIDE-OUTBOUND"] },
     "--force": { more: ["--force"] },
     "--allow-heavy": { more: ["--allow-heavy"] },
     "--allow-protected": { more: ["--allow-protected"] },
@@ -216,7 +217,7 @@ test("B-017 (AC 1): a bound flag, a --file's bytes or name, the host, the protec
   live("b1.service-now.com", "fedcba9876543210fedcba9876543210");
   const same = {
     "reordered --file values": { file: [...files].reverse() },
-    "reordered --allow values": { allow: "EXEC-DYNAMIC,SIDE-OUTBOUND" },
+    "reordered --allow values": { allow: ["EXEC-DYNAMIC", "SIDE-OUTBOUND"] },
     "another profile name for the same host": { name: "same" },
     "the account's case and spaces": { name: "upper" },
     "presentation and output flags": { more: ["--pretty", "--verbose", "--ascii", "--quiet", "--max-stdout", "100000"] },

@@ -170,8 +170,8 @@ test("FIX-154: a javascript: value's script that writes or drops a table it comp
   ]) {
     const script = valueQuery(body);
     for (const flags of [
-      [...WRITE, "--force", "--allow", "EXEC-QUERY-SCRIPT"],
-      [...WRITE, "--force", "--allow", `EXEC-QUERY-SCRIPT,${RULE},WRITE-SCHEMA`],
+      [...WRITE, "--force", "--allow", "EXEC-QUERY-SCRIPT:incident"],
+      [...WRITE, "--force", "--allow", "EXEC-QUERY-SCRIPT:incident", "--allow", RULE, "--allow", "WRITE-SCHEMA"],
     ]) {
       const at = `${flags.join(" ")}\n${script}`;
       const out = await cli(["run", ...flags], script, { files: false });
@@ -184,7 +184,7 @@ test("FIX-154: a javascript: value's script that writes or drops a table it comp
     }
   }
   const literal = valueQuery("var g = new GlideRecord('x_acme_request'); g.deleteMultiple();");
-  const sent = await cli(["run", ...WRITE, "--allow", "EXEC-QUERY-SCRIPT"], literal, { approve: true, files: false });
+  const sent = await cli(["run", ...WRITE, "--allow", "EXEC-QUERY-SCRIPT:incident"], literal, { approve: true, files: false });
   assert.equal(sent.exit, 0, sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
 });

@@ -11,6 +11,7 @@ const RULES = new Map(
     ["ES-LEVEL", "R", true],
     ["ANALYZER-INTERNAL", "R", false],
     ["PERF-UNBOUNDED-QUERY", "R", true],
+    ["PERF-GETROWCOUNT", "R", true],
     ["PERF-GR-IN-LOOP", "R", true],
     ["PERF-HUGE-TABLE", "R", false],
     ["CORR-UNDEFINED-VAR", "R", true],
@@ -266,15 +267,19 @@ test("--write with no W/X finding gives META-UNUSED-WRITE info", () => {
   assert.ok(!rulesOf(decide({ findings: [finding("WRITE-DML")], flags: { write: true, reason: "r" } })).includes("META-UNUSED-WRITE"));
 });
 
-test("--allow for a rule with no finding gives META-UNUSED-ALLOW info, once per rule", () => {
+test("--allow for a rule with no finding gives META-UNUSED-ALLOW info, and the same --allow twice is a usage error", () => {
   const r = decide({
     findings: [finding("SEC-IMPERSONATE")],
-    flags: { allow: ["SEC-IMPERSONATE", "WRITE-PROPERTY", "WRITE-PROPERTY"] },
+    flags: { allow: ["SEC-IMPERSONATE", "WRITE-PROPERTY"] },
   });
   const metas = r.findings.filter((f) => f.rule === "META-UNUSED-ALLOW");
   assert.equal(metas.length, 1);
+  assert.equal(metas[0].action, "info");
   assert.match(metas[0].message, /--allow WRITE-PROPERTY unlocked nothing/);
   assert.equal(r.decision, "pass");
+  const twice = decide({ findings: [finding("SEC-IMPERSONATE")], flags: { allow: ["SEC-IMPERSONATE", "WRITE-PROPERTY", "WRITE-PROPERTY"] } });
+  assert.deepEqual([twice.decision, twice.usage.length], ["usage", 1]);
+  assert.match(twice.usage[0], /^--allow WRITE-PROPERTY: given twice/);
 });
 
 test("an unused --allow DATA-SECRET-FIELD says it only turns off secret redaction", () => {
@@ -381,9 +386,10 @@ test("KB-UNKNOWN-FIELD on a bulk-write binding adds WRITE-UNVERIFIED-FILTER (tie
     flags: { write: true, reason: "r", allow: ["WRITE-UNVERIFIED-FILTER"] },
     context: { kbUnverified: true },
   });
-  assert.equal(byRule(allowed, "WRITE-UNVERIFIED-FILTER").action, "info");
+  // The write's table is not known here, so the bare approval leaves a warning (B-260).
+  assert.equal(byRule(allowed, "WRITE-UNVERIFIED-FILTER").action, "warn");
   assert.equal(byRule(allowed, "KB-UNKNOWN-FIELD").action, "info");
-  assert.equal(allowed.decision, "pass");
+  assert.equal(allowed.decision, "warn");
 });
 
 test("no WRITE-UNVERIFIED-FILTER for another binding or without a binding", () => {
@@ -594,13 +600,15 @@ test("B-273: a comment on another rule or line meets no held finding", () => {
   }
 });
 
-test("B-273: --allow RULE:table unlocks that rule on that table, in any letter case, and leaves a warning", () => {
-  for (const entry of [`${PERF}:incident`, `${PERF}:INCIDENT`]) {
-    const r = onProtected([finding(PERF, { sole: "incident" })], { allow: [entry] });
-    assert.equal(r.decision, "warn", entry);
+test("B-273: --allow RULE:table unlocks that rule on that table, its finding in any letter case, and leaves a warning", () => {
+  for (const sole of ["incident", "INCIDENT", " Incident "]) {
+    const r = onProtected([finding(PERF, { sole })], { allow: [`${PERF}:incident`] });
+    assert.equal(r.decision, "warn", sole);
     assert.deepEqual([r.allowed, r.warned, r.forced], [[`${PERF}:incident`], [], []]);
     assert.deepEqual(rulesOf(r), [PERF], "no META-UNUSED-ALLOW");
   }
+  // The flag itself has one written form (B-260).
+  assert.equal(onProtected([finding(PERF, { sole: "incident" })], { allow: [`${PERF}:INCIDENT`] }).decision, "usage");
 });
 
 test("B-273: --allow for another table, another rule, or no table unlocks nothing and says so", () => {
@@ -625,9 +633,11 @@ test("B-273: --allow RULE:table takes only an escalated PERF rule and a table na
     decide({ findings: [finding(PERF, { sole: "incident" })], flags: { allow: [entry], allowProtected: true, reason: "r" }, context }).usage;
   for (const context of [{ protected: true }, { protected: false }]) {
     for (const entry of [`${PERF}:`, `${PERF}:a b`, `${PERF}:a:b`, `${PERF}:*`])
-      assert.match(usage(entry, context).join(), /not a table name after the rule ID/, entry);
-    for (const entry of ["PERF-GR-IN-LOOP:incident", "WRITE-DML:incident", "SEC-IMPERSONATE:incident"])
-      assert.match(usage(entry, context).join(), /unknown rule ID/, entry);
+      assert.match(usage(entry, context).join(), /not a table name in lower case after the rule ID/, entry);
+    for (const entry of ["PERF-GR-IN-LOOP:incident", "WRITE-DML:incident"])
+      assert.match(usage(entry, context).join(), /no --allow with a table unlocks a finding of this rule/, entry);
+    // A tier-X rule takes a table since B-260.
+    assert.deepEqual(usage("SEC-IMPERSONATE:incident", context), []);
   }
   assert.match(usage(`${PERF}:incident`, { protected: false }).join(), /only a PERF finding on a protected instance/);
   assert.deepEqual(usage(`${PERF}:incident`, { protected: true }), []);

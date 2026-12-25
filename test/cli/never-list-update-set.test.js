@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { judgeScript } from "../../build/analyzer/verdict.js";
-import { PROFILES, TICKET, assertRefused, cli, othersOf } from "../support/never-cli.mjs";
+import { PROFILES, TICKET, allowFlags, allowOthers, assertRefused, cli, othersOf } from "../support/never-cli.mjs";
 
 /** Every subset of the consent a user or an agent can give. */
 const subsets = (items) => items.reduce((all, item) => [...all, ...all.map((subset) => [...subset, item])], [[]]);
@@ -74,7 +74,7 @@ for (const [rule, forms, label = rule] of [
   test(`${label}: each form is refused on an unprotected and a protected profile under every combination of the consent flags and a comment, nothing sent`, async () => {
     for (const script of forms) {
       const others = othersOf(script);
-      const allow = others.length ? ["--allow", others.join(",")] : [];
+      const allow = allowFlags(script);
       const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
       // Every combination at the policy; the runs below show that nothing is sent.
       for (const consent of subsets(["write", "allow", "force", "comment"])) {
@@ -82,7 +82,7 @@ for (const [rule, forms, label = rule] of [
           const flags = {
             write: consent.includes("write"),
             reason: "x",
-            allow: consent.includes("allow") ? others : [],
+            allow: consent.includes("allow") ? allowOthers(script) : [],
             force: consent.includes("force"),
             allowProtected: prot,
           };
@@ -135,9 +135,9 @@ test("FIX-114: check, the dry run and a --raw run refuse an update manager's met
 
 test("B-259: --allow of either update-set rule exits 64 before anything is sent; another literal preference name stays WRITE-PREFERENCE at W", async () => {
   for (const rule of ["WRITE-UPDATESET-SWITCH", "WRITE-UPDATESET-LIFECYCLE"]) {
-    for (const allow of [rule, `WRITE-SECURITY-TABLE,${rule}`]) {
-      const { exit, json, instance } = await cli(["run", "--write", "--reason", "x", "--allow", allow], SWITCH_FORMS[0]);
-      assert.deepEqual([exit, json.failure], [64, "usage"], allow);
+    for (const allow of [[rule], ["WRITE-SECURITY-TABLE", rule]]) {
+      const { exit, json, instance } = await cli(["run", "--write", "--reason", "x", ...allow.flatMap((id) => ["--allow", id])], SWITCH_FORMS[0]);
+      assert.deepEqual([exit, json.failure], [64, "usage"], allow.join(" "));
       assert.match(json.message, new RegExp(`--allow ${rule}: ${rule} is on the never list; no flag unlocks it`));
       assert.deepEqual(instance.calls, []);
     }
@@ -154,23 +154,24 @@ test("B-259: --allow of either update-set rule exits 64 before anything is sent;
 });
 
 test("B-259: saveRecord is X (WRITE-UPDATESET-ADD), an ecc_queue insert is X (EXEC-REMOTE-MID), sp_widget is WRITE-CODE at X; all refused on a protected profile", async () => {
-  for (const [rule, script] of [
+  for (const [rule, script, table] of [
     ["WRITE-UPDATESET-ADD", "var gr = new GlideRecord('incident');\nif (gr.get('abc')) new GlideUpdateManager2().saveRecord(gr);\nreturn 1;"],
-    ["EXEC-REMOTE-MID", "var q = new GlideRecord('ecc_queue');\nq.initialize();\nq.topic = 'Command';\nq.insert();\nreturn 1;"],
-    ["WRITE-CODE", "var w = new GlideRecord('sp_widget');\nif (w.get('abc')) {\n  w.setValue('script', 'x');\n  w.update();\n}\nreturn 1;"],
+    ["EXEC-REMOTE-MID", "var q = new GlideRecord('ecc_queue');\nq.initialize();\nq.topic = 'Command';\nq.insert();\nreturn 1;", "ecc_queue"],
+    ["WRITE-CODE", "var w = new GlideRecord('sp_widget');\nif (w.get('abc')) {\n  w.setValue('script', 'x');\n  w.update();\n}\nreturn 1;", "sp_widget"],
   ]) {
+    const entry = table === undefined ? rule : `${rule}:${table}`;
     const blocked = await cli(["run", "--write", "--reason", "x"], script);
     const finding = blocked.json.analysis.findings.find((f) => f.rule === rule);
-    assert.deepEqual([blocked.exit, finding?.action, finding?.unlock], [3, "block", `--allow ${rule}`], rule);
+    assert.deepEqual([blocked.exit, finding?.action, finding?.unlock], [3, "block", `--allow ${entry}`], rule);
     assert.deepEqual(blocked.instance.calls, [], rule);
-    if (rule !== "WRITE-UPDATESET-ADD") assert.equal(finding.table, rule === "WRITE-CODE" ? "sp_widget" : "ecc_queue", rule);
-    const refused = await cli(["run", ...TICKET, "--write", "--allow", rule], script, PROFILES.protected);
+    assert.equal(finding.table, table, rule);
+    const refused = await cli(["run", ...TICKET, "--write", "--allow", entry], script, PROFILES.protected);
     assert.deepEqual([refused.exit, refused.json.failure, refused.instance.calls.length], [3, "protected", 0], rule);
     assert.ok(
       refused.json.analysis.findings.some((f) => f.rule === rule && f.resolve === "none"),
       rule,
     );
-    const sent = await cli(["run", "--write", "--reason", "x", "--allow", rule], script, PROFILES.unprotected, { approve: true });
+    const sent = await cli(["run", "--write", "--reason", "x", "--allow", entry], script, PROFILES.unprotected, { approve: true });
     assert.equal(sent.exit, 0, `${rule}: ${sent.stdout}`);
   }
 });

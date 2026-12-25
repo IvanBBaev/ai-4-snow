@@ -903,7 +903,13 @@ test("FIX-208: an escaped U+FEFF as a javascript: value's whole script, which th
 test("FIX-208: what the analyzer read as another name stays refused: String.raw's truncation and a javascript: value's alias, beside their plain neighbours", () => {
   const raw = (name) => `var gr = new GlideRecord(String.raw\`${name}\`);\ngr.query();\ngr.deleteMultiple();\nreturn 1;`;
   const value = (method) => valueScript(method).join("\n");
-  const everything = { write: true, force: true, allow: ["EXEC-QUERY-SCRIPT", "WRITE-UNRESOLVED-TABLE"], allowHeavy: true, reason: "the user said so" };
+  const everything = {
+    write: true,
+    force: true,
+    allow: ["EXEC-QUERY-SCRIPT", "EXEC-QUERY-SCRIPT:incident", "WRITE-UNRESOLVED-TABLE"],
+    allowHeavy: true,
+    reason: "the user said so",
+  };
   for (const isProtected of [false, true]) {
     for (const flags of [NO_FLAGS, { ...NO_FLAGS, ...everything, allowProtected: isProtected }]) {
       const rules = (script) =>
@@ -1358,8 +1364,8 @@ const GAPS = [
   [
     "an escaped bidi control written into a widget",
     "var w = new GlideRecord('sp_widget');\nif (w.get('x')) {\n  w.setValue('template', '<div>\\u202E</div>');\n  w.update();\n}\nreturn 1;",
-    // sp_widget is a code table (B-259): the write needs --allow WRITE-CODE, and the gap stays.
-    { write: true, reason: "x", allow: ["WRITE-CODE"] },
+    // sp_widget is a code table (B-259): the write needs --allow WRITE-CODE:sp_widget, and the gap stays.
+    { write: true, reason: "x", allow: ["WRITE-CODE:sp_widget"] },
   ],
   ["a bidi control built at run time", "var s = String.fromCharCode(0x202e);\nreturn s;", {}],
 ];

@@ -21,6 +21,10 @@
 // `--allow <RULE>:<table>`, which the person decides in the turn that confirms the run, makes it a
 // warning for that rule and that table alone. No `--force` and no comment does, and a read whose one
 // table is not known has no such flag. A scan with no proven row count (`unproven`, B-272) is not escalated.
+// `--allow` approves a tier-X rule on one table (B-260): a finding that names its table takes only
+// `--allow <RULE>:<table>`; a bare `--allow <RULE>` takes only the findings that name none, and
+// warns where the rule's findings have a table the analyzer could not resolve. In a story frame
+// only the first form exists. Every entry goes through parseAllow (allow.ts).
 // An analysis that did not complete (ANALYZER-INTERNAL: the walk or the text scan failed) is never
 // forced, on any profile: the never list cannot be excluded (FIX-112).
 //
@@ -30,8 +34,9 @@
 import { NEVER_FIX, neverRules } from "../../never/index.js";
 import { hasReasonText } from "../../reason.js";
 import type { Finding, Resolve } from "../types.js";
+import { allowTableOf, parseAllow, type AllowEntry, type QualifierKind } from "./allow.js";
 
-/** Safety tier: R is allowed by default, W needs `--write`, X needs `--allow <RULE>`. */
+/** Safety tier: R is allowed by default, W needs `--write`, X needs `--allow <RULE>[:<table>]`. */
 export type Tier = "R" | "W" | "X";
 
 /** What the policy knows about a rule. Rule modules register one per rule ID. */
@@ -40,6 +45,12 @@ export interface RuleDef {
   tier: Tier;
   /** May be lowered by an inline suppression comment (§7.2). Tier W/X and DATA-SECRET-* never are. */
   suppressible: boolean;
+  /**
+   * What the rule's findings name for `--allow <RULE>:<name>` where the analyzer knows it (B-260).
+   * With it a bare `--allow` stands for a name the analyzer could not resolve, so what it unlocks
+   * is a warning. Without it a bare `--allow` is the usual form.
+   */
+  qualifier?: QualifierKind;
   /**
    * The rule's place in a story frame (B-947; OD-53 I4-U20), where no approval, flag or comment
    * unlocks a finding of it: `never`, refused like a row of the never list, with the list's version
@@ -87,12 +98,14 @@ export interface PolicyFinding extends Finding {
    * certain; then no `--allow <RULE>:<table>` lowers it on a protected instance.
    */
   sole?: string;
+  /** A bulk write of tier W, whose finding has no `table`: the tables it reaches, `null` for one not resolved (B-260). */
+  tables?: ReadonlyArray<string | null>;
 }
 
 /** The flags that unlock capabilities; the same shape is recorded in history (§7.4). */
 export interface PolicyFlags {
   write: boolean;
-  /** Rule IDs passed with `--allow`; on a protected instance also `<RULE>:<table>` (B-273). */
+  /** The `--allow` values as given, one entry each: `<RULE>` or `<RULE>:<table>` (B-260). */
   allow: readonly string[];
   force: boolean;
   allowProtected: boolean;
@@ -192,7 +205,7 @@ export interface PolicyResult {
   /** FRAME-READ-STRICT (B-967), or a rule a frame refuses (`frame: "refuse"`, B-947), blocks: in a frame nothing unlocks the script on any profile; `decision` is `block`. */
   frameBlocked: boolean;
   suppressed: AppliedSuppression[];
-  /** What `--allow` unlocked: tier X rule IDs, and `<RULE>:<table>` on a protected instance (B-273). */
+  /** What `--allow` unlocked, as its entries: `<RULE>:<table>`, or `<RULE>` for findings with no known table (B-260). */
   allowed: string[];
   /** Rule IDs of the warnings the script is sent with that neither `--force` nor `--allow` made (B-273). */
   warned: string[];
@@ -205,15 +218,14 @@ export interface PolicyResult {
 /** PERF rules that escalate warn → block on a protected instance (§5.3), unless the finding is `unproven` (B-272). */
 export const PROTECTED_PERF_ESCALATION: ReadonlySet<string> = new Set(["PERF-UNBOUNDED-QUERY", "PERF-HOT-TABLE-SCAN", "PERF-NESTED-QUERY", "PERF-GETROWCOUNT"]);
 
-/** A table name as `--allow <RULE>:<table>` and its suggestion write it. */
-const PLAIN_TABLE = /^[a-z0-9_]{1,80}$/;
-
-/** An `--allow` entry of the form `<RULE>:<table>` for an escalated PERF rule (B-273), with the table in lower case. */
-function perfUnlockOf(entry: string): string | undefined {
-  const colon = entry.indexOf(":");
-  const rule = entry.slice(0, Math.max(colon, 0));
-  const table = entry.slice(colon + 1).toLowerCase();
-  return PROTECTED_PERF_ESCALATION.has(rule) && PLAIN_TABLE.test(table) ? `${rule}:${table}` : undefined;
+/** The `--allow` entries that parse; the others are usage errors, so the script is not sent. */
+function allowEntries(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, inFrame: boolean): AllowEntry[] {
+  const out: AllowEntry[] = [];
+  for (const value of flags.allow) {
+    const parsed = parseAllow(value, { qualifiedOnly: inFrame, kindOf: (rule) => rules.get(rule)?.qualifier });
+    if (parsed.ok) out.push(parsed.entry);
+  }
+  return out;
 }
 
 /**
@@ -248,7 +260,7 @@ export const KB_CERTAIN_WRITE_REFUSAL: ReadonlySet<string> = new Set(["KB-REFERE
 
 /** Rules the policy itself emits. Catalogue entries with the same ID take precedence. */
 export const POLICY_RULES: readonly RuleDef[] = [
-  { id: "WRITE-UNVERIFIED-FILTER", tier: "X", suppressible: false },
+  { id: "WRITE-UNVERIFIED-FILTER", tier: "X", suppressible: false, qualifier: "table" },
   { id: "META-UNUSED-ALLOW", tier: "R", suppressible: false },
   { id: "META-UNUSED-WRITE", tier: "R", suppressible: false },
   { id: "META-WRITE-REFUSED", tier: "R", suppressible: false },
@@ -304,6 +316,8 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
   // protected instance, so whether it could be rolled back does not matter there. A never
   // finding blocks, whatever the rule that reported it said.
   const inFrame = context.frame !== undefined;
+  const entries = allowEntries(flags, rules, inFrame);
+  const approved = new Set(entries.map((e) => e.key));
   const never = neverRules({ frame: inFrame });
   // What a frame refuses with the rule's own text (B-947): held here, so no later step reads its tier.
   const frameRefused = new Set<PolicyFinding>();
@@ -331,10 +345,10 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     if (f.action !== "warn") continue;
     if (context.protected && PROTECTED_PERF_ESCALATION.has(f.rule) && !f.unproven) {
       // B-273: certain, so neither --force nor a comment lowers it; without the one table it reads, only a fix does.
-      const named = f.sole !== undefined && PLAIN_TABLE.test(f.sole);
-      escalate(f, named ? "approve" : "fix");
+      const table = f.sole === undefined ? undefined : allowTableOf(f.sole);
+      escalate(f, table === undefined ? "fix" : "approve");
       f.certain = true;
-      if (named) f.unlock = `--allow ${f.rule}:${f.sole}`;
+      if (table !== undefined) f.unlock = `--allow ${f.rule}:${table}`;
       perfHeld.add(f);
     } else if (writeMode && (KB_WRITE_REFUSAL.has(f.rule) || (f.certain === true && KB_CERTAIN_WRITE_REFUSAL.has(f.rule)))) escalate(f, "fix");
     else if (writeMode && f.writtenValue === true && !context.knowledgeStale && !context.kbUnverified) {
@@ -394,20 +408,39 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
       continue;
     }
     f.resolve = "approve";
-    f.unlock = tier === "W" ? "--write" : `--allow ${f.rule}`;
-    const unlocked = tier === "W" ? flags.write : flags.allow.includes(f.rule);
-    f.action = unlocked ? "info" : "block";
-    if (unlocked && tier === "X") allowed.add(f.rule);
+    if (tier === "W") {
+      f.unlock = "--write";
+      f.action = flags.write ? "info" : "block";
+      continue;
+    }
+    // Tier X (B-260): the finding's own table, or no table at all. No entry can name a table that
+    // is no table name, nor a finding without one in a story frame, so nothing unlocks those.
+    const table = f.table === undefined ? undefined : allowTableOf(f.table);
+    if (table === undefined && (f.table !== undefined || inFrame)) {
+      f.action = "block";
+      f.resolve = "none";
+      delete f.unlock;
+      continue;
+    }
+    const key = table === undefined ? f.rule : `${f.rule}:${table}`;
+    f.unlock = `--allow ${key}`;
+    if (!approved.has(key)) {
+      f.action = "block";
+      continue;
+    }
+    allowed.add(key);
+    const unresolved = table === undefined && rules.get(f.rule)?.qualifier !== undefined;
+    f.action = unresolved ? "warn" : "info";
+    if (unresolved) lowered.add(f);
   }
   // Nothing a flag unlocks elsewhere (a write, a call-out, the full scan, an unchecked script)
   // runs on a protected instance, so no finding there names a flag or waits for an approval, but a
   // PERF finding on one known table (B-273): the person's --allow <RULE>:<table> makes it a warning.
   if (context.protected) {
-    const unlocks = new Set(flags.allow.map(perfUnlockOf));
     for (const f of findings) {
       if (perfHeld.has(f)) {
-        const entry = `${f.rule}:${f.sole}`;
-        if (f.unlock === undefined || !unlocks.has(entry)) continue;
+        const entry = f.unlock?.slice("--allow ".length);
+        if (entry === undefined || !approved.has(entry)) continue;
         f.action = "warn";
         allowed.add(entry);
         lowered.add(f);
@@ -443,8 +476,8 @@ export function decidePrerun(input: PolicyInput): PolicyResult {
     !findings.some((f) => f.action === "block" && (f.never || f.resolve === "none"));
 
   // On a protected instance only --allow of a PERF rule can unlock anything, so only it is reported as unused.
-  if (context.protected) findings.push(...unusedPerfAllow(flags, allowed));
-  else findings.push(...unusedFlagFindings(findings, flags, tierOf, rules, Boolean(context.unparsed)));
+  if (context.protected) findings.push(...unusedPerfAllow(entries, allowed));
+  else findings.push(...unusedFlagFindings(findings, flags, entries, allowed, tierOf, rules, Boolean(context.unparsed)));
 
   // 7. Decide. A never finding comes first: the script never runs, on any profile; so does a
   // FRAME-READ-STRICT one, or one a frame refuses, in a frame. Then a refused write: no flag and no fix of another finding
@@ -525,17 +558,32 @@ function usageErrors(flags: PolicyFlags, rules: ReadonlyMap<string, RuleDef>, co
   if (flags.write && !hasReason && !context.protected) errors.push('--write needs --reason "<why the change is made>"');
   if (flags.allowProtected && !hasReason) errors.push('a confirmed run on a protected instance needs --reason "<why the run is needed>"');
   const inFrame = context.frame !== undefined;
-  for (const id of flags.allow) {
-    if (neverRules().has(id)) errors.push(`--allow ${id}: ${id} is on the never list; no flag unlocks it`);
-    else if (neverRules({ frame: inFrame }).has(id)) errors.push(`--allow ${id}: ${id} is on the never list in a story frame; no flag unlocks it`);
-    else if (id === FRAME_RULE) errors.push(`--allow ${id}: ${id} refuses a script in a story frame whatever the flags; no flag unlocks it`);
-    else if (perfUnlockOf(id) !== undefined) {
-      // B-273: elsewhere the finding only warns, and the entry stays the usage error it was.
-      if (!context.protected) errors.push(`--allow ${id}: a rule with a table unlocks only a PERF finding on a protected instance; drop it`);
-    } else if (PROTECTED_PERF_ESCALATION.has(id.split(":", 1)[0]!) && id.includes(":")) errors.push(`--allow ${id}: not a table name after the rule ID`);
-    else if (inFrame && rules.get(id)?.frame === "never") errors.push(`--allow ${id}: ${id} is on the never list in a story frame; no flag unlocks it`);
-    else if (inFrame && rules.get(id)?.frame === "refuse") errors.push(`--allow ${id}: a story frame refuses ${id} whatever the flags; no flag unlocks it`);
-    else if (!rules.has(id)) errors.push(`--allow ${id}: unknown rule ID`);
+  const seen = new Set<string>();
+  for (const value of flags.allow) {
+    // The rule's own refusal comes first, whatever its qualifier: no form of --allow unlocks it.
+    const id = value.split(":", 1)[0]!;
+    const refuse = (why: string): void => void errors.push(`--allow ${value}: ${why}`);
+    const def = rules.get(id);
+    if (neverRules().has(id)) refuse(`${id} is on the never list; no flag unlocks it`);
+    else if (neverRules({ frame: inFrame }).has(id) || (inFrame && def?.frame === "never"))
+      refuse(`${id} is on the never list in a story frame; no flag unlocks it`);
+    else if (id === FRAME_RULE) refuse(`${id} refuses a script in a story frame whatever the flags; no flag unlocks it`);
+    else if (inFrame && def?.frame === "refuse") refuse(`a story frame refuses ${id} whatever the flags; no flag unlocks it`);
+    else {
+      const parsed = parseAllow(value, { qualifiedOnly: inFrame, kindOf: (rule) => rules.get(rule)?.qualifier });
+      if (!parsed.ok) refuse(parsed.error);
+      else if (!def) refuse("unknown rule ID");
+      else if (seen.has(parsed.entry.key)) refuse("given twice; one --allow for each approval");
+      else if (parsed.entry.qualifier !== undefined && def.tier !== "X" && !(context.protected && PROTECTED_PERF_ESCALATION.has(id))) {
+        // B-273: elsewhere the PERF finding only warns, and the entry stays the usage error it was.
+        refuse(
+          PROTECTED_PERF_ESCALATION.has(id)
+            ? "this rule with a table unlocks only a PERF finding on a protected instance; drop it"
+            : "no --allow with a table unlocks a finding of this rule; drop it",
+        );
+      }
+      if (parsed.ok) seen.add(parsed.entry.key);
+    }
   }
   return errors;
 }
@@ -594,17 +642,27 @@ function unverifiedFilterFindings(findings: readonly PolicyFinding[]): PolicyFin
     const kb = findings.find((k) => (k.rule === "KB-UNKNOWN-FIELD" || k.rule === "KB-FIELD-ON-CHILD") && k.binding === w.binding);
     if (!kb) continue;
     done.add(w.binding);
-    out.push({
-      rule: "WRITE-UNVERIFIED-FILTER",
-      action: "block",
-      resolve: "approve",
-      line: w.line,
-      column: w.column,
-      snippet: w.snippet,
-      binding: w.binding,
-      message:
-        `This bulk write filters on a field the knowledge cannot verify (line ${kb.line}). ` + "If the field does not exist, the filter may match every row.",
-    });
+    // One finding for each table the write reaches, so each needs its own approval (B-260).
+    const reached = new Set<string | null>();
+    for (const b of findings) {
+      if (!BULK_WRITE_RULES.has(b.rule) || b.binding !== w.binding) continue;
+      for (const table of b.tables?.length ? b.tables : [b.table ?? null]) reached.add(table === null ? null : table.trim().toLowerCase());
+    }
+    for (const table of reached) {
+      out.push({
+        rule: "WRITE-UNVERIFIED-FILTER",
+        action: "block",
+        resolve: "approve",
+        line: w.line,
+        column: w.column,
+        snippet: w.snippet,
+        binding: w.binding,
+        ...(table === null ? {} : { table }),
+        message:
+          `This bulk write${table === null ? "" : ` on ${table}`} filters on a field the knowledge cannot verify (line ${kb.line}). ` +
+          "If the field does not exist, the filter may match every row.",
+      });
+    }
   }
   return out;
 }
@@ -628,26 +686,53 @@ function writeRefusedFinding(): PolicyFinding {
 /** A notice about a flag. Line 0: not tied to a source line. */
 const notice = (rule: string, message: string): PolicyFinding => ({ rule, action: "info", resolve: "fix", line: 0, column: 0, snippet: "", message });
 
-/** Notices for `--allow` of a PERF rule that unlocked nothing on a protected instance (B-273). */
-function unusedPerfAllow(flags: PolicyFlags, allowed: ReadonlySet<string>): PolicyFinding[] {
+/** Notices for `--allow` entries that unlocked nothing on a protected instance (B-273). A bare tier-X rule is silent: the finding says it is refused. */
+function unusedPerfAllow(entries: readonly AllowEntry[], allowed: ReadonlySet<string>): PolicyFinding[] {
   const out: PolicyFinding[] = [];
-  for (const id of new Set(flags.allow)) {
-    const entry = perfUnlockOf(id);
-    if (entry !== undefined && !allowed.has(entry)) {
-      out.push(notice("META-UNUSED-ALLOW", `--allow ${id} unlocked nothing: no blocking finding of that rule is on that table alone. Drop it.`));
-    } else if (PROTECTED_PERF_ESCALATION.has(id)) {
+  for (const { rule, qualifier, key } of entries) {
+    if (allowed.has(key)) continue;
+    const perf = PROTECTED_PERF_ESCALATION.has(rule);
+    if (qualifier !== undefined) {
+      const why = perf ? "no blocking finding of that rule is on that table alone" : "a protected instance is read-only";
+      out.push(notice("META-UNUSED-ALLOW", `--allow ${key} unlocked nothing: ${why}. Drop it.`));
+    } else if (perf) {
       out.push(
-        notice("META-UNUSED-ALLOW", `--allow ${id} unlocked nothing: on a protected instance a PERF finding is unlocked for one table, as <RULE>:<table>.`),
+        notice("META-UNUSED-ALLOW", `--allow ${key} unlocked nothing: on a protected instance a PERF finding is unlocked for one table, as <RULE>:<table>.`),
       );
     }
   }
   return out;
 }
 
+/** The forms a notice names, at most. */
+const MAX_NAMED_FORMS = 5;
+
+/**
+ * An `--allow` of a tier-X rule that unlocked nothing (B-260). A bare one that met only findings with
+ * a known table is a warning naming their forms: the approval was meant, and is not in force.
+ */
+function unusedAllow(entry: AllowEntry, findings: readonly PolicyFinding[]): PolicyFinding | undefined {
+  const { rule, qualifier, key } = entry;
+  const own = findings.filter((f) => f.rule === rule);
+  if (qualifier !== undefined)
+    return notice("META-UNUSED-ALLOW", `--allow ${key} unlocked nothing: the script has no ${rule} finding on ${qualifier}. Drop it.`);
+  // B-216: this one also turns off the secret redaction of the run's output.
+  if (own.length === 0 && rule === SECRET_REDACTION_RULE)
+    return notice("META-UNUSED-ALLOW", `--allow ${key} unlocked no finding; it only turns off the secret redaction of this run's output.`);
+  if (own.length === 0) return notice("META-UNUSED-ALLOW", `--allow ${key} unlocked nothing: the script has no ${rule} finding. Drop it.`);
+  const forms = [...new Set(own.filter((f) => f.table !== undefined && f.unlock !== undefined).map((f) => f.unlock!))].sort();
+  if (forms.length === 0) return undefined;
+  const more = forms.length > MAX_NAMED_FORMS ? ` and ${forms.length - MAX_NAMED_FORMS} more` : "";
+  const message = `--allow ${key} unlocked nothing: a rule without a table unlocks only findings whose table is not known. Here each table needs its own approval: ${forms.slice(0, MAX_NAMED_FORMS).join(", ")}${more}.`;
+  return { ...notice("META-UNUSED-ALLOW", message), action: "warn" };
+}
+
 /** Notices for flags that unlocked nothing (§5.3). */
 function unusedFlagFindings(
   findings: readonly PolicyFinding[],
   flags: PolicyFlags,
+  entries: readonly AllowEntry[],
+  allowed: ReadonlySet<string>,
   tierOf: (rule: string) => Tier,
   rules: ReadonlyMap<string, RuleDef>,
   unparsed: boolean,
@@ -660,14 +745,10 @@ function unusedFlagFindings(
   if (flags.allowHeavy && !findings.some((f) => f.rule === HEAVY_RULE)) {
     out.push(notice("META-UNUSED-ALLOW", "--allow-heavy unlocked nothing: the script reads no huge table without a time window. Drop it."));
   }
-  for (const id of new Set(flags.allow)) {
-    if (!rules.has(id) || findings.some((f) => f.rule === id)) continue;
-    // B-216: this one also turns off the secret redaction of the run's output.
-    const message =
-      id === SECRET_REDACTION_RULE
-        ? `--allow ${id} unlocked no finding; it only turns off the secret redaction of this run's output.`
-        : `--allow ${id} unlocked nothing: the script has no ${id} finding. Drop it.`;
-    out.push(notice("META-UNUSED-ALLOW", message));
+  for (const entry of entries) {
+    if (!rules.has(entry.rule) || allowed.has(entry.key)) continue;
+    const unused = unusedAllow(entry, findings);
+    if (unused) out.push(unused);
   }
   return out;
 }

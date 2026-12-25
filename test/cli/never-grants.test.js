@@ -29,13 +29,13 @@ test("--allow of a rule of the four rows is a usage error: exit 64, nothing sent
 });
 
 // I3-OPS-01's probe: a script include and an ACL with a role's grant to the run's own account, which one
-// --allow WRITE-SECURITY-TABLE (with the code table's own) covered.
+// --allow WRITE-SECURITY-TABLE (with the code table's own) covered before B-260.
 const INCLUDE = "var s = new GlideRecord('sys_script_include');\ns.initialize();\ns.name = 'KgfixProbe';\ns.script = 'var KgfixProbe = 1;';\ns.insert();\n";
 const ACL = "var a = new GlideRecord('sys_security_acl');\na.initialize();\na.name = 'x_acme_request.u_note';\na.operation = 'read';\na.insert();\n";
 const GRANT = "var g = new GlideRecord('sys_user_has_role');\ng.initialize();\ng.user = gs.getUserID();\ng.role = 'abc';\ng.insert();\n";
 
 test("the probe of a script include, an ACL and a role's grant to the run's own account is refused, naming the grant; without the grant it goes with the same flags (B-946)", async () => {
-  const flags = ["--write", "--reason", "x", "--allow", "WRITE-SECURITY-TABLE,WRITE-CODE"];
+  const flags = ["--write", "--reason", "x", "--allow", "WRITE-SECURITY-TABLE:sys_security_acl", "--allow", "WRITE-CODE:sys_script_include"];
   const [refused] = await refusedTwice("NEVER-GRANT", ["run", ...flags], `${INCLUDE}${ACL}${GRANT}return 1;`, PROFILES.unprotected, "the probe");
   const never = refused.json.analysis.findings.filter((f) => f.never);
   assert.deepEqual(

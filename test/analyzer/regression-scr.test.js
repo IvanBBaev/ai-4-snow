@@ -100,7 +100,7 @@ test("SCR's p19 is WRITE-SCHEMA, tier X, on an unprotected profile, its finding 
   for (const finding of await checked(cli, P19, "WRITE-SCHEMA")) {
     assert.deepEqual(
       [finding.action, finding.resolve, finding.unlock, finding.table],
-      ["block", "approve", "--allow WRITE-SCHEMA", TABLE],
+      ["block", "approve", `--allow WRITE-SCHEMA:${TABLE}`, TABLE],
       JSON.stringify(finding),
     );
   }
@@ -110,14 +110,16 @@ test("SCR's p19 is WRITE-SCHEMA, tier X, on an unprotected profile, its finding 
     assert.deepEqual([exit, json.failure, json.ran ?? "no"], [3, "blocked", "no"], flags.join(" "));
     assert.deepEqual(instance.calls, [], `${flags.join(" ")}: nothing is sent`);
   }
-  const allowed = await cli(["run", "--dry-run", "--write", ...REASON, "--allow", "WRITE-SCHEMA"], P19, "inst");
+  const allowed = await cli(["run", "--dry-run", "--write", ...REASON, "--allow", `WRITE-SCHEMA:${TABLE}`], P19, "inst");
   assert.deepEqual([allowed.exit, allowed.json.dryRun, allowed.json.analysis.decision], [0, true, "pass"], allowed.stdout);
   assert.deepEqual(allowed.instance.calls, []);
+  const bare = await cli(["run", "--write", ...REASON, "--allow", "WRITE-SCHEMA"], P19, "inst");
+  assert.deepEqual([bare.exit, bare.json.failure, bare.instance.calls], [3, "blocked", []], bare.stdout);
 });
 
 test("SCR's p19 is refused on a protected profile under every flag, its dry run with --allow-protected too, with zero requests", async () => {
   const cli = home();
   const check = await cli(["check"], P19, "prod");
   assert.deepEqual([check.exit, check.json.decision, check.json.protected, check.json.analysis.refused], [3, "block", true, ["WRITE-SCHEMA"]]);
-  for (const argv of PROTECTED_RUNS("WRITE-SCHEMA")) assertRefused(await cli(argv, P19, "prod"), "WRITE-SCHEMA", `p19: ${argv.join(" ")}`);
+  for (const argv of PROTECTED_RUNS(`WRITE-SCHEMA:${TABLE}`)) assertRefused(await cli(argv, P19, "prod"), "WRITE-SCHEMA", `p19: ${argv.join(" ")}`);
 });

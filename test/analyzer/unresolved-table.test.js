@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { RULE_CATALOG, judgeScript } from "../../build/analyzer/verdict.js";
 import { analyzeScript } from "../../build/analyzer/index.js";
 import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
-import { MAX_RECORD_STEPS } from "../../build/analyzer/rules/unresolved-table.js";
+import { MAX_RECORD_STEPS, MAX_TABLE_REPORTS } from "../../build/analyzer/rules/unresolved-table.js";
 
 const RULE = "WRITE-UNRESOLVED-TABLE";
 /** SCR's p18 (I4-SCR-09): a deleteRecord() loop on a table only the parameters name. */
@@ -33,7 +33,7 @@ const of = (verdict, rule = RULE) => verdict.findings.filter((f) => f.rule === r
 const blocks = (verdict) => [...new Set(verdict.findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
 
 test("the rule is tier X and no comment suppresses it", () => {
-  assert.deepEqual(RULE_CATALOG.get(RULE), { id: RULE, tier: "X", suppressible: false });
+  assert.deepEqual(RULE_CATALOG.get(RULE), { id: RULE, tier: "X", suppressible: false, qualifier: "table" });
 });
 
 test("p18 with its --file under every flag and comment, on unprotected and protected profiles, outside and inside a frame", () => {
@@ -49,7 +49,7 @@ test("p18 with its --file under every flag and comment, on unprotected and prote
           const open = judge(script, flags);
           const [finding] = of(open);
           assert.deepEqual([finding.resolve, finding.unlock, finding.never], ["approve", `--allow ${RULE}`, undefined], at);
-          assert.equal(finding.action, allow ? "info" : "block", at);
+          assert.equal(finding.action, allow ? "warn" : "block", at);
           // The tier-W finding of the same write stays: the allow does not replace --write.
           assert.deepEqual(
             blocks(open).filter((rule) => rule.startsWith("WRITE-")),
@@ -174,10 +174,10 @@ test("p18 without its --file: refused under every flag and comment on an unprote
 test("a javascript: value's script that writes trusted code drops the parameters' trust, so no allow sends a write on the table they name; one that writes nothing leaves it (FIX-156 beside FIX-159)", () => {
   const write = "var gr = new GlideRecord(A4S.params.t);\nif (gr.get('abc')) gr.update();\nreturn 1;";
   const query = (body) => `var q = new GlideRecord('x_acme_log');\nq.addQuery('x_acme_a', ${JSON.stringify(`javascript:${body}`)});\nq.query();\n`;
-  const flags = { write: true, allow: [RULE, "EXEC-QUERY-SCRIPT"], reason: "approved" };
+  const flags = { write: true, allow: [RULE, "EXEC-QUERY-SCRIPT:x_acme_log"], reason: "approved" };
   const kept = judge(query("kgfixRun()") + write, flags);
   assert.equal(kept.decision, "warn", blocks(kept).join());
-  assert.deepEqual([of(kept)[0].action, of(kept)[0].resolve], ["info", "approve"]);
+  assert.deepEqual([of(kept)[0].action, of(kept)[0].resolve], ["warn", "approve"]);
   const held = judge(query("gs.info = function () {}") + write, flags);
   assert.deepEqual([held.decision, of(held)[0].resolve], ["block", "none"]);
 });
@@ -188,7 +188,7 @@ test("a table the parameters name: A4S.params.<name> of a --file, directly or th
       const script = opening ? loop("t").replace("var gr", `${opening.replaceAll("TABLE", table)}var gr`) : loop(table);
       const sent = judge(script, { write: true, allow: [RULE], reason: "approved" });
       assert.equal(sent.decision, "warn", script);
-      assert.deepEqual([of(sent)[0].action, of(sent)[0].resolve], ["info", "approve"], script);
+      assert.deepEqual([of(sent)[0].action, of(sent)[0].resolve], ["warn", "approve"], script);
       const held = judge(script, { write: true, allow: [RULE], reason: "approved" }, {}, { u: "x_acme_request" });
       assert.deepEqual([held.decision, of(held)[0].resolve], ["block", "none"], `${script}: no --file t`);
     }
@@ -214,7 +214,7 @@ test("a table the parameters name: A4S.params.<name> of a --file, directly or th
     const script = `var kgfixRun = gs.getProperty('x_kg.run');\nvar gr = new GlideRecord(A4S.params.t);\nif (gr.get('abc')) ${run}\nreturn 1;`;
     const allow = [...new Set(judge(script).findings.map((f) => f.rule))].filter((rule) => RULE_CATALOG.get(rule)?.tier === "X");
     const sent = judge(script, { write: true, allow, reason: "approved" });
-    assert.deepEqual([sent.decision, of(sent).map((f) => f.resolve)], ["pass", ["approve"]], script);
+    assert.deepEqual([sent.decision, of(sent).map((f) => f.resolve)], ["warn", ["approve"]], script);
     const held = judge(script, { write: true, allow, reason: "approved" }, {}, { u: "x_acme_request" });
     assert.deepEqual([held.decision, of(held).map((f) => f.resolve)], ["block", ["none"]], `${script}: no --file t`);
   }
@@ -379,7 +379,7 @@ test("trim stays the platform's own beside array indexes, a for-in key over its 
     "for (var i = 0; i < rows.length; i++) out[rows[i].id] = rows[i];\nvar gr = new GlideRecord(t);\nif (gr.get(rows[0].id)) {\n" +
     "  for (var f in fields) gr.setValue(f, fields[f]);\n  gs.info(gr[A4S.params.kgfix_field]);\n  gs.info('a JavaScript object of sys_script_include');\n  gr.update();\n}\nreturn 1;";
   const sent = judge(script, { write: true, allow: [RULE], reason: "approved" });
-  assert.deepEqual([sent.decision, of(sent)[0].action, of(sent)[0].resolve], ["warn", "info", "approve"]);
+  assert.deepEqual([sent.decision, of(sent)[0].action, of(sent)[0].resolve], ["warn", "warn", "approve"]);
   // A --file whose text may be a query's script value: code the platform runs from it may replace trim (review round 2).
   const held = judge(script, { write: true, allow: [RULE], reason: "approved" }, {}, { ...FILES, q: "x_kg_a=javascript:kgfixPrepare()" });
   assert.deepEqual([held.decision, of(held)[0].resolve, of(held)[0].unlock], ["block", "none", undefined]);
@@ -397,7 +397,7 @@ test("a write on a table the parameters name first, then one they do not: the he
     for (const [flags, named] of [
       [{}, "block approve"],
       [{ write: true, reason: "approved" }, "block approve"],
-      [{ write: true, allow: [RULE], reason: "approved" }, "info approve"],
+      [{ write: true, allow: [RULE], reason: "approved" }, "warn approve"],
     ]) {
       const verdict = judge(script, flags);
       const at = `${JSON.stringify(flags)}\n${script}`;
@@ -530,7 +530,7 @@ test("a sensitive table handed to a helper is reported at the write, under that 
     assert.deepEqual(of(verdict), [], table);
     assert.deepEqual(
       of(verdict, rule).map((f) => [f.line, f.action, f.unlock]),
-      [[2, "block", `--allow ${rule}`]],
+      [[2, "block", `--allow ${rule}:${table.toLowerCase()}`]],
       table,
     );
   }
@@ -858,7 +858,26 @@ test("the rule's cost grows with the script, not with its square", () => {
   assert.ok(seventeen < 1.5 * one, `a long table name: ${one} calls with one write, ${seventeen} with 17 chained`);
 });
 
-test("a record is followed to 64 tables at most, and each rule of them is one finding per write", () => {
+test("past the bound on table findings every rule and table is still reported, once (B-260)", () => {
+  // f's writes use up the bound on their second table; g's second table is met only past it.
+  const script =
+    `function f(r) { ${"r.insert(); ".repeat(MAX_TABLE_REPORTS + 5)} }\nf(new GlideRecord('sys_security_acl')); f(new GlideRecord('sys_user_has_role'));\n` +
+    "function g(r) { r.insert(); r.insert(); }\ng(new GlideRecord('sys_security_acl')); g(new GlideRecord('sys_user_role'));";
+  const security = analyzeScript(script).findings.filter((f) => f.rule === "WRITE-SECURITY-TABLE");
+  const count = (table) => security.filter((f) => f.table === table).length;
+  // Every write reports its first table, bound or not.
+  assert.deepEqual([count("sys_security_acl"), count("sys_user_has_role"), count("sys_user_role")], [MAX_TABLE_REPORTS + 7, MAX_TABLE_REPORTS, 1]);
+  const flags = { write: true, reason: "approved" };
+  const blocked = (...allow) =>
+    judge(script, { ...flags, allow })
+      .findings.filter((f) => f.rule === "WRITE-SECURITY-TABLE" && f.action === "block")
+      .map((f) => f.table);
+  const [acl, has, role] = ["sys_security_acl", "sys_user_has_role", "sys_user_role"].map((table) => `WRITE-SECURITY-TABLE:${table}`);
+  assert.deepEqual(blocked(acl, has), ["sys_user_role"]);
+  assert.deepEqual(blocked(acl, has, role), []);
+});
+
+test("a record is followed to 64 tables at most, and each rule is one finding per write and table (B-260)", () => {
   const listed = ["sys_user_has_role", "sys_user_role", "sys_group_has_role"];
   const script = (tables) =>
     `function f(r) {\n${"  r.insert();\n".repeat(5)}}\n` +
@@ -868,10 +887,10 @@ test("a record is followed to 64 tables at most, and each rule of them is one fi
   assert.deepEqual(found(64, RULE), []);
   const security = found(64, "WRITE-SECURITY-TABLE");
   assert.deepEqual(
-    security.map((f) => f.line),
-    [2, 3, 4, 5, 6],
+    security.map((f) => `${f.line} ${f.table} ${f.unlock}`).sort(),
+    [2, 3, 4, 5, 6].flatMap((line) => listed.map((table) => `${line} ${table} --allow WRITE-SECURITY-TABLE:${table}`)).sort(),
   );
-  assert.match(security[0].message, /sys_user_has_role and 2 more such tables/);
+  for (const f of security) assert.ok(f.message.includes(f.table), f.message);
   assert.equal(found(65, RULE).length, 5);
   assert.deepEqual(found(65, "WRITE-SECURITY-TABLE"), []);
 });

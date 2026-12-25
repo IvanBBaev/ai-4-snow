@@ -124,8 +124,8 @@ const decide = (findings, over, context = { protected: false }) => decidePrerun(
 test("policy: --write does not unlock tier X; --allow <RULE> does, one rule at a time", () => {
   const findings = analyze("var gr = new GlideRecord('incident'); gr.deleteMultiple(); gs.setProperty('a', 'b');");
   assert.equal(decide(findings, { write: true, reason: "x" }).decision, "block");
-  assert.equal(decide(findings, { write: true, reason: "x", allow: ["WRITE-UNFILTERED-BULK"] }).decision, "block");
-  const all = decide(findings, { write: true, reason: "x", allow: ["WRITE-UNFILTERED-BULK", "WRITE-PROPERTY"] });
+  assert.equal(decide(findings, { write: true, reason: "x", allow: ["WRITE-UNFILTERED-BULK:incident"] }).decision, "block");
+  const all = decide(findings, { write: true, reason: "x", allow: ["WRITE-UNFILTERED-BULK:incident", "WRITE-PROPERTY"] });
   assert.equal(all.decision, "pass");
 });
 
@@ -138,7 +138,11 @@ test("policy: --force never unlocks tier X", () => {
 
 test("policy: tier X (and W) on a protected instance is refused even with --allow and --force (R-23, OD-11)", () => {
   const findings = analyze("var r = new GlideRecord('sys_user_has_role'); r.insert();");
-  const result = decide(findings, { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SECURITY-TABLE"] }, { protected: true });
+  const result = decide(
+    findings,
+    { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SECURITY-TABLE:sys_user_has_role"] },
+    { protected: true },
+  );
   assert.equal(result.decision, "protected");
   assert.deepEqual(result.refused, ["WRITE-DML", "WRITE-SECURITY-TABLE"]);
   assert.equal(result.findings.find((f) => f.rule === "WRITE-SECURITY-TABLE").unlock, undefined);
@@ -304,15 +308,17 @@ test("B-035: a TableUtils drop is WRITE-SCHEMA (X) whose finding carries the tab
   // A drop method the API page does not list fails closed by the prefix and names no table.
   assert.deepEqual(schema("new TableUtils('x_acme_tmp').dropColumn('u_note');"), [[1, undefined, `TableUtils.dropColumn() ${effect}.`]]);
   const [finding] = analyze("new TableUtils('x_acme_tmp').drop();").filter((f) => f.rule === "WRITE-SCHEMA");
-  assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "approve", "--allow WRITE-SCHEMA"]);
+  assert.deepEqual([finding.action, finding.resolve, finding.unlock], ["block", "approve", "--allow WRITE-SCHEMA:x_acme_tmp"]);
 });
 
-test("policy (B-035): a TableUtils drop needs --allow WRITE-SCHEMA, which --write and --force do not give, and a protected instance refuses it whatever the flags", () => {
+test("policy (B-035): a TableUtils drop needs --allow WRITE-SCHEMA:<table>, which --write and --force do not give, and a protected instance refuses it whatever the flags", () => {
   const findings = analyze("var t = 'x_acme_tmp';\nnew TableUtils(t).dropTableAndExtensions(t);");
   assert.equal(decide(findings, {}).decision, "block");
   assert.equal(decide(findings, { write: true, force: true, reason: "x" }).decision, "block");
-  assert.equal(decide(findings, { allow: ["WRITE-SCHEMA"] }).decision, "pass");
-  const refused = decide(findings, { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SCHEMA"] }, { protected: true });
+  assert.equal(decide(findings, { allow: ["WRITE-SCHEMA"] }).decision, "block", "the bare rule approves no known table");
+  assert.equal(decide(findings, { allow: ["WRITE-SCHEMA:x_acme_other"] }).decision, "block");
+  assert.equal(decide(findings, { allow: ["WRITE-SCHEMA:x_acme_tmp"] }).decision, "pass");
+  const refused = decide(findings, { write: true, force: true, allowProtected: true, reason: "x", allow: ["WRITE-SCHEMA:x_acme_tmp"] }, { protected: true });
   assert.deepEqual([refused.decision, refused.refused], ["protected", ["WRITE-SCHEMA"]]);
   assert.deepEqual(
     refused.findings.filter((f) => f.rule === "WRITE-SCHEMA").map((f) => [f.resolve, f.unlock, f.table]),

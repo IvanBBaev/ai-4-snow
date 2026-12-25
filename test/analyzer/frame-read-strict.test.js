@@ -20,6 +20,7 @@ import { NEVER_LIST, neverRules } from "../../build/never/index.js";
 import { parse } from "../../vendor/acorn/acorn.mjs";
 import { TRANSFORMS } from "../../scripts/analyzer-mutate.mjs";
 import { fixtureFiles, negativeCorpus, readFixture } from "../support/analyzer-corpus.mjs";
+import { approvalsOf } from "../support/approve.mjs";
 
 const RULE = "FRAME-READ-STRICT";
 const FOLDER = "FRAME-READ-STRICT";
@@ -119,10 +120,13 @@ const COMBINATIONS = [...subsets(CONSENTS), ["allowHeavy"], [...CONSENTS, "allow
 
 /**
  * The script with the consent's comments and the flags of the consent; `others` are the other rules the script
- * triggers. `--allow` of a never rule is a usage error: in a frame, of WRITE-UNRESOLVED-TABLE too (B-036).
+ * triggers, `findings` what they report. `--allow` of a never rule is a usage error: in a frame, of
+ * WRITE-UNRESOLVED-TABLE too (B-036), and of any rule without its table (B-260).
  */
-function withConsent(text, consent, others, { frame = true } = {}) {
-  const unlockable = others.filter((rule) => RULE_CATALOG.get(rule)?.tier === "X" && !neverRules({ frame }).has(rule));
+function withConsent(text, consent, others, findings, { frame = true } = {}) {
+  const unlockable = approvalsOf(findings, (f) => others.includes(f.rule) && RULE_CATALOG.get(f.rule)?.tier === "X" && !neverRules({ frame }).has(f.rule), {
+    inFrame: frame,
+  });
   const comment = consent.includes("comment")
     ? `// ai4snow-disable-file ${RULE} -- approved\n// ai4snow-disable-file ${others.join(", ") || "CORR-NO-OUTPUT"} -- approved\n`
     : "";
@@ -143,7 +147,7 @@ for (const file of FORMS) {
     const plain = judge(text, {}, framed(false));
     const others = [...new Set(plain.findings.map((f) => f.rule))].filter((rule) => rule !== RULE && !rule.startsWith("META-"));
     for (const consent of COMBINATIONS) {
-      const { script, flags, shift } = withConsent(text, consent, others);
+      const { script, flags, shift } = withConsent(text, consent, others, plain.findings);
       for (const isProtected of [false, true]) {
         const at = `${JSON.stringify(consent)} protected=${isProtected}`;
         const verdict = judge(script, { ...flags, ...(isProtected ? { allowProtected: true, reason: "approved" } : {}) }, framed(isProtected));
@@ -241,9 +245,10 @@ test("without a frame each fixture keeps the verdict it had before the rule, and
       FRAMELESS[file],
       file,
     );
-    const others = [...new Set(judge(text).findings.map((f) => f.rule))].filter((rule) => !rule.startsWith("META-"));
+    const { findings: reported } = judge(text);
+    const others = [...new Set(reported.map((f) => f.rule))].filter((rule) => !rule.startsWith("META-"));
     for (const consent of COMBINATIONS) {
-      const { script, flags } = withConsent(text, consent, others, { frame: false });
+      const { script, flags } = withConsent(text, consent, others, reported, { frame: false });
       for (const isProtected of [false, true]) {
         const verdict = judge(script, { ...flags, ...(isProtected ? { allowProtected: true, reason: "approved" } : {}) }, { protected: isProtected });
         assert.deepEqual([frameFindings(verdict).length, verdict.frameBlocked], [0, undefined], `${file} ${JSON.stringify(consent)} protected=${isProtected}`);
@@ -286,7 +291,7 @@ test("the analyzer's mutation transforms keep every finding of each excluded for
 test("a script that does not parse, or that the analyzer fails on, is refused whole in a frame; without one it keeps its syntax error", () => {
   for (const script of ["var x = ;\nreturn x;", "for each (var x in [1]) {}\nreturn 1;"]) {
     for (const consent of COMBINATIONS) {
-      const { script: text, flags } = withConsent(script, consent, ["ES-SYNTAX", "ES-RHINO-EXT"]);
+      const { script: text, flags } = withConsent(script, consent, ["ES-SYNTAX", "ES-RHINO-EXT"], []);
       for (const isProtected of [false, true]) {
         const verdict = judge(text, { ...flags, ...(isProtected ? { allowProtected: true, reason: "approved" } : {}) }, framed(isProtected));
         const findings = frameFindings(verdict);

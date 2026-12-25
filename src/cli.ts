@@ -355,7 +355,7 @@ const OPTIONS = {
   write: { type: "boolean" },
   reason: { type: "string" },
   ticket: { type: "string" },
-  allow: { type: "string" },
+  allow: { type: "string", multiple: true },
   force: { type: "boolean" },
   "dry-run": { type: "boolean" },
   "no-rollback": { type: "boolean" },
@@ -413,8 +413,8 @@ const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password",
   ],
   allow: [
-    "--allow <RULE,…>",
-    "Allow these tier-X operations, or on a protected instance a heavy read as RULE:table (the user approved them); never a rule of the never list",
+    "--allow <RULE[:table]>",
+    "One tier-X operation the user approved: RULE:table when the finding names its table, RULE when it names none; on a protected instance only a heavy read, as RULE:table; repeat the flag for each; never a rule of the never list",
   ],
   force: [
     "--force",
@@ -2072,13 +2072,9 @@ function fileGuard(ctx: Context): FileGuardOptions {
 
 /** The policy flags from the command line (--write, --allow, --force, the protected confirmation, --reason). */
 function policyFlagsOf(ctx: Context): PolicyFlags {
-  const allow = (ctx.values.allow ?? "")
-    .split(",")
-    .map((rule) => rule.trim())
-    .filter(Boolean);
   return {
     write: Boolean(ctx.values.write),
-    allow,
+    allow: ctx.values.allow ?? [],
     force: Boolean(ctx.values.force),
     allowProtected: Boolean(ctx.values["allow-protected"]),
     ...(ctx.values["allow-heavy"] ? { allowHeavy: true } : {}),
@@ -2603,7 +2599,7 @@ const COMMANDS: readonly Command[] = [
   {
     name: "check",
     usage:
-      "check [file|-] [-i name] [--write] [--allow RULE,…] [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] " +
+      "check [file|-] [-i name] [--write] [--allow RULE[:table]]… [--allow-heavy] [--force] [--reason <text>] [--raw] [--scope <sys_id>] [--es <level>] " +
       "[--file <name>=<path>] [--timeout <s>] [--max-result <KB>] [--ticket <id>] [--no-rollback]",
     summary: "Analyse a script without sending it (no credentials needed); exit 3 when it would be blocked",
     maxArgs: 1,

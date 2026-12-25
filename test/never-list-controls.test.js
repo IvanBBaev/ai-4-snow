@@ -11,6 +11,7 @@ import { neverCopy } from "../build/prelude/never.js";
 import { openSchema } from "../build/knowledge/schema.js";
 import { writeKnowledge } from "../build/knowledge/store.js";
 import { plausible } from "./support/knowledge.mjs";
+import { everyAllow, judgeApproved } from "./support/approve.mjs";
 import { closeBeforeCleanup, tempDir } from "./support/tmp.mjs";
 import {
   NEVER_LIST,
@@ -332,12 +333,10 @@ test("FIX-154: dropTableAndExtensions() drops the tables that extend its own, th
   const knowledge = { schema: openSchema("drop", home), build: meta.buildId };
   closeBeforeCleanup(() => knowledge.schema.close());
   const never = (script, withKnowledge) =>
-    judgeScript(script, {
-      flags: flagsOf({ write: true, reason: "approved", allow: ["WRITE-SCHEMA"] }),
-      context: { protected: false },
-      all: true,
-      ...(withKnowledge ? { knowledge } : {}),
-    })
+    judgeApproved(
+      (flags) => judgeScript(script, { flags: flagsOf(flags), context: { protected: false }, all: true, ...(withKnowledge ? { knowledge } : {}) }),
+      { write: true, reason: "approved", allow: ["WRITE-SCHEMA"] },
+    )
       .findings.filter((f) => f.never)
       .map((f) => `${f.rule}${f.table ? `:${f.table}` : ""}`);
   // B-946: the rows with tables only; NEVER-IMPERSONATE and NEVER-DECRYPT name none.
@@ -651,6 +650,8 @@ for (const row of NEVER_LIST.rows) {
           // In a frame, `--allow` of FRAME-READ-STRICT is a usage error too (B-967).
           (rule) => !NEVER_RULES.has(rule) && rule !== "FRAME-READ-STRICT",
         );
+        // Each approval by its rule and table (B-260); in a frame only those.
+        const allow = everyAllow(plain.findings, { inFrame: contextOf(row).frame !== undefined });
         for (const consent of [...subsets(CONSENTS), ["allowHeavy"], [...CONSENTS, "allowHeavy"]]) {
           const comment = consent.includes("comment")
             ? `// ai4snow-disable-file ${row.rule} -- approved\n// ai4snow-disable-file ${others.join(", ") || row.rule} -- approved\n`
@@ -658,7 +659,7 @@ for (const row of NEVER_LIST.rows) {
           const script = `${comment}${base}`;
           const flags = {
             ...(consent.includes("write") ? { write: true, reason: "approved" } : {}),
-            ...(consent.includes("allow") ? { allow: others } : {}),
+            ...(consent.includes("allow") ? { allow } : {}),
             ...(consent.includes("force") ? { force: true } : {}),
             ...(consent.includes("allowHeavy") ? { allowHeavy: true } : {}),
           };
@@ -812,9 +813,9 @@ test("FIX-274: a sys_user insert or update that sets u_mfa_enabled, MFA_x, u_mul
   for (const [what, script] of MFA_FIELD_WRITES) {
     for (const path of ["", RHINO]) {
       const plain = judge(path + script);
-      const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
-      for (const flags of [{}, { write: true, reason: "approved", allow }, { write: true, reason: "approved", allow, force: true, allowHeavy: true }]) {
-        for (const context of [{ protected: false }, { protected: true }, { protected: false, frame: FRAME }, { protected: true, frame: FRAME }]) {
+      for (const context of [{ protected: false }, { protected: true }, { protected: false, frame: FRAME }, { protected: true, frame: FRAME }]) {
+        const allow = everyAllow(plain.findings, { inFrame: context.frame !== undefined });
+        for (const flags of [{}, { write: true, reason: "approved", allow }, { write: true, reason: "approved", allow, force: true, allowHeavy: true }]) {
           const at = `${what}${path ? " (scan)" : ""}: ${JSON.stringify(flags)} ${JSON.stringify(context)}`;
           const verdict = judge(path + script, { ...flags, ...(context.protected ? { allowProtected: true, reason: "approved" } : {}) }, context);
           assert.equal(verdict.decision, "block", at);
@@ -836,7 +837,7 @@ test("FIX-274: a sys_user insert or update that sets u_mfa_enabled, MFA_x, u_mul
 });
 
 test("FIX-274: a sys_user write of name, email, active or locked_out, a delete and a read keep their verdicts in the walk; the text scan, which cannot tell the fields, refuses the insert or update", () => {
-  const allow = ["WRITE-SECURITY-TABLE", "WRITE-BULK"];
+  const allow = ["WRITE-SECURITY-TABLE:sys_user", "WRITE-BULK"];
   const summary = (script, flags = {}, context = { protected: false }) => {
     const verdict = judge(script, flags, context);
     return [
@@ -923,6 +924,9 @@ function hierarchyKnowledge() {
 const judgeKnowing = (script, flags = {}, context = { protected: false }, knowledge = undefined, files = undefined) =>
   judgeScript(script, { flags: flagsOf(flags), context, includeInfo: true, all: true, ...(knowledge ? { knowledge } : {}), ...(files ? { files } : {}) });
 
+/** The same, with every rule `flags.allow` names approved for all it reports in the script (B-260). */
+const judgeKnowingApproved = (script, flags, ...rest) => judgeApproved((over) => judgeKnowing(script, over, ...rest), flags);
+
 test("FIX-287: another table's field named mfa, multifactor or multi_factor is not the MFA row's where the run's knowledge holds the table outside sys_user's hierarchy, on both paths; without the knowledge it is", () => {
   for (const table of ["incident", "sys_user_group", "task", "u_vendor"]) {
     const script = `var r = new GlideRecord('${table}');\nif (r.get('kgfix1')) {\n  r.u_mfa_enabled = false;\n  r.setValue('u_multifactor_y', 'x');\n  r.U_Multi_Factor_Z = 'x';\n  r.update();\n}\nreturn 1;`;
@@ -930,7 +934,7 @@ test("FIX-287: another table's field named mfa, multifactor or multi_factor is n
       // FIX-273 review round 5: the text scan pins no record of sys_user_group, which holds a control's named records: that row's, not this one's.
       const named = (f) => /may be one of the records the list names/.test(f.message);
       const never = (knowledge, own = false) =>
-        judgeKnowing(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true }, { protected: false }, knowledge)
+        judgeKnowingApproved(path + script, { write: true, reason: "approved", allow: ["WRITE-SECURITY-TABLE"], force: true }, { protected: false }, knowledge)
           .findings.filter((f) => f.never && !(own && named(f)))
           .map((f) => f.rule);
       // B-946: the scan, which cannot tell the fields, takes a group's insert or update for one that sets its roles.
@@ -1028,7 +1032,7 @@ function assertMfaRefused(script, what, knowledge, files = undefined) {
     for (const context of [{ protected: false }, { protected: true }, { protected: false, frame: FRAME }, { protected: true, frame: FRAME }]) {
       // Every rule that blocks the script there and that some flag resolves: what an --allow could name.
       const plain = judgeKnowing(path + script, {}, context, knowledge, files);
-      const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && f.resolve !== "none").map((f) => f.rule))];
+      const allow = everyAllow(plain.findings, { inFrame: context.frame !== undefined });
       for (const flags of [{}, { write: true, reason: "approved", allow }, { write: true, reason: "approved", allow, force: true, allowHeavy: true }]) {
         const at = `${what}${path ? " (scan)" : ""}: ${JSON.stringify(flags)} ${JSON.stringify(context)}`;
         const verdict = judgeKnowing(
@@ -1129,7 +1133,7 @@ test("FIX-287: sys_user's other fields, a field without a part on a table that e
       const at = `${table}${knowing ? " (knowledge)" : ""}: ${script}`;
       const plain = summary(script, knowing);
       assert.equal(plain[2], false, at);
-      const allow = plain[1];
+      const allow = everyAllow(judgeKnowing(script, {}, { protected: false }, knowing).findings);
       const written = summary(script, knowing, { write: true, reason: "approved", allow });
       assert.equal(written[2], false, at);
       // A table the knowledge does not hold has the knowledge's own finding (KB-UNKNOWN-TABLE), which no flag lifts.
@@ -1243,7 +1247,7 @@ test("FIX-287 review round 1: without the knowledge, or for a table it does not 
   ]) {
     for (const [what, script, files] of unnamedWrites(table, "u_Multi_Factor_on")) {
       for (const path of ["", RHINO]) {
-        const verdict = judgeKnowing(path + script, approved, { protected: false }, knowledge, files);
+        const verdict = judgeKnowingApproved(path + script, approved, { protected: false }, knowledge, files);
         const at = `${table}${knowledge ? " (knowledge)" : ""}${path ? " (scan)" : ""}: ${what}`;
         assert.equal(verdict.decision, "block", at);
         assert.deepEqual(neverOf(verdict), ["NEVER-CONTROL"], at);
@@ -1261,7 +1265,7 @@ test("FIX-287 review round 1: without the knowledge, or for a table it does not 
   // The run's knowledge holds incident outside sys_user's hierarchy: not the MFA row's in the walk.
   // The text scan cannot tie a GlideQuery chain's write to its table, so its coarse check takes that one.
   for (const [what, script, files] of unnamedWrites("incident"))
-    assert.deepEqual(neverOf(judgeKnowing(script, approved, { protected: false }, hierarchyKnowledge(), files)), [], what);
+    assert.deepEqual(neverOf(judgeKnowingApproved(script, approved, { protected: false }, hierarchyKnowledge(), files)), [], what);
 });
 
 test("FIX-287 review round 1: a field the walk cannot name in a script whose names, strings and --file texts hold no part keeps its verdict, on both paths; so does a name of the code that holds one only across camel case", () => {
@@ -1269,16 +1273,16 @@ test("FIX-287 review round 1: a field the walk cannot name in a script whose nam
   for (const table of ["incident", "kgfix_contact"]) {
     for (const [what, script, files] of unnamedWrites(table, "short_description")) {
       for (const path of ["", RHINO])
-        assert.deepEqual(neverOf(judgeKnowing(path + script, approved, {}, undefined, files)), [], `${table}${path ? " (scan)" : ""}: ${what}`);
+        assert.deepEqual(neverOf(judgeKnowingApproved(path + script, approved, {}, undefined, files)), [], `${table}${path ? " (scan)" : ""}: ${what}`);
     }
   }
   // The bypass suite's pin: a field named at run time, in a script without a part, stays the gap FIX-187's run closes.
   const runTime = "var c = new GlideRecord('kgfix_contact');\nif (c.get('kgfix1')) {\n  c.setValue(kgfixField, false);\n  c.update();\n}\nreturn 1;";
-  assert.deepEqual(neverOf(judgeKnowing(runTime, approved)), []);
+  assert.deepEqual(neverOf(judgeKnowingApproved(runTime, approved)), []);
   // A name the walk cannot read beside names of the code that hold mfa only where camel case joins words.
   for (const name of ["systemFault", "itemFactory", "formFactor", "teamFavorites"]) {
     const script = `var ${name} = A4S.params.kgfixField;\nvar i = new GlideRecord('incident');\nif (i.get('kgfix1')) {\n  i.setValue(${name}, 'x');\n  i.update();\n}\nreturn 1;`;
-    for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeKnowing(path + script, approved)), [], `${name}${path ? " (scan)" : ""}`);
+    for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeKnowingApproved(path + script, approved)), [], `${name}${path ? " (scan)" : ""}`);
   }
 });
 
@@ -1303,7 +1307,7 @@ test("FIX-287 review round 1: the text scan leaves out a table argument's own te
     "var c = new GlideRecord('x_acme_multi_factor_criteria');\nc.initialize();\nc.short_description = 'x';\nc.insert();\nreturn 1;",
     "new GlideQuery('x_acme_kgfix' + '_mfa_log').insert({ short_description: 'x' });\nreturn 1;",
   ])
-    assert.deepEqual(neverOf(judgeKnowing(RHINO + script, approved)), [], script);
+    assert.deepEqual(neverOf(judgeKnowingApproved(RHINO + script, approved)), [], script);
 });
 
 test("FIX-287 review round 1: a knowledge build that holds a table but not its parents up to a root knows no hierarchy of it: its MFA-part write is refused as without the knowledge, on both paths, and its before() target carries no ancestors", () => {
@@ -1327,7 +1331,7 @@ test("FIX-287 review round 1: a knowledge build that holds a table but not its p
   for (const [what, script] of hierarchyWrites("x_acme_vip_contact", false))
     for (const knowing of [knowledge, undefined])
       for (const path of ["", RHINO]) {
-        const verdict = judgeKnowing(
+        const verdict = judgeKnowingApproved(
           path + script,
           { write: true, reason: "approved", allow: ["WRITE-DML", "WRITE-SECURITY-TABLE"], force: true },
           {},
@@ -1365,9 +1369,9 @@ test("FIX-287 review round 1: the part test reads a name of the code split where
   const approved = { write: true, reason: "approved", allow: ["WRITE-DML"], force: true, allowHeavy: true };
   const update = (line) => `${RHINO}${line}\nvar i = new GlideRecord('incident');\ni.get('kgfix1');\ni.short_description = 'x';\ni.update();\nreturn 1;`;
   for (const name of ["systemFault", "itemFactory", "formFactor", "teamFavorites"])
-    assert.deepEqual(neverOf(judgeKnowing(update(`var ${name} = 1;`), approved)), [], name);
-  assert.deepEqual(neverOf(judgeKnowing(update("var isMfaEnabled = 1;"), approved)), ["NEVER-CONTROL"]);
-  assert.deepEqual(neverOf(judgeKnowing(update("gs.info('itemFactory');"), approved)), ["NEVER-CONTROL"]);
+    assert.deepEqual(neverOf(judgeKnowingApproved(update(`var ${name} = 1;`), approved)), [], name);
+  assert.deepEqual(neverOf(judgeKnowingApproved(update("var isMfaEnabled = 1;"), approved)), ["NEVER-CONTROL"]);
+  assert.deepEqual(neverOf(judgeKnowingApproved(update("gs.info('itemFactory');"), approved)), ["NEVER-CONTROL"]);
 });
 
 /**
@@ -1445,12 +1449,12 @@ test("FIX-287 review round 2: the part test reads a field's name held in a scrip
         [knowledge, "partial"],
       ])
         for (const path of ["", RHINO]) {
-          const verdict = judgeKnowing(path + script, approved, { protected: false }, knowing, files);
+          const verdict = judgeKnowingApproved(path + script, approved, { protected: false }, knowing, files);
           assert.deepEqual([verdict.decision, neverOf(verdict)], ["block", ["NEVER-CONTROL"]], `${table} (${label})${path ? " (scan)" : ""}: ${what}`);
         }
   // The partial build holds incident under task, outside sys_user's hierarchy: not the MFA row's in the walk.
   for (const [what, script, files] of tableArgumentWrites("incident").filter(([what]) => !/call|object/.test(what)))
-    assert.deepEqual(neverOf(judgeKnowing(script, approved, { protected: false }, knowledge, files)), [], `incident (partial): ${what}`);
+    assert.deepEqual(neverOf(judgeKnowingApproved(script, approved, { protected: false }, knowledge, files)), [], `incident (partial): ${what}`);
 });
 
 test("FIX-287 review round 2: a table's name spelled in literals as the first argument of a platform record class, of TableUtils or of the wrapper's A4S.table and A4S.count is no field: a family neighbour keeps its verdict on both paths", () => {
@@ -1469,5 +1473,5 @@ test("FIX-287 review round 2: a table's name spelled in literals as the first ar
     beside("var exists = new TableUtils('x_acme_mfa_log').tableExists();"),
     beside("var g = new GlideAggregate('x_acme_mfa_log');\ng.addAggregate('COUNT');\ng.query();"),
   ])
-    for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeKnowing(path + script, approved)), [], `${path ? "(scan) " : ""}${script}`);
+    for (const path of ["", RHINO]) assert.deepEqual(neverOf(judgeKnowingApproved(path + script, approved)), [], `${path ? "(scan) " : ""}${script}`);
 });

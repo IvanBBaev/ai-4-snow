@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import { neverRows } from "../build/never/index.js";
 import { BODY, RHINO, assertRefused, fieldOf, judge, nameOf } from "./never-list-places.mjs";
+import { everyAllow } from "./support/approve.mjs";
 import { growthPart } from "./support/never-growth.mjs";
 
 for (const [form, spell] of growthPart(1, 2)) {
@@ -18,7 +19,7 @@ for (const [form, spell] of growthPart(1, 2)) {
           for (const path of ["", RHINO]) {
             const plain = judge(path + script);
             assertRefused(row, plain, path + script);
-            const allow = [...new Set(plain.findings.filter((f) => f.action === "block" && !f.never).map((f) => f.rule))];
+            const allow = everyAllow(plain.findings);
             for (const flags of [{ allow: [] }, { allow }, { allow, force: true, allowHeavy: true }]) {
               for (const context of [{ protected: false }, { protected: true }]) {
                 const all = { write: true, reason: "approved", allowProtected: context.protected, ...flags };

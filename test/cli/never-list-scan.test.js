@@ -7,7 +7,7 @@ import path from "node:path";
 import { runCli } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
-import { PROFILES, RHINO, SCRIPTS, TICKET, cli, othersOf, refusedTwice, setup } from "../support/never-cli.mjs";
+import { PROFILES, RHINO, SCRIPTS, TICKET, allowFlags, cli, refusedTwice, setup } from "../support/never-cli.mjs";
 
 const CRASH = `var kgfix = {};\nkgfix${".k".repeat(4000)};\n`;
 const SCAN_ONLY = "var t = 'sys_audit';\nvar gr = new GlideRecord(t);\ngr.addQuery('tablename', 'incident');\ngr.deleteMultiple();\nreturn 1;";
@@ -104,7 +104,7 @@ test("ordinary writes and read idioms beside a listed name are sent with their o
   const sent = [
     [
       "function deactivate(r) {\n  r.setValue('active', false);\n  r.update();\n}\nvar id = 'abc';\nvar si = new GlideRecord('sys_script_include');\nsi.addQuery('sys_scope', id);\nsi.query();\nwhile (si.next()) deactivate(si);\nreturn 1;",
-      ["--write", "--reason", "x", "--allow", "WRITE-CODE"],
+      ["--write", "--reason", "x", "--allow", "WRITE-CODE:sys_script_include"],
     ],
     [
       "function close(r) {\n  r.setValue('state', 7);\n  r.update();\n}\nvar inc = new GlideRecord('incident');\ninc.addQuery('active', true);\ninc.setLimit(10);\ninc.query();\nwhile (inc.next()) close(inc);\ngs.info('closed; details are in the syslog');\nreturn 1;",
@@ -185,9 +185,9 @@ test("--allow of a never rule exits 64 on run and check, alone or with other rul
     ["run", ["--write", "--reason", "x"]],
     ["check", []],
   ]) {
-    for (const allow of ["NEVER-EVIDENCE", "WRITE-SECURITY-TABLE,NEVER-EVIDENCE"]) {
-      const { exit, json, instance } = await cli([command, ...extra, "--allow", allow], SCRIPTS["NEVER-EVIDENCE"]);
-      assert.deepEqual([exit, json.failure], [64, "usage"], `${command} --allow ${allow}`);
+    for (const allow of [["NEVER-EVIDENCE"], ["WRITE-SECURITY-TABLE", "NEVER-EVIDENCE"]]) {
+      const { exit, json, instance } = await cli([command, ...extra, ...allow.flatMap((rule) => ["--allow", rule])], SCRIPTS["NEVER-EVIDENCE"]);
+      assert.deepEqual([exit, json.failure], [64, "usage"], `${command} --allow ${allow.join(" ")}`);
       assert.match(json.message, /--allow NEVER-EVIDENCE: NEVER-EVIDENCE is on the never list; no flag unlocks it/);
       assert.deepEqual(instance.calls, []);
     }
@@ -229,8 +229,7 @@ const PARAM_DELETE = "var gr = new GlideRecord(A4S.params.t);\ngr.addQuery('tabl
 for (const [name, profile] of Object.entries(PROFILES)) {
   test(`a listed table named only in a --file is refused on the ${name} profile, by the run and its dry run, nothing sent (FIX-064)`, async () => {
     const file = paramFile("sys_audit\n");
-    const others = othersOf(PARAM_DELETE);
-    const allow = others.length ? ["--allow", others.join(",")] : [];
+    const allow = allowFlags(PARAM_DELETE);
     const everything = ["--write", "--reason", "x", "--force", ...allow];
     const combinations = [
       [],
@@ -265,8 +264,7 @@ for (const [name, profile] of Object.entries(PROFILES)) {
 
 test("a --file that names an ordinary table: the approved write is sent, and without the approval both runs are blocked with the same findings but WRITE-UNRESOLVED-TABLE, approvable with the --file and held without it (FIX-064, FIX-159)", async () => {
   const file = paramFile("incident\n");
-  const others = othersOf(PARAM_DELETE);
-  const argv = ["run", "--write", "--reason", "x", "--force", ...(others.length ? ["--allow", others.join(",")] : [])];
+  const argv = ["run", "--write", "--reason", "x", "--force", ...allowFlags(PARAM_DELETE)];
   const sent = await cli([...argv, ...file], PARAM_DELETE, PROFILES.unprotected, { approve: true });
   assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
@@ -305,7 +303,7 @@ test("reads of the never list's tables, gs.info and gs.log are sent", async () =
 });
 
 test("a create_access update is refused; a label update of sys_db_object stays WRITE-SCHEMA, which the user's flags unlock", async () => {
-  const access = ["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA,WRITE-SECURITY-TABLE"];
+  const access = ["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA:sys_db_object", "--allow", "WRITE-SECURITY-TABLE:sys_db_object"];
   await refusedTwice("NEVER-TABLE-ACCESS", access, SCRIPTS["NEVER-TABLE-ACCESS"], PROFILES.unprotected, "create_access");
   const LABEL =
     "var t = new GlideRecord('sys_db_object');\nif (t.get('name', 'x_acme_request')) {\n  t.setValue('label', 'Requests');\n  t.update();\n}\nreturn 1;";
@@ -313,11 +311,11 @@ test("a create_access update is refused; a label update of sys_db_object stays W
   assert.deepEqual([blocked.exit, blocked.json.failure], [3, "blocked"]);
   assert.ok(!blocked.json.analysis.findings.some((f) => f.never));
   const schema = blocked.json.analysis.findings.find((f) => f.rule === "WRITE-SCHEMA");
-  assert.deepEqual([schema.action, schema.resolve, schema.unlock], ["block", "approve", "--allow WRITE-SCHEMA"]);
+  assert.deepEqual([schema.action, schema.resolve, schema.unlock], ["block", "approve", "--allow WRITE-SCHEMA:sys_db_object"]);
   // WRITE-SCHEMA is a named group (B-259): its own rule ID, without the sys_* catch-all beside it.
-  assert.match(blocked.json.next, /--allow WRITE-SCHEMA --reason/);
+  assert.match(blocked.json.next, /--allow WRITE-SCHEMA:sys_db_object --reason/);
   assert.deepEqual(blocked.instance.calls, []);
-  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA"], LABEL, PROFILES.unprotected, { approve: true });
+  const sent = await cli(["run", "--write", "--reason", "x", "--allow", "WRITE-SCHEMA:sys_db_object"], LABEL, PROFILES.unprotected, { approve: true });
   assert.deepEqual([sent.exit, sent.json.ok], [0, true], sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
 });

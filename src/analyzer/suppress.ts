@@ -111,7 +111,15 @@ export function parseSuppressions(
       if (!isSuppressible(def, { protected: isProtected })) {
         const never = neverHere.has(rule);
         const flag =
-          isProtected || never ? "" : def.tier === "W" ? "--write" : def.tier === "X" ? `--allow ${rule}` : rule === HEAVY_RULE ? "--allow-heavy" : "";
+          isProtected || never
+            ? ""
+            : def.tier === "W"
+              ? "--write"
+              : def.tier === "X"
+                ? `--allow ${rule}, or ${rule}:<table> when the finding names one`
+                : rule === HEAVY_RULE
+                  ? "--allow-heavy"
+                  : "";
         meta(
           "META-SUPPRESS-IGNORED",
           "warn",

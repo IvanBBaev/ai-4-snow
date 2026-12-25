@@ -16,6 +16,7 @@ import { KB_FIXTURES, negativeCorpus } from "../support/analyzer-corpus.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { assertLinear } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
+import { judgeApproved } from "../support/approve.mjs";
 
 let knowledge;
 before(() => {
@@ -29,14 +30,18 @@ before(() => {
 /** The rules a user may allow for a form here: what is left to refuse it is a KB finding. */
 const ALLOW = ["WRITE-UNFILTERED-BULK", "WRITE-UNVERIFIED-FILTER", "WRITE-UNRESOLVED-TABLE", "EXEC-DYNAMIC-MEMBER", "EXEC-UNMODELED", "SIDE-OUTBOUND"];
 const judge = (script, { kb = true, stale, flags = {}, es } = {}) =>
-  judgeScript(script, {
-    flags: { write: true, reason: "r", allow: ALLOW, force: false, allowProtected: false, ...flags },
-    context: { protected: false },
-    includeInfo: true,
-    all: true,
-    ...(es ? { target: { es, scope: "global" } } : {}),
-    ...(kb ? { knowledge: { ...knowledge, ...(stale ? { stale } : {}) } } : {}),
-  });
+  judgeApproved(
+    (given) =>
+      judgeScript(script, {
+        flags: given,
+        context: { protected: false },
+        includeInfo: true,
+        all: true,
+        ...(es ? { target: { es, scope: "global" } } : {}),
+        ...(kb ? { knowledge: { ...knowledge, ...(stale ? { stale } : {}) } } : {}),
+      }),
+    { write: true, reason: "r", allow: ALLOW, force: false, allowProtected: false, ...flags },
+  );
 /** The KB findings as `RULE:action`, sorted. */
 const kb = (verdict) =>
   verdict.findings

@@ -111,7 +111,7 @@ export const QUERY_RUNTIME_RULE = "QUERY-RUNTIME-PART";
 
 /** The rules this module reports, for the policy's rule catalogue. */
 export const QUERY_SCRIPT_RULES: readonly RuleDef[] = [
-  { id: QUERY_SCRIPT_RULE, tier: "X", suppressible: false },
+  { id: QUERY_SCRIPT_RULE, tier: "X", suppressible: false, qualifier: "table" },
   { id: QUERY_RUNTIME_RULE, tier: "R", suppressible: false },
 ];
 
@@ -1667,8 +1667,12 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
     },
     finish(ctx) {
       const reported = new Set<number>();
+      /** One finding for each line and table, as each table needs its own approval (B-260). */
+      const reportedOn = new Set<string>();
       const report = (position: Position, message: string, table: string | undefined, fix: string): void => {
-        if (reported.has(position.line)) return;
+        const key = `${position.line}@${table ?? ""}`;
+        if (reportedOn.has(key)) return;
+        reportedOn.add(key);
         reported.add(position.line);
         const finding: PolicyFinding = {
           rule: QUERY_SCRIPT_RULE,
@@ -1679,7 +1683,7 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
           snippet: ctx.source?.snippet(position.line, position.column) ?? "",
           message,
           fix,
-          unlock: `--allow ${QUERY_SCRIPT_RULE}`,
+          unlock: `--allow ${QUERY_SCRIPT_RULE}${table ? `:${table}` : ""}`,
           ...(table ? { table } : {}),
         };
         ctx.report(finding);

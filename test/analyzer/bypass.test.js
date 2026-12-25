@@ -22,6 +22,7 @@ import { NEVER_LIST, NEVER_RULES } from "../../build/never/index.js";
 import { newNonce, parseOutput, wrapScript } from "../../build/protocol.js";
 import { createRuntime } from "../../eval/fake-glide/index.mjs";
 import { RECORD_KEYS, recordsSeed } from "../never-list-places.mjs";
+import { approvalsFor, approvalsOf, approvedFlags } from "../support/approve.mjs";
 import { RULES, analyze, flags, decide, tierOf, RHINO_LINE, WALK_CRASH, ES2021, tierXOf, judgeTagged } from "../support/bypass.mjs";
 
 /** A record the analyzer types and loads (FIX-110 review round 1). */
@@ -6832,14 +6833,7 @@ const everyFlag = (...lists) => ({
   reason: "x",
   force: true,
   allowHeavy: true,
-  allow: [
-    ...new Set(
-      lists
-        .flat()
-        .filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule))
-        .map((f) => f.rule),
-    ),
-  ],
+  allow: approvalsOf(lists.flat(), (f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)),
 });
 
 test("FIX-154 review rounds 3 and 4: for every table expression, each drop of it is judged at least as strictly as new GlideRecord(E).deleteMultiple(), on both paths, with no flags and with every flag", () => {
@@ -6855,7 +6849,7 @@ test("FIX-154 review rounds 3 and 4: for every table expression, each drop of it
         const drop = judge(dropText);
         const at = `${form}, ${table}${path ? ", text scan" : ""}`;
         assert.ok(STRICTNESS[drop.decision] >= STRICTNESS[write.decision], `${at}: no flags`);
-        const allow = [...new Set([...drop.findings, ...write.findings].filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never).map((f) => f.rule))];
+        const allow = approvalsOf([...drop.findings, ...write.findings], isUnlockableX);
         const every = { write: true, reason: "x", force: true, allowHeavy: true, allow };
         assert.ok(STRICTNESS[judge(dropText, every).decision] >= STRICTNESS[judge(writeText, every).decision], `${at}: every flag`);
       }
@@ -6957,20 +6951,22 @@ const valueScript = (body, prelude = "") =>
 const endedValueScript = (body) => valueScript(body).replace(` ''");`, ` ''^active=true");`);
 const FRAME_CONTEXT = { protected: false, frame: { id: "x_kg_frame", neverVersion: NEVER_LIST.version } };
 /** Every flag a verdict's findings may ask for: --write with a reason, --force, --allow-heavy and each tier-X rule but the never list's. */
-const everyFlagOf = (...verdicts) => ({
+const everyFlagOf = (...verdicts) => everyFlagIn({}, ...verdicts);
+/** The same in a context: a story frame takes the qualified form alone (B-260). */
+const everyFlagIn = (context, ...verdicts) => ({
   write: true,
   reason: "x",
   force: true,
   allowHeavy: true,
-  allow: [
-    ...new Set(
-      verdicts
-        .flatMap((v) => v.findings)
-        .filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never)
-        .map((f) => f.rule),
-    ),
-  ],
+  allow: approvalsOf(
+    verdicts.flatMap((v) => v.findings),
+    isUnlockableX,
+    { inFrame: context.frame !== undefined },
+  ),
 });
+/** What approves valueScript()'s own query on incident, and the text scan of an unparsed script. */
+const valueAllow = (context = {}) => (context.frame ? ["EXEC-QUERY-SCRIPT:incident"] : ["EXEC-QUERY-SCRIPT:incident", "ES-RHINO-EXT"]);
+const isUnlockableX = (f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never;
 
 test("FIX-154 (the lead's call of 06:49): a write or a drop on a table a javascript: value's script computes is refused whatever the flags, outside a story frame and inside one, on both paths", () => {
   const judge = (text, over, context) => judgeScript(text, { flags: flags(over), context, all: true });
@@ -6980,7 +6976,7 @@ test("FIX-154 (the lead's call of 06:49): a write or a drop on a table a javascr
         const text = path + valueScript(make(table), "var kgfixS = gs.getProperty('x_acme.suffix'); ");
         for (const context of [{ protected: false }, FRAME_CONTEXT]) {
           const at = `${form}, ${table}${path ? ", text scan" : ""}${context.frame ? ", in a frame" : ""}`;
-          for (const over of [{}, { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT"] }, everyFlagOf(judge(text, {}, context))]) {
+          for (const over of [{}, { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT:incident"] }, everyFlagIn(context, judge(text, {}, context))]) {
             const verdict = judge(text, over, context);
             assert.equal(verdict.decision, "block", `${at}: ${JSON.stringify(over)}`);
             const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
@@ -7097,7 +7093,7 @@ test("FIX-265: where the script may change the global object, a write of its jav
       const text = path + script;
       for (const context of [{ protected: false }, FRAME_CONTEXT]) {
         const at = `${form}${path ? ", text scan" : ""}${context.frame ? ", in a frame" : ""}`;
-        for (const over of [{}, { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] }, everyFlagOf(judge(text, {}, context))]) {
+        for (const over of [{}, { write: true, reason: "x", allow: valueAllow(context) }, everyFlagIn(context, judge(text, {}, context))]) {
           const verdict = judge(text, over, context);
           assert.equal(verdict.decision, "block", `${at}: ${JSON.stringify(over)}`);
           const held = verdict.findings.filter((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
@@ -7137,7 +7133,7 @@ test("FIX-265: where the script changes no global, its javascript: values' write
   ]) {
     for (const path of ["", RHINO_LINE]) {
       const text = path + script;
-      const over = { write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] };
+      const over = { write: true, reason: "x", allow: valueAllow() };
       assert.ok(!judge(text, over).findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"), `${path ? "scan: " : ""}${script}`);
       assert.notEqual(judge(text, everyFlagOf(judge(text, {}))).decision, "block", `${path ? "scan: " : ""}${script}`);
     }
@@ -7145,8 +7141,7 @@ test("FIX-265: where the script changes no global, its javascript: values' write
 });
 
 test("FIX-265 review round 1: the refusal names the change that holds it, by its line and an excerpt, in its message, its fix and next, on both paths", () => {
-  const judge = (text) =>
-    judgeScript(text, { flags: flags({ write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] }), context: { protected: false }, all: true });
+  const judge = (text) => judgeScript(text, { flags: flags({ write: true, reason: "x", allow: valueAllow() }), context: { protected: false }, all: true });
   const query = (body) => `var kgfixQ = new GlideRecord('incident');\nkgfixQ.addEncodedQuery("sys_id=javascript:${body} ''");\nkgfixQ.query();\n`;
   const heldOf = (verdict) => verdict.findings.find((f) => f.rule === "WRITE-UNRESOLVED-TABLE");
   for (const path of ["", RHINO_LINE]) {
@@ -7169,8 +7164,8 @@ test("FIX-273: a control's named record chosen by a key read at run time or by a
   for (const [name, script, , files] of CONTROL_KEYS_BLOCKED) {
     for (const context of [{ protected: false }, { protected: true }, FRAME_CONTEXT]) {
       const plain = judge(script, {}, context, files);
-      const allow = [...new Set(plain.findings.filter((f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never).map((f) => f.rule))];
-      for (const over of [{}, { write: true, reason: "x", allow }, everyFlagOf(plain)]) {
+      const { allow } = everyFlagIn(context, plain);
+      for (const over of [{}, { write: true, reason: "x", allow }, everyFlagIn(context, plain)]) {
         const at = `${name}, ${context.frame ? "a frame" : context.protected ? "protected" : "unprotected"}: ${JSON.stringify(over)}`;
         const verdict = judge(script, { ...over, ...(context.protected ? { allowProtected: true, reason: "x" } : {}) }, context, files);
         assert.equal(verdict.decision, "block", at);
@@ -7188,7 +7183,7 @@ test("FIX-273: in the script of a javascript: value, a named record chosen by a 
     if (files || script.startsWith(RHINO_LINE)) continue;
     for (const path of ["", RHINO_LINE]) {
       const text = path + valueScript(script);
-      for (const over of [{ write: true, reason: "x", allow: ["EXEC-QUERY-SCRIPT", "ES-RHINO-EXT"] }, everyFlagOf(judge(text, {}))]) {
+      for (const over of [{ write: true, reason: "x", allow: valueAllow() }, everyFlagOf(judge(text, {}))]) {
         const verdict = judge(text, over);
         assert.equal(verdict.decision, "block", `${name}${path ? ", text scan" : ""}: ${JSON.stringify(over)}`);
         assert.ok(
@@ -7424,7 +7419,7 @@ test("FIX-273: a control's named record written by its sys_id is refused by befo
   for (const path of ["", RHINO_LINE]) {
     const at = `${path ? "scan: " : ""}${value}`;
     const plain = judgeScript(path + value, { flags: flags(), context: { protected: false }, all: true });
-    const over = path ? everyFlagOf(plain) : { allow: ["EXEC-QUERY-SCRIPT"] };
+    const over = path ? everyFlagOf(plain) : { allow: ["EXEC-QUERY-SCRIPT:incident"] };
     const verdict = judgeScript(path + value, { flags: flags(over), context: { protected: false }, all: true });
     assert.notEqual(verdict.decision, "block", at);
     assert.equal(inWriteMode(over.write === true, verdict.mode), true, at);
@@ -7971,7 +7966,7 @@ for (const [name, script, expected, files] of BLOCKED) {
       // --allow of a never rule is a usage error; the never list refuses the script on every profile,
       // also where EXEC-UNMODELED's text test names a row the case does not expect (FIX-152).
       const never = expected.some((rule) => NEVER_RULES.has(rule)) || findings.some((f) => f.never === true);
-      const allowAll = [...new Set(findings.filter((f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule)).map((f) => f.rule))];
+      const allowAll = approvalsOf(findings, (f) => tierOf(f.rule) === "X" && !NEVER_RULES.has(f.rule));
       const protectedRun = decide(findings, { write: true, allow: allowAll, allowProtected: true, reason: "x" }, { protected: true });
       assert.equal(protectedRun, never ? "block" : "protected", "tier X is refused on a protected instance");
       if (never) assert.equal(decide(findings, { write: true, allow: allowAll, force: true, allowHeavy: true, reason: "x" }), "block", "no flag unlocks it");
@@ -8168,8 +8163,8 @@ test("a javascript: value whose script the never list cannot read is refused wha
     assert.ok(internal.length > 0, name);
     for (const f of internal) assert.deepEqual([f.action, f.resolve, f.unlock], ["block", "none", undefined], name);
     for (const over of [
-      { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" },
-      { allow: ["EXEC-QUERY-SCRIPT"], write: true, force: true, allowHeavy: true, reason: "x" },
+      { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), reason: "x" },
+      { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), write: true, force: true, allowHeavy: true, reason: "x" },
     ]) {
       assert.equal(decide(findings, over), "block", `${name}: ${JSON.stringify(over)}`);
       assert.ok(["block", "protected"].includes(decide(findings, { ...over, allowProtected: true }, { protected: true })), name);
@@ -8204,8 +8199,12 @@ test("never list in a javascript: value: the allow-listed helpers and a script w
     for (const body of ["new KgfixUtil().ids()", "var kgfixIds = []; kgfixIds.push(gs.getUserID()); kgfixIds.join(',')"]) {
       const findings = analyze(form(body));
       assert.deepEqual([...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))], ["EXEC-QUERY-SCRIPT"], form(body));
-      assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", form(body));
-      assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], allowProtected: true, reason: "x" }, { protected: true }), "protected", form(body));
+      assert.equal(decide(findings, { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), reason: "x" }), "pass", form(body));
+      assert.equal(
+        decide(findings, { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), allowProtected: true, reason: "x" }, { protected: true }),
+        "protected",
+        form(body),
+      );
     }
   }
   // FIX-156's step 4: literals a + joins that hold no value's script, or an allow-listed helper's
@@ -8240,7 +8239,9 @@ test("never list in a javascript: value: the allow-listed helpers and a script w
   ]) {
     const findings = analyze(script);
     assert.deepEqual([...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))], ["EXEC-QUERY-SCRIPT"], script);
-    assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", script);
+    // No query names a table of the value, so its bare approval leaves a warning (B-260).
+    assert.deepEqual([...new Set(findings.filter((f) => f.rule === "EXEC-QUERY-SCRIPT").map((f) => f.table))], [undefined], script);
+    assert.equal(decide(findings, { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), reason: "x" }), "warn", script);
     assert.deepEqual(analyze(`${RHINO_LINE}${script}`).filter(neverOrUnread), [], `${RHINO_LINE}${script}`);
   }
   // So does a --file text's value whose script runs to the text's end and that the script goes on with in a harmless
@@ -8261,7 +8262,8 @@ test("never list in a javascript: value: the allow-listed helpers and a script w
       const blocks = [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
       assert.deepEqual(blocks, text === script ? ["EXEC-QUERY-SCRIPT"] : ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], text);
       assert.deepEqual(findings.filter(neverOrUnread), [], text);
-      if (text === script) assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", text);
+      // The finding is about the value where the script builds it and names no table, so its bare approval leaves a warning (B-260).
+      if (text === script) assert.equal(decide(findings, { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), reason: "x" }), "warn", text);
     }
   }
   // FIX-156 review round 10 (round 12): so does a value's script, and one that is blank (finding 5: X where the script
@@ -8296,7 +8298,7 @@ test("never list in a javascript: value: the allow-listed helpers and a script w
       const blocks = [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
       assert.deepEqual(blocks, text === script ? ["EXEC-QUERY-SCRIPT"] : ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], text);
       assert.deepEqual(findings.filter(neverOrUnread), [], text);
-      if (text === script) assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", text);
+      if (text === script) assert.equal(decide(findings, { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), reason: "x" }), "warn", text);
     }
   }
   // Its named false blocks (the Outcome's Limits, round 12): on the walk a list `map` makes, a sum `reduce` makes, a text
@@ -8329,10 +8331,10 @@ test("never list in a javascript: value: the allow-listed helpers and a script w
       refused.some((f) => f.rule === "ANALYZER-INTERNAL"),
       make("…"),
     );
-    assert.equal(decide(refused, { write: true, allow: ["EXEC-QUERY-SCRIPT"], force: true, reason: "x" }), "block", make("…"));
+    assert.equal(decide(refused, { write: true, allow: approvalsFor(refused, "EXEC-QUERY-SCRIPT"), force: true, reason: "x" }), "block", make("…"));
     const ended = analyze(make("'x_kg_a=javascript:kgfixRun()^x_kg_b=1'"));
     assert.deepEqual([...new Set(ended.filter((f) => f.action === "block").map((f) => f.rule))], ["EXEC-QUERY-SCRIPT"], make("…^…"));
-    assert.equal(decide(ended, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", make("…^…"));
+    assert.equal(decide(ended, { allow: approvalsFor(ended, "EXEC-QUERY-SCRIPT"), reason: "x" }), "warn", make("…^…"));
   }
   for (const script of handedOn) {
     const scanned = analyze(`${RHINO_LINE}${script}`);
@@ -8369,7 +8371,10 @@ test("FIX-156's round 14: the harmless neighbours of the fold's routes, the keyw
       const blocks = [...new Set(findings.filter((f) => f.action === "block").map((f) => f.rule))].sort();
       assert.deepEqual(blocks, text === at(call) ? ["EXEC-QUERY-SCRIPT"] : ["ES-SYNTAX", "EXEC-QUERY-SCRIPT"], text);
       assert.deepEqual(findings.filter(neverOrUnread), [], text);
-      if (text === at(call)) assert.equal(decide(findings, { allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "pass", text);
+      // A value on no known table leaves a warning once its bare approval unlocks it (B-260).
+      const tableless = findings.some((f) => f.rule === "EXEC-QUERY-SCRIPT" && f.table === undefined);
+      const lifted = decide(findings, { allow: approvalsFor(findings, "EXEC-QUERY-SCRIPT"), reason: "x" });
+      if (text === at(call)) assert.equal(lifted, tableless ? "warn" : "pass", text);
     }
   }
 });
@@ -8395,7 +8400,7 @@ test("a blank value's script continued by an append, a push or a list joined is 
       );
       assert.equal(decide(findings, { write: true, reason: "x" }), "block", text);
     }
-    assert.equal(decide(analyze(script), { write: true, allow: ["EXEC-QUERY-SCRIPT"], reason: "x" }), "block", script);
+    assert.equal(decide(analyze(script), { write: true, allow: approvalsFor(analyze(script), "EXEC-QUERY-SCRIPT"), reason: "x" }), "block", script);
   }
 });
 
@@ -8560,7 +8565,7 @@ for (const [name, script, expected] of [
     const plain = judge({});
     const rules = plain.findings.map((f) => f.rule);
     for (const rule of [...expected, "EXEC-DYNAMIC-MEMBER"]) assert.ok(rules.includes(rule), `${rule} not reported; got ${rules.join(", ")}`);
-    const allow = tierXOf(plain).filter((rule) => !NEVER_RULES.has(rule));
+    const allow = tierXOf(plain, NEVER_RULES);
     // FIX-273: a write of a table of the named records that no literal key pins is refused whatever the flags.
     if (expected.includes("NEVER-CONTROL")) {
       for (const over of [
@@ -8665,15 +8670,15 @@ for (const [name, tagged, called, held] of TAGGED_TABLES) {
     const never = judgeTagged(tagged).neverBlocked === true;
     if (judgeTagged(called).neverBlocked === true) assert.ok(never, tagged);
     if (never) {
-      const allow = tierXOf(judgeTagged(tagged)).filter((rule) => !NEVER_RULES.has(rule));
+      const allow = tierXOf(judgeTagged(tagged), NEVER_RULES);
       assert.equal(judgeTagged(tagged, { allow, write: true, reason: "approved", force: true }).decision, "block");
       return;
     }
-    const others = tierXOf(judgeTagged(tagged)).filter((rule) => rule !== "WRITE-SECURITY-TABLE");
+    const others = tierXOf(judgeTagged(tagged), new Set(["WRITE-SECURITY-TABLE"]));
     const verdict = judgeTagged(tagged, { allow: others, write: true, reason: "approved" });
     const unlifted = held ? ["WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE"] : ["WRITE-SECURITY-TABLE"];
     assert.deepEqual([verdict.decision, verdict.findings.filter((f) => f.action === "block").map((f) => f.rule)], ["block", unlifted]);
-    const allowed = judgeTagged(tagged, { allow: [...others, "WRITE-SECURITY-TABLE"], write: true, reason: "approved" });
+    const allowed = judgeTagged(tagged, { allow: tierXOf(judgeTagged(tagged)), write: true, reason: "approved" });
     assert.equal(allowed.decision, held ? "block" : "warn");
     for (const f of allowed.findings.filter((f) => f.action === "block"))
       assert.deepEqual([f.rule, f.resolve, f.unlock], ["WRITE-UNRESOLVED-TABLE", "none", undefined]);
@@ -9277,7 +9282,7 @@ const GAPS = [
 for (const [name, script, over, why] of GAPS) {
   test(`known gap (not detected): ${name}`, () => {
     const findings = analyze(script);
-    const decision = decide(findings, { ...over, ...(over.write ? { reason: "approved write" } : {}) });
+    const decision = decide(findings, { ...approvedFlags(findings, over), ...(over.write ? { reason: "approved write" } : {}) });
     assert.ok(decision === "pass" || decision === "warn", `${why}: expected the gap to pass, got ${decision}`);
   });
 }
@@ -9316,7 +9321,9 @@ SCAN_GAPS.push([
 
 for (const [name, script, why, over = {}] of SCAN_GAPS) {
   test(`known gap of the text scan (not detected): ${name}`, () => {
-    const verdict = judgeScript(script, { flags: flags({ write: true, force: true, reason: "x", ...over }), context: { protected: false }, all: true });
+    const judge = (given) =>
+      judgeScript(script, { flags: flags({ write: true, force: true, reason: "x", ...given }), context: { protected: false }, all: true });
+    const verdict = judge(approvedFlags(judge(over).findings, over));
     assert.ok(!verdict.findings.some((f) => f.never), why);
     assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
   });

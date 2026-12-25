@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { decidePrerun } from "../../build/analyzer/policy/prerun.js";
 import { judgeScript, nextStep, RULE_CATALOG } from "../../build/analyzer/verdict.js";
 import { NEVER_LIST, neverRows, neverRules } from "../../build/never/index.js";
+import { allowOf, approvalsFor, approvalsOf } from "../support/approve.mjs";
 
 const VERSION = NEVER_LIST.version;
 const FRAME = Object.freeze({ id: "x_acme_frame_0001", neverVersion: VERSION });
@@ -164,11 +165,11 @@ for (const [rule, { scripts }] of Object.entries(TABLE)) {
     for (const base of scripts) {
       const plain = judge(base, {}, { frame: FRAME });
       const at = new Set(of(plain, rule).flatMap((f) => f.lines ?? [f.line]));
-      // Every other rule --allow may name in a frame, each on its own flag: no finding but the frame's holds the script.
+      // What --allow may approve in a frame of every other rule, each on its own flag: no finding but the frame's holds the script.
       const others = [...new Set(plain.findings.map((f) => f.rule))].filter(
         (id) => id !== "FRAME-READ-STRICT" && RULE_CATALOG.get(id)?.frame === undefined && !neverRules({ frame: true }).has(id),
       );
-      const allow = others.filter((id) => RULE_CATALOG.get(id)?.tier === "X");
+      const allow = approvalsOf(plain.findings, (f) => others.includes(f.rule) && RULE_CATALOG.get(f.rule)?.tier === "X", { inFrame: true });
       for (const [form, comment] of Object.entries(COMMENTS)) {
         for (const ids of form === "none" ? [""] : [rule, [rule, ...others].join(", ")]) {
           const script = comment(base, ids, at);
@@ -260,11 +261,15 @@ test("without a frame the rules keep their tiers: the flags unlock them, and WRI
   }
   for (const script of TABLE["EXEC-REMOTE-MID"].scripts) {
     assert.equal(judge(script, consent).decision, "block");
-    assert.notEqual(judge(script, { ...consent, allow: ["EXEC-REMOTE-MID"] }).decision, "block", script);
+    assert.notEqual(judge(script, { ...consent, allow: approvalsFor(judge(script).findings, "EXEC-REMOTE-MID") }).decision, "block", script);
   }
   for (const script of TABLE["NEVER-TABLEUTILS-DROP"].scripts) {
     const verdict = judge(script);
-    assert.deepEqual([of(verdict, "NEVER-TABLEUTILS-DROP").length, of(verdict, "WRITE-SCHEMA")[0]?.unlock], [0, "--allow WRITE-SCHEMA"], script);
+    assert.deepEqual(
+      [of(verdict, "NEVER-TABLEUTILS-DROP").length, of(verdict, "WRITE-SCHEMA")[0]?.unlock],
+      [0, `--allow ${allowOf(of(verdict, "WRITE-SCHEMA")[0])}`],
+      script,
+    );
   }
   const limit = TABLE["CORR-UM-LIMIT"].scripts[0];
   assert.equal(of(judge(limit, consent), "CORR-UM-LIMIT")[0].action, "warn");

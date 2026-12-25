@@ -632,7 +632,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts; its number only, never a secret, a token or a password |
 | `--no-rollback` | Refused with `--write`, exit 64 before the script is read and before any request: `--write` always records its rollback context (B-024). Without `--write` it changes nothing: a tier-X write the analyzer found without `--write` records none unless `--rollback` is given |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
-| `--allow <rules>` | Comma-separated analyzer rules (X tier) the user approved for this run; on a protected instance, where tier X is refused, only a heavy read the user approved, as `RULE:table` (`PERF-UNBOUNDED-QUERY:incident`, B-273) |
+| `--allow <RULE[:table]>` | One tier-X operation the user approved for this run; repeat the flag for each (B-260). `RULE:table` (`WRITE-CODE:sys_script`) when the finding names its table, `RULE` when it names none. On a protected instance, where tier X is refused, only a heavy read the user approved, as `RULE:table` (`PERF-UNBOUNDED-QUERY:incident`, B-273) |
 | `--force` | Downgrade fixable analyzer blocks to warnings (never syntax errors, `PERF-HUGE-TABLE`, a hidden character (`META-HIDDEN-CHAR`), a line that imitates the attribution trailer (`META-TRAILER-FORGED`), or an unknown table or field that nothing would check: with `--raw`, or a name no table can have). A script with Rhino-only syntax (`ES-RHINO-EXT`), which the analyzer cannot parse, is forced only together with `--write`, and never on a protected instance |
 | `--allow-heavy` | The user accepts a full scan of a huge table (`PERF-HUGE-TABLE` becomes a warning); refused on a protected instance |
 | `--dry-run` | Contact nothing: print target, mode, verdict, `scriptHash`, `inputHash` (none for a script the never list blocks), for a write it would send `approveHash`, and with `--kb` the same `kb` as a run; it exits as the run would for that verdict alone (3 where the run would refuse the script for it; a read on a protected instance without the confirmation, a write without `--approve` and a write on a `--kb` build that is not the current one still exit 0) and goes through the stdout budget and `--out` as a run's document does |
@@ -687,7 +687,13 @@ do not stop the run; they come back in `analysis`.
 
 - Writes (`insert`, `update`, `deleteRecord`, `setWorkflow(false)`, …) need
   `--write --reason "<why>"`; dangerous operations (outbound calls, system properties, …) need
-  `--allow RULE` as well, except the never list's rules below, which no flag unlocks. A protected
+  one `--allow` for each operation as well, except the never list's rules below, which no flag
+  unlocks. A finding that names its table takes `--allow RULE:table` alone, so a script that writes two
+  tables needs two (B-260). The bare `--allow RULE` unlocks only the rule's findings without a table;
+  where the rule usually knows its table, the run then carries a warning, and a bare rule that met only
+  findings with a table is a `META-UNUSED-ALLOW` warning that names the forms to use. A list
+  (`RULE,RULE`), a space, another letter case, an empty or unknown value and the same approval given
+  twice exit 64. A protected
   instance is read-only: `--write` and every W or X finding are refused there whatever the flags
   (exit 3, `failure: "protected"`, `needsUserConfirmation: false`; a never-list finding is
   `failure: "blocked"` there too, as on every profile), before the protected confirmation is
@@ -821,7 +827,7 @@ do not stop the run; they come back in `analysis`.
 - Table drops (B-035): `TableUtils.drop()`, `dropAndClean()` and `dropTableAndExtensions()`, and
   any other `TableUtils` method whose name starts with `drop`, are `WRITE-SCHEMA` (tier X): they
   permanently delete the table and its data, and no rollback context covers DDL. They need
-  `--allow WRITE-SCHEMA`, and a protected instance refuses them whatever the flags, a dry run with
+  `--allow WRITE-SCHEMA:<table>` (the bare rule for a table the analyzer does not know), and a protected instance refuses them whatever the flags, a dry run with
   `--allow-protected` included, in the forms the analyzer sees (SECURITY.md, Analyzer limits).
   Used as a tag (FIX-070), or run through `.call`, `.apply`, `.bind` or `Reflect.apply`, also from
   a variable it is kept in (FIX-106), a drop is judged as its call; kept where the analyzer does

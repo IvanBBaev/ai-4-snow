@@ -12,7 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { PROFILES, TICKET, cli, othersOf, refusedTwice } from "../support/never-cli.mjs";
+import { PROFILES, TICKET, allowFlags, cli, othersOf, refusedTwice } from "../support/never-cli.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 /** `--file <name>=<path>` of a text file that holds `text`. */
@@ -69,7 +69,7 @@ test("FIX-154: each form is refused on every profile with every consent flag and
   for (const [form, [rule, write, param]] of Object.entries(FORMS)) {
     const file = param ? paramFile(...param) : [];
     const others = othersOf(write);
-    const allow = others.length ? ["--allow", others.join(",")] : [];
+    const allow = allowFlags(write);
     const comment = `// ai4snow-disable-file ${[rule, ...others].join(", ")} -- the user approved it\n`;
     for (const [name, profile] of Object.entries(PROFILES)) {
       const flags = profile.protected ? [...TICKET, "--write", "--force", ...allow] : ["--write", "--reason", "x", "--force", "--allow-heavy", ...allow];
@@ -112,8 +112,7 @@ test("FIX-154: ordinary records of the shared tables, a drop of the customer's o
     ],
   };
   for (const [what, [script, param]] of Object.entries(sent)) {
-    const others = othersOf(script);
-    const flags = ["--write", "--reason", "x", ...(others.length ? ["--allow", others.join(",")] : [])];
+    const flags = ["--write", "--reason", "x", ...allowFlags(script)];
     const out = await cli(["run", ...flags, ...(param ? paramFile(...param) : [])], script, PROFILES.unprotected, { approve: true });
     assert.deepEqual([out.exit, out.json.ok], [0, true], `${what}: ${out.stdout}`);
     assert.ok(out.instance.calls.length > 0, `${what}: sent`);

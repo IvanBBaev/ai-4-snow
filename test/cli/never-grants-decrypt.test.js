@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { judgeScript } from "../../build/analyzer/verdict.js";
-import { PROFILES, cli, othersOf, refusedEverywhere } from "../support/never-cli.mjs";
+import { PROFILES, allowFlags, cli, othersOf, refusedEverywhere } from "../support/never-cli.mjs";
 
 refusedEverywhere({
   impersonation: [
@@ -62,7 +62,8 @@ test("a revoke, a user without roles, an encryption call and a certificate's del
     const blocked = await cli(["run", "--write", "--reason", "x"], script);
     assert.ok(!(blocked.json.analysis?.findings ?? []).some((f) => f.never), what);
     if (rules.length > 0) assert.deepEqual([blocked.exit, blocked.instance.calls], [3, []], what);
-    const allow = rules.length ? ["--allow", rules.join(",")] : [];
+    const allow = allowFlags(script);
+    assert.equal(allow.length > 0, rules.length > 0, what);
     const sent = await cli(["run", "--write", "--reason", "x", ...allow], script, PROFILES.unprotected, { approve: true });
     assert.equal(sent.exit, 0, `${what}: ${sent.stdout}`);
     assert.ok(sent.instance.calls.length > 0, what);

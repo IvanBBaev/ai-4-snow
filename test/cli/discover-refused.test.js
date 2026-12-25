@@ -306,6 +306,7 @@ test("FIX-319: an --all-domains discover refused by another kind continues from 
   it.refuseAt("script_includes p1", refusalOf("policy"));
   const out = await it.cli("discover", ...flags);
   assert.deepEqual([out.exit, out.json.precondition?.kind, out.json.resumable], [3, "policy", true], out.stdout);
+  assert.equal(out.json.hint, 'ai-4-snow discover -i dev --resume --all-domains --reason "<why>"', "FIX-297: never the reason that was given");
   it.refuseAt(undefined);
   const resumed = await it.cli("discover", "--resume", ...flags);
   assert.equal(resumed.exit, 0, resumed.stdout);

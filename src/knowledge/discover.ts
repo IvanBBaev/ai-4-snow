@@ -26,6 +26,8 @@
 // So does a script that is not answered as a script (FIX-323): a CSRF rejection, a sign-in page, an HTTP
 // error. Its rows stay staged, and the checkpoint keeps the page of an HTTP error: an optional dataset
 // that meets one there again on --resume is skipped.
+// A --resume in other domains than the staged rows were read in stops before anything is sent (FIX-297), as does one in the
+// session's domains that would start over and replace a build of every domain: only a plain discover does that.
 
 import path from "node:path";
 import type { InstanceProfile } from "../config.js";
@@ -59,6 +61,7 @@ import {
   skippedWarning,
   type DatasetSpec,
   type DomainReading,
+  type DomainScope,
   type InstanceInfo,
   type PageTarget,
 } from "./extract.js";
@@ -83,18 +86,23 @@ import { dropOlderNames, readConfirmed, withConfirmed } from "./lineage.js";
 import { carryPages } from "./pages/cache.js";
 import { pageContext } from "./pages/core.js";
 import {
+  ALL_DOMAINS_FLAGS,
   discardStaging,
   hasCheckpoint,
   maskingReason,
   purgeStaleStaging,
+  discoverCommand,
+  ownResume,
+  resumeCommand,
   Staging,
   stagedByAnother,
   stagedMasking,
-  stagedMode,
+  stagedScope,
   type ResumePoint,
 } from "./staging.js";
 import {
   currentBuild,
+  domainScopeOf,
   heldFor,
   holderNoun,
   knowledgeDir,
@@ -159,6 +167,8 @@ export type DiscoverResult =
       refusedAt?: number;
       /** Only with a precondition or a POST hook's refusal (FIX-080): "unknown" once a script of the session was sent. */
       ran?: Ran;
+      /** A script of the discover was sent, so its journal line without a `ran` says "unknown" (FIX-297). Not printed. */
+      sent?: true;
       cause?: NetworkCause;
       /** busy: when the command holding the instance's knowledge lock took it: a discover, a purge or a change of the data class, as the message names it (FIX-054, FIX-282). */
       startedAt?: string;
@@ -167,6 +177,10 @@ export type DiscoverResult =
       warnings?: string[];
     } & FailureDetail);
 
+/** The hint after a session that ended while rows are staged (FIX-297), before the command that continues them. */
+const SESSION_ENDED = "The session ended early; this command starts a new session and continues from the last stored page";
+/** Between a failure's own hint and that command (FIX-297). */
+const THEN_RESUME = "Once that is settled, this command continues from the last stored page";
 const DISCOVER_TIMEOUT_MS = 30 * 60_000;
 /** Each script a discover posts, its pages included, has its own deadline (B-233, OD-23 Q6): the session aborts past it, with one cancel. */
 const DISCOVER_PAGE_TIMEOUT_MS = 120_000;
@@ -236,15 +250,24 @@ export async function discover(profile: InstanceProfile, options: DiscoverOption
     return busy(profile.name, error.holder);
   }
   const warnings = lock.tookOver ? [`took over a stale lock of ${holderNoun(heldFor(lock.tookOver))}${takenOverText(lock.tookOver)}`] : [];
+  const scripts: Scripts = { sent: false };
+  const ended = (result: Extract<DiscoverResult, { ok: false }>): DiscoverResult => (scripts.sent ? { ...result, sent: true } : result);
   try {
-    const result = await discoverLocked(profile, options, lock);
-    return warnings.length ? { ...result, warnings: [...warnings, ...(result.warnings ?? [])] } : result;
+    const result = await discoverLocked(profile, options, lock, scripts);
+    const told = result.ok ? result : ended(result);
+    return warnings.length ? { ...told, warnings: [...warnings, ...(told.warnings ?? [])] } : told;
   } catch (error) {
     if (!(error instanceof LockLostError)) throw error;
-    return lostLock(profile.name, error, warnings, knowledgeDir(profile.name, home));
+    const resume = ownResume(profile.name, knowledgeDir(profile.name, home), (options.domains ?? SESSION_DOMAINS).scope);
+    return ended(lostLock(profile.name, error, warnings, resume));
   } finally {
     lock.release();
   }
+}
+
+/** Whether a discover sent a script (FIX-297). */
+interface Scripts {
+  sent: boolean;
 }
 
 /** How long a discover waits for a purge or a class change to release the instance lock (FIX-054); another discover's lock is busy at once. */
@@ -271,26 +294,26 @@ function busy(name: string, holder: LockInfo): DiscoverResult {
 /**
  * A discover whose instance lock expired or was taken over: it stopped before its next write, so
  * nothing of it was published, and the staged pages are left to whoever holds the lock now. The
- * resume it offers follows the rows staged under `knowledge` (B-329), as failed() does. A purge or
+ * `resume` it offers follows the staged rows (B-329, FIX-297), as failed() does, and is none where those are of other domains. A purge or
  * a change of the data class that took the lock over is named as such (FIX-054): neither runs a
  * discover, so this one is run again; a raise of the class removes the staged pages with the builds,
  * so after a change of the class no resume is offered.
  */
-function lostLock(name: string, error: LockLostError, warnings: string[], knowledge: string): DiscoverResult {
+function lostLock(name: string, error: LockLostError, warnings: string[], resume: string | undefined): Extract<DiscoverResult, { ok: false }> {
   const { holder } = error;
   const { startedAt, pid } = namedHolder(holder);
   const known = [...(pid ? [`process ${pid}`] : []), ...(startedAt ? [`started ${startedAt}`] : [])].join(", ");
-  const resume = `ai-4-snow discover -i ${name} --resume${stagedMode(knowledge) === "incremental" ? " --incremental" : ""}`;
   const purpose = holder ? heldFor(holder) : undefined;
+  const again = resume === undefined ? "" : `; --resume continues from the last stored page: ${resume}`;
   const tookIt = (doing: string): string =>
     `another ai-4-snow command${known ? ` (${known})` : ""} took the knowledge lock of "${name}" over ${doing} after this discover held it past its TTL (the process was paused or stalled); this one stopped before its next write and published nothing`;
   const message =
     purpose === undefined
-      ? `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again; --resume continues from the last stored page: ${resume}`
+      ? `this discover held the instance lock of "${name}" past its TTL (the process was paused or stalled), so it stopped before its next write and published nothing. Run it again${again}`
       : purpose === "discover"
         ? `another discover of "${name}"${known ? ` (${known})` : ""} took the instance lock over after this discover held it past its TTL; this one stopped before its next write and published nothing. Wait for that discover to finish, then check: ai-4-snow kb status -i ${name}`
         : purpose === "purge"
-          ? `${tookIt(OTHER_HOLDS.purge.tookIt)}. Run it again in a moment; --resume continues from the last stored page: ${resume}`
+          ? `${tookIt(OTHER_HOLDS.purge.tookIt)}. Run it again in a moment${again}`
           : `${tookIt(OTHER_HOLDS.class.tookIt)}, and the pages it staged may be gone with the change. Run the discover again in a moment.`;
   return { ok: false, failure: "busy", message, ...(startedAt ? { startedAt } : {}), ...(warnings.length ? { warnings } : {}) };
 }
@@ -344,7 +367,28 @@ function hooksWith(early: (post: PostInfo) => void, given: PostHooks = {}): Post
   };
 }
 
-async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions, lock: Lock): Promise<DiscoverResult> {
+/** Whether `build` holds every domain of a domain-separated instance. */
+const ofEveryDomain = (build: KnowledgeMeta | undefined): boolean => build?.domainSeparated === true && domainScopeOf(build) === "all";
+
+/**
+ * Why a `--resume` that reads the domains `asked` is refused before anything is sent (FIX-297), or undefined. Rows staged in
+ * `staged` domains continue only in those; and where nothing says which they are, a resume in the session's domains that
+ * could start over must not replace `current`, a build of every domain. `left`: whether a checkpoint is there.
+ */
+function otherDomains(asked: DomainScope, staged: DomainScope | undefined, current: KnowledgeMeta | undefined, left: boolean): string | undefined {
+  if (staged === "all" && asked === "session")
+    return `the interrupted discover read every domain, so --resume needs ${ALL_DOMAINS_FLAGS} too; to read the session's domains instead, run discover without --resume`;
+  if (staged === "session" && asked === "all") {
+    const replaced = ofEveryDomain(current) ? ", and replaces the current build, which holds every domain, by one of the session's domains" : "";
+    const other = left ? `. A --resume without --all-domains continues it${replaced}` : "";
+    return `the interrupted discover read the session's domains; to read every domain, run discover --all-domains without --resume${other}`;
+  }
+  if (staged !== undefined || asked === "all" || !ofEveryDomain(current)) return undefined;
+  const why = left ? "the staged rows do not say which domains they were read in" : "no rows are staged";
+  return `${why}, and starting over in the session's domains would replace the current build, which holds every domain. Add ${ALL_DOMAINS_FLAGS} to read every domain; to read the session's domains instead, run discover without --resume`;
+}
+
+async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions, lock: Lock, scripts: Scripts): Promise<DiscoverResult> {
   const { progress = () => undefined, fetchImpl, home, datasets = DATASETS, hooks, signal, retryAuth, now, resume, incremental } = options;
   const reading = options.domains ?? SESSION_DOMAINS;
   // Every script of a discover that reads every domain says so in its trailer (domains=all), whoever calls it.
@@ -381,6 +425,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       message: `cannot resume: ${maskingReason(staged)}. Nothing was sent and the staged rows are kept: update ai-4-snow to resume them, or run discover without --resume to start over`,
     };
   }
+  const stagedDomains = stagedScope(root);
   const stale = purgeStaleStaging(root);
   const purged = purgeOtherMasking(profile.name, home);
   if (purged.length) progress(`deleted ${purged.length} build(s) masked by an older version`);
@@ -389,6 +434,20 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   const stored = previous ? readMeta(profile.name, home, previous) : undefined;
   // With what the last unchanged discover recorded: the plan counts from its full read and its watermarks (B-330).
   const previousMeta = previous && stored ? withConfirmed(stored, readConfirmed(root, previous.id)) : undefined;
+  // FIX-297: before the sign-in, as such a resume would only start over, at the cost of the staged rows or of the current build.
+  const mismatch = resume ? otherDomains(reading.scope, stagedDomains, previousMeta, hasCheckpoint(root)) : undefined;
+  if (mismatch !== undefined) {
+    const kept = hasCheckpoint(root);
+    // Rows of the session's domains are not offered to who asked for every domain: a resume of them can replace such a build.
+    const offered = kept && stagedDomains !== "session";
+    return {
+      ok: false,
+      failure: "extract",
+      message: `cannot resume: ${mismatch}. Nothing was sent${kept ? " and the staged rows are kept" : stale ? `; ${stale}, and they were deleted` : ""}`,
+      ...(offered ? { resumable: true } : {}),
+      hint: offered ? resumeCommand(profile.name, root, "all") : discoverCommand(profile.name, "all", incremental),
+    };
+  }
   const notes: string[] = stale && resume ? [`cannot resume: ${stale}, and they were deleted; starting from the first page`] : [];
   try {
     dropOlderNames(root, MASK_VERSION, () => lock.renew());
@@ -397,7 +456,15 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   }
   const resuming = Boolean(resume) && !stale;
   const open = options.session ?? (<T>(work: (executor: ScriptExecutor) => Promise<T>) => withExecutor(profile, session, work));
-  const outcome = await open(async (executor) => {
+  const outcome = await open(async (signedIn) => {
+    const executor: ScriptExecutor = {
+      formFields: signedIn.formFields,
+      exec: async (script, execOptions) => {
+        const run = await signedIn.exec(script, execOptions);
+        scripts.sent = true;
+        return run;
+      },
+    };
     try {
       const info = await instanceInfo(executor, attribution);
       // FIX-005: at once, so it holds however this discover ends, and a probe made meanwhile keeps its record.
@@ -433,7 +500,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       }
       let read = plan ? incrementalSpecs(specs, plan) : specs;
       lock.renew();
-      const opened = Staging.open(root, { host, info, datasets: read, resume: resuming, ...(plan ? { base: plan.base.id } : {}) });
+      const opened = Staging.open(root, { host, info, datasets: read, resume: resuming, domains: reading.scope, ...(plan ? { base: plan.base.id } : {}) });
       if (opened.notice) notes.push(opened.notice);
       if (opened.resumed) progress(`resuming at ${opened.resumed.dataset} page ${opened.resumed.page}`);
       let staging = opened.staging;
@@ -450,7 +517,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
           resumedAt = undefined;
           read = specs;
           lock.renew();
-          staging = Staging.open(root, { host, info, datasets: read }).staging;
+          staging = Staging.open(root, { host, info, datasets: read, domains: reading.scope }).staging;
           warnings = await extractInto(executor, fencedPages(staging, lock), attribution, progress, read, { host });
         } else {
           // B-329: a dataset whose merged rows diverge from the instance's is read again in full, in this discover; no other is.
@@ -500,15 +567,20 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
   notes.push(...(outcome.warnings ?? []));
   const withNotes = (result: DiscoverResult): DiscoverResult => (notes.length ? { ...result, warnings: [...notes, ...(result.warnings ?? [])] } : result);
   const failed = (result: Extract<DiscoverResult, { ok: false }>): DiscoverResult => {
-    if (!hasCheckpoint(root)) return withNotes(result);
+    // Rows of other domains are an earlier discover's: this one ends as where nothing is staged.
+    const resume = hasCheckpoint(root) ? ownResume(profile.name, root, reading.scope) : undefined;
+    if (resume === undefined) return withNotes(result);
     return withNotes({
       ...result,
       resumable: true,
-      // B-329: as the rows were staged: rows of a full read, also one that --incremental began, resume without it.
-      ...(result.hint ? {} : { hint: `ai-4-snow discover -i ${profile.name} --resume${stagedMode(root) === "incremental" ? " --incremental" : ""}` }),
+      // FIX-297: the failure's own hint first. That of an ended session says to run the same command again, which would drop
+      // the staged rows here, so the command takes its place.
+      hint: !result.hint ? resume : result.reason === "session_expired" ? `${SESSION_ENDED}: ${resume}` : `${result.hint}. ${THEN_RESUME}: ${resume}`,
     });
   };
-  if (!outcome.ok)
+  if (!outcome.ok) {
+    // A script handed over that no answer came to; one that was answered counted already.
+    if (outcome.ran !== "no") scripts.sent = true;
     return failed({
       ok: false,
       failure: outcome.failure,
@@ -518,6 +590,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
       ...(outcome.precondition ? { precondition: outcome.precondition } : {}),
       ...(outcome.precondition || (HOOK_FAILURES as readonly string[]).includes(outcome.failure) ? { ran: outcome.ran } : {}),
     });
+  }
   if ("lost" in outcome.value) throw outcome.value.lost;
   if ("refused" in outcome.value) {
     const { refusedAt } = outcome.value;
@@ -542,7 +615,7 @@ async function discoverLocked(profile: InstanceProfile, options: DiscoverOptions
     return withNotes({
       ok: false,
       failure: "extract",
-      message: `cannot resume: the instance behind profile "${profile.name}" no longer matches the one the interrupted discover read (clone or reset suspected). Its staged rows ${deleted ? "were deleted" : "could not all be deleted"} and nothing was published. The user should re-check the profile's credentials and data class (it may now hold another instance's data), then run a full discover: ai-4-snow discover -i ${profile.name}`,
+      message: `cannot resume: the instance behind profile "${profile.name}" no longer matches the one the interrupted discover read (clone or reset suspected). Its staged rows ${deleted ? "were deleted" : "could not all be deleted"} and nothing was published. The user should re-check the profile's credentials and data class (it may now hold another instance's data), then run a full discover: ${discoverCommand(profile.name, reading.scope)}`,
     });
   }
   const { info, staging, read, plan, refresh, resumedAt, warnings } = outcome.value;

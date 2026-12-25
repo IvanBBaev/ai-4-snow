@@ -23,7 +23,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { retryFs } from "../lock.js";
 import { MASK_VERSION } from "../mask/index.js";
-import { sysIdAfter, type DatasetSpec, type DatasetState, type InstanceInfo, type PageTarget, type SysIdOrder } from "./extract.js";
+import { sysIdAfter, type DatasetSpec, type DatasetState, type DomainScope, type InstanceInfo, type PageTarget, type SysIdOrder } from "./extract.js";
 import { openRegular, readRegular } from "./regular.js";
 import type { Watermark } from "./store.js";
 
@@ -135,6 +135,8 @@ interface Checkpoint {
   instanceId?: string;
   build: string;
   specs: string;
+  /** The domains the discover was asked to read (FIX-297), as resumeCommand names them; absent before it. */
+  domains?: DomainScope;
   /** The masking version the staged rows were masked with (B-250); absent before it. */
   masking?: number;
   /** The build an incremental refresh merges into; absent for a full discover. */
@@ -159,6 +161,8 @@ export interface OpenStagingOptions {
   resume?: boolean;
   /** Incremental refresh: the build the changed rows are merged into (B-802). */
   base?: string;
+  /** The domains the discover reads (B-340), recorded for --resume (FIX-297). */
+  domains?: DomainScope;
   now?: () => Date;
 }
 
@@ -184,6 +188,40 @@ export function hasCheckpoint(root: string): boolean {
 export function stagedMode(root: string): "full" | "incremental" | undefined {
   const found = readCheckpoint(stagingDir(root));
   return found ? (found.base ? "incremental" : "full") : undefined;
+}
+
+/** The domains that the discover which staged the rows under `root` was asked to read (FIX-297); undefined without a readable checkpoint that says so. */
+export function stagedScope(root: string): DomainScope | undefined {
+  const domains = readCheckpoint(stagingDir(root))?.domains;
+  return domains === "session" || domains === "all" ? domains : undefined;
+}
+
+/** What `--all-domains` needs beside it: the reason is the person's to give each time, so no text shows an earlier one (FIX-297). */
+export const ALL_DOMAINS_FLAGS = '--all-domains --reason "<why>"';
+
+/**
+ * The command that continues the rows staged under `root`, with the flags they were staged with: `--incremental` for an
+ * incremental refresh's (B-329), `--all-domains` for a read of every domain (FIX-297). `asked`: the domains to name
+ * where the checkpoint does not say.
+ */
+export function resumeCommand(instance: string, root: string, asked: DomainScope = "session"): string {
+  const incremental = stagedMode(root) === "incremental" ? " --incremental" : "";
+  const domains = (stagedScope(root) ?? asked) === "all" ? ` ${ALL_DOMAINS_FLAGS}` : "";
+  return `ai-4-snow discover -i ${instance} --resume${incremental}${domains}`;
+}
+
+/** The command of a new discover in the domains `asked`, which starts over. */
+export function discoverCommand(instance: string, asked: DomainScope, incremental = false): string {
+  return `ai-4-snow discover -i ${instance}${incremental ? " --incremental" : ""}${asked === "all" ? ` ${ALL_DOMAINS_FLAGS}` : ""}`;
+}
+
+/**
+ * The resumeCommand that a discover asked to read the domains `asked` offers when it ends; undefined where the rows were staged
+ * in other domains, by an earlier discover: continuing those is not what was asked, and in the session's domains it would
+ * replace a build of every domain (FIX-297).
+ */
+export function ownResume(instance: string, root: string, asked: DomainScope): string | undefined {
+  return (stagedScope(root) ?? asked) === asked ? resumeCommand(instance, root, asked) : undefined;
 }
 
 function readCheckpoint(dir: string): Checkpoint | undefined {
@@ -344,6 +382,7 @@ export class Staging implements PageTarget {
       instanceId: options.info.instanceId,
       build: options.info.build,
       specs,
+      ...(options.domains ? { domains: options.domains } : {}),
       masking: MASK_VERSION,
       ...(options.base ? { base: options.base } : {}),
       missingMarked: true,

@@ -1240,12 +1240,15 @@ test("FIX-282: class --lower over a dead discover's knowledge lock warns first, 
   await runOn(env, "dev", { instanceName: "dev1", instanceId: "a".repeat(32), production: "true" });
   const startedAt = staleLock(env);
   const staging = stagedPages(env, "20260101T000000Z-abcdef");
+  // FIX-297: of a read of every domain.
+  const checkpoint = path.join(staging, CHECKPOINT_FILE);
+  writeFileSync(checkpoint, JSON.stringify({ ...JSON.parse(readFileSync(checkpoint, "utf8")), domains: "all" }));
   const lowered = await lower(env, ["--data-class", "internal"]);
   assert.equal(lowered.exit, 0, lowered.stdout);
   assert.equal(lowered.json.warnings.length, 2, lowered.stdout);
   assert.equal(
     lowered.json.warnings[0],
-    `${took(`a discover started ${startedAt} (process ${process.pid} on elsewhere)`)}; the pages it staged are kept for ai-4-snow discover -i dev --resume --incremental, which continues them if it can, else says why`,
+    `${took(`a discover started ${startedAt} (process ${process.pid} on elsewhere)`)}; the pages it staged are kept for ai-4-snow discover -i dev --resume --incremental --all-domains --reason "<why>", which continues them if it can, else says why`,
   );
   assert.match(lowered.json.warnings[1], /the instance says it is production, so the class in force stays confidential/);
   assert.ok(existsSync(path.join(staging, CHECKPOINT_FILE)), "a lower sweeps nothing");

@@ -4,16 +4,17 @@
 // --resume meets again at the same page of an optional dataset skips that dataset, with its warning.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRuntime, scriptsPageAnswer } from "../../eval/fake-glide/index.mjs";
 import { loadInstance } from "../../build/config.js";
+import { historyFile } from "../../build/history.js";
 import { discover } from "../../build/knowledge/discover.js";
 import { DATASETS, extract, ExtractError, INSTANCE_SCRIPT, ScriptUnanswered, viewsUnread } from "../../build/knowledge/extract.js";
 import { currentBuild, knowledgeDir, lockFile, MIN_TABLES, RAW_DIR, readMeta, REQUIRED_TABLES } from "../../build/knowledge/store.js";
 import { dataDir, FIXED_NOW, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { metadataSeed } from "../support/edit-corpus.mjs";
-import { fakeFetch, scriptOutput, scriptsBackground } from "../support/fake-fetch.mjs";
+import { fakeFetch, FORM, scriptOutput, scriptsBackground } from "../support/fake-fetch.mjs";
 import { assertSchema } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -35,6 +36,14 @@ const MODES = {
   resume: { flags: [], options: {}, interrupted: true },
   "all-domains": { flags: ["--all-domains", "--reason", "map every tenant"], options: { domains: ALL, domainsReason: "map every tenant" } },
 };
+/** The command that continues a discover that had `flags` (FIX-297): the reason is a placeholder, never the one given. */
+const resumeOf = (flags) =>
+  [
+    "ai-4-snow discover -i dev --resume",
+    ...["--incremental"].filter((f) => flags.includes(f)),
+    ...(flags.includes("--all-domains") ? ['--all-domains --reason "<why>"'] : []),
+  ].join(" ");
+const ENDED = "The session ended early; this command starts a new session and continues from the last stored page";
 /** One required and one optional dataset that every mode reads in full, on three pages of the five rows that setup() gives them. */
 const PAGED = ["business_rules", "flows"];
 const SPECS = DATASETS.map((spec) => (PAGED.includes(spec.file) ? { ...spec, pageSize: 2 } : spec));
@@ -57,6 +66,7 @@ function setup() {
   // A loaded machine must not stop a script: the fake counts wall time.
   const runtime = createRuntime({ seed, timeoutMs: 120_000 });
   let lost = {};
+  let form = { body: FORM };
   const answer = scriptsPageAnswer(runtime);
   const fake = fakeFetch(
     scriptsBackground(
@@ -64,7 +74,7 @@ function setup() {
         const by = lost[scriptOf(call.body.get("script"))];
         return typeof by === "function" ? by(call) : (by ?? answer(call));
       },
-      { "GET cancel_my_transaction.do": { body: "" } },
+      { "GET cancel_my_transaction.do": { body: "" }, "GET sys.scripts.do": () => form },
     ),
   );
   const since = (before) => {
@@ -80,7 +90,11 @@ function setup() {
     checkpoint: path.join(root, "staging", "checkpoint.json"),
     lose: (script, by) => (lost = script ? { [script]: by } : {}),
     loseAll: (by) => (lost = by),
+    /** What the form of Scripts - Background is answered with: a sign-in page is a refused sign-in. */
+    form: (answer) => (form = answer),
     build: () => currentBuild("dev", home)?.id,
+    /** The `outcome` of the journal's last line. */
+    outcome: () => JSON.parse(readFileSync(historyFile("dev", home), "utf8").trim().split("\n").at(-1)).outcome,
     builds: () => (existsSync(path.join(root, "builds")) ? readdirSync(path.join(root, "builds")).sort() : []),
     meta: () => readMeta("dev", home, currentBuild("dev", home)),
     /** The CLI. */
@@ -204,8 +218,7 @@ for (const [mode, { options, interrupted }] of Object.entries(MODES)) {
         assertSchema(out.json, out.exit);
         assertEnded(it, out, out.json, stop, kind, builds, label);
         assert.doesNotMatch(out.stdout + out.stderr, new RegExp(`tok123|JSESSIONID|${SECRET}`), label);
-        if (stop !== "info" && kind !== "auth")
-          assert.equal(out.json.hint, `ai-4-snow discover -i dev --resume${mode === "incremental" ? " --incremental" : ""}`, label);
+        if (stop !== "info") assert.equal(out.json.hint, `${kind === "auth" ? `${ENDED}: ` : ""}${resumeOf(flags)}`, label);
       }
     }
   });
@@ -429,4 +442,283 @@ test("FIX-323: check of a build whose database views were skipped as unread says
   assert.equal((await it.cli("discover")).exit, 0);
   assert.equal(viewsUnread(it.meta()), false);
   assert.doesNotMatch(await finding(it), /database view/);
+});
+
+// FIX-297: the command in `hint` continues the discover that failed, whatever its flags and the failure.
+const REASON = "map every tenant";
+const FROM_SCRATCH = 'ai-4-snow discover -i dev --all-domains --reason "<why>"';
+const ALL_DOMAINS = ["--all-domains", "--reason", REASON];
+const refusal = scriptOutput((m) => [`${m.precondition}{"kind":"policy","detail":{"message":"Not now."}}`, `${m.meta}{"capture":{}}`]);
+const cutLine = () => {
+  throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) });
+};
+const ENDINGS = [
+  ["precondition", refusal, "no"],
+  ["csrf", CSRF, "unknown"],
+  ["auth", SIGN_IN, "unknown"],
+  ["unknown", HTTP_500, "unknown"],
+  ["unknown", cutLine, "unknown"],
+];
+
+/** The arguments of the command at the end of a hint, with `reason` filled in. */
+function commandIn(hint, reason = "still every tenant") {
+  const command = /ai-4-snow (discover -i dev --.*)$/.exec(hint)?.[1];
+  assert.ok(command, `no command in: ${hint}`);
+  return command.split(/ (?=(?:[^"]*"[^"]*")*[^"]*$)/).map((arg) => (arg === '"<why>"' ? reason : arg));
+}
+
+/** The CLI with exactly these arguments. */
+const run = (it, args) => it.cli(...args.filter((arg, at) => arg !== "-i" && args[at - 1] !== "-i"));
+
+for (const flags of [[], ["--incremental"], ALL_DOMAINS, ["--incremental", ...ALL_DOMAINS]]) {
+  test(`FIX-297: discover ${flags.join(" ") || "plain"}: after each failure the hinted command continues at the failed page, and the build keeps its domains`, async () => {
+    const it = setup();
+    const scope = flags.includes("--all-domains") ? "all" : "session";
+    assert.equal((await it.cli("discover", ...flags.filter((flag) => flag !== "--incremental"))).exit, 0);
+    const stop = "script_includes p1";
+    let n = 0;
+    for (const [kind, answer, ran] of ENDINGS) {
+      const label = `${flags} ${kind}`;
+      // A change, so that the resumed discover publishes.
+      it.runtime.db.importRow("sys_choice", { ...it.runtime.rows("sys_choice")[0], label: `Renamed ${++n}`, sys_updated_on: `2026-01-02 03:0${n}:00` });
+      it.lose(stop, answer);
+      const out = await it.cli("discover", ...flags);
+      assert.deepEqual([out.json.failure, out.json.resumable, out.scripts.at(-1)], [kind, true, stop], `${label}: ${out.stdout}`);
+      assertSchema(out.json, out.exit);
+      assert.equal(out.json.hint, `${kind === "auth" ? `${ENDED}: ` : ""}${resumeOf(flags)}`, label);
+      assert.ok(!(out.stdout + out.stderr).includes(REASON), `${label}: the reason given is not shown`);
+      assert.deepEqual(it.outcome(), { ok: false, failure: kind, ran }, label);
+      it.lose();
+      // The resume's own sign-in is refused: its hint first, then the same command.
+      it.form(SIGN_IN);
+      const refused = await run(it, commandIn(out.json.hint));
+      assert.deepEqual([refused.json.reason, refused.json.resumable, refused.scripts], ["credentials", true, []], `${label}: ${refused.stdout}`);
+      assert.match(
+        refused.json.hint,
+        /^Check SN_USER and SN_PASSWORD .*lock the account\. Once that is settled, this command continues from the last stored page: /,
+        label,
+      );
+      assert.deepEqual(it.outcome(), { ok: false, failure: "auth", ran: "no" }, `${label}: no script was sent`);
+      it.form({ body: FORM });
+      const resumed = await run(it, [...commandIn(refused.json.hint), "--retry-auth"]);
+      assert.equal(resumed.exit, 0, `${label}: ${resumed.stdout}`);
+      assert.deepEqual(resumed.scripts.slice(0, 2), ["info", stop], `${label}: from the failed page`);
+      assert.deepEqual([resumed.json.published, resumed.json.domainScope, it.meta().domainScope], [true, scope, scope], label);
+      assert.deepEqual(it.outcome(), { ok: true, ran: "yes" }, label);
+    }
+  });
+}
+
+test("FIX-297: a --resume in other domains than the staged rows sends nothing, keeps them and the build, and names the flags", async () => {
+  for (const [flags, wrong, words] of [
+    [ALL_DOMAINS, [], /read every domain, so --resume needs --all-domains --reason "<why>" too;/],
+    [ALL_DOMAINS, ["--incremental"], /read every domain, so --resume needs/],
+    [
+      [],
+      ALL_DOMAINS,
+      /read the session's domains; to read every domain, .* A --resume without --all-domains continues it, and replaces the current build, which/,
+    ],
+  ]) {
+    const it = setup();
+    assert.equal((await it.cli("discover", ...ALL_DOMAINS)).exit, 0);
+    const build = it.build();
+    it.lose("script_includes p1", CSRF);
+    assert.equal((await it.cli("discover", ...flags)).json.resumable, true);
+    it.lose();
+    const checkpoint = readFileSync(it.checkpoint, "utf8");
+    const out = await it.cli("discover", "--resume", ...wrong);
+    const all = flags.includes("--all-domains");
+    assert.deepEqual([out.exit, out.json.failure, out.json.resumable, out.requests], [2, "extract", all ? true : undefined, []], out.stdout);
+    assertSchema(out.json, out.exit);
+    assert.match(out.json.message, words);
+    assert.match(out.json.message, / Nothing was sent and the staged rows are kept$/);
+    assert.ok(!(out.stdout + out.stderr).includes(REASON));
+    assert.deepEqual([it.build(), readFileSync(it.checkpoint, "utf8")], [build, checkpoint]);
+    assert.deepEqual(it.outcome(), { ok: false, failure: "extract", ran: "no" });
+    // Who asked for every domain is not sent to a resume in fewer: the hint reads them all from the first page.
+    assert.equal(out.json.hint, all ? resumeOf(flags) : FROM_SCRATCH);
+    const followed = await run(it, commandIn(out.json.hint));
+    assert.deepEqual([followed.exit, followed.scripts[1] === "script_includes p1", it.meta().domainScope], [0, all, "all"], followed.stdout);
+  }
+});
+
+test("FIX-297: a discover that ends before its first page offers no resume of rows that an earlier one staged in other domains", async () => {
+  for (const [earlier, flags] of [
+    [[], ALL_DOMAINS],
+    [["--incremental"], ["--incremental", ...ALL_DOMAINS]],
+    [ALL_DOMAINS, []],
+  ]) {
+    const it = setup();
+    assert.equal((await it.cli("discover", ...ALL_DOMAINS)).exit, 0);
+    it.lose("script_includes p1", CSRF);
+    const first = await it.cli("discover", ...earlier);
+    assert.equal(first.json.resumable, true, first.stdout);
+    const [build, checkpoint] = [it.build(), readFileSync(it.checkpoint, "utf8")];
+    const assertNoResume = (out, kind, label) => {
+      assert.deepEqual([out.json.failure, out.json.resumable], [kind, undefined], `${label}: ${out.stdout}`);
+      assertSchema(out.json, out.exit);
+      assert.ok(!`${out.json.message} ${out.json.hint}`.includes("--resume"), `${label}: ${out.stdout}`);
+      assert.deepEqual([it.build(), readFileSync(it.checkpoint, "utf8")], [build, checkpoint], label);
+    };
+    it.lose();
+    it.form(SIGN_IN);
+    assertNoResume(await it.cli("discover", ...flags), "auth", `${flags} sign-in`);
+    it.form({ body: FORM });
+    for (const [kind, answer] of ENDINGS) {
+      it.lose("info", answer);
+      assertNoResume(await it.cli("discover", ...flags, "--retry-auth"), kind, `${flags} info ${kind}`);
+    }
+    it.lose("info", (call) => {
+      rmSync(lockFile("dev", it.home), { recursive: true });
+      return scriptsPageAnswer(it.runtime)(call);
+    });
+    const lost = await it.cli("discover", ...flags);
+    assertNoResume(lost, "busy", `${flags} lost lock`);
+    assert.match(lost.json.message, / Run it again\.?$/);
+    // The rows' own command still continues them. The lost lock's claim names this process, which lives on: it goes first.
+    for (const name of readdirSync(it.root).filter((entry) => entry.startsWith("lock"))) rmSync(path.join(it.root, name), { recursive: true });
+    it.lose();
+    const resumed = await run(it, commandIn(first.json.hint));
+    assert.deepEqual([resumed.exit, resumed.scripts[1]], [0, "script_includes p1"], resumed.stdout);
+  }
+});
+
+test("FIX-297: a stopped --resume --all-domains over rows of the session's domains names what is so: --incremental, a build it would replace, rows that are left", async () => {
+  const it = setup();
+  assert.equal((await it.cli("discover")).exit, 0);
+  it.lose("script_includes p1", CSRF);
+  assert.equal((await it.cli("discover", "--incremental")).json.resumable, true);
+  it.lose();
+  const kept = await it.cli("discover", "--resume", "--incremental", ...ALL_DOMAINS);
+  assert.equal(kept.json.hint, FROM_SCRATCH.replace("-i dev", "-i dev --incremental"));
+  assert.match(kept.json.message, /without --resume\. A --resume without --all-domains continues it\. Nothing was sent and the staged rows are kept$/);
+  rewrite(it, (found) => (found.masking = 1));
+  const gone = await it.cli("discover", "--resume", ...ALL_DOMAINS);
+  assert.deepEqual([gone.exit, gone.requests, gone.json.hint, existsSync(it.checkpoint)], [2, [], FROM_SCRATCH, false], gone.stdout);
+  assert.match(
+    gone.json.message,
+    /run discover --all-domains without --resume\. Nothing was sent; the staged rows were masked by an older .*, and they were deleted$/,
+  );
+});
+
+test("FIX-297: after a clone the advice of a resume that read every domain is to read every domain again", async () => {
+  const it = setup();
+  it.lose("script_includes p1", CSRF);
+  assert.equal((await it.cli("discover", ...ALL_DOMAINS)).json.resumable, true);
+  it.lose();
+  rewrite(it, (found) => (found.instanceId = "e".repeat(32)));
+  const out = await it.cli("discover", "--resume", ...ALL_DOMAINS);
+  assert.match(out.json.message, /clone or reset suspected/);
+  assert.ok(out.json.message.endsWith(`run a full discover: ${FROM_SCRATCH}`), out.json.message);
+});
+
+test("FIX-297: a --resume with nothing staged starts over where the instance has no domain separation, whatever its build was asked to read", async () => {
+  const it = setup();
+  assert.equal((await it.cli("discover", ...ALL_DOMAINS)).exit, 0);
+  const file = path.join(it.root, "builds", it.build(), "meta.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), domainSeparated: false }));
+  const out = await it.cli("discover", "--resume");
+  assert.equal(out.exit, 0, out.stdout);
+  assert.ok(out.json.warnings.some((warning) => warning.startsWith("cannot resume: nothing to resume")));
+});
+
+/** Edits the checkpoint, as another version would have written it. */
+const rewrite = (it, change) => {
+  const found = JSON.parse(readFileSync(it.checkpoint, "utf8"));
+  change(found);
+  writeFileSync(it.checkpoint, JSON.stringify(found));
+};
+
+test("FIX-297: a --resume that cannot tell the domains of what it continues never replaces a build of every domain", async () => {
+  const it = setup();
+  assert.equal((await it.cli("discover", ...ALL_DOMAINS)).exit, 0);
+  const build = it.build();
+  const stopped = async (words, hint, kept) => {
+    const out = await it.cli("discover", "--resume");
+    assert.deepEqual(
+      [out.exit, out.json.failure, out.json.resumable, out.requests, it.build()],
+      [2, "extract", kept ? true : undefined, [], build],
+      out.stdout,
+    );
+    assertSchema(out.json, out.exit);
+    assert.match(out.json.message, words);
+    assert.equal(out.json.hint, hint);
+  };
+  await stopped(/^cannot resume: no rows are staged, and starting over in the session's domains would replace the current build/, FROM_SCRATCH, false);
+  it.lose("script_includes p1", CSRF);
+  assert.equal((await it.cli("discover", ...ALL_DOMAINS)).json.resumable, true);
+  // A checkpoint of before FIX-297, and one with something else there.
+  for (const change of [(found) => delete found.domains, (found) => (found.domains = "other")]) {
+    rewrite(it, change);
+    await stopped(/the staged rows do not say which domains they were read in/, resumeOf(ALL_DOMAINS), true);
+  }
+  // The flags continue it, and its own hint names them though the checkpoint still does not.
+  const again = await it.cli("discover", "--resume", ...ALL_DOMAINS);
+  assert.deepEqual([again.scripts, again.json.hint], [["info", "script_includes p1"], resumeOf(ALL_DOMAINS)], again.stdout);
+  // Rows of an older masking go all the same, and the message says so.
+  rewrite(it, (found) => ((found.domains = "all"), (found.masking = 1)));
+  await stopped(
+    /read every domain, so --resume needs .*Nothing was sent; the staged rows were masked by an older version .*, and they were deleted$/,
+    FROM_SCRATCH,
+    false,
+  );
+  assert.equal(existsSync(it.checkpoint), false);
+  it.lose();
+  // Without --resume the session's domains are what was asked for.
+  const plain = await it.cli("discover");
+  assert.deepEqual([plain.exit, plain.json.domainScope], [0, "session"], plain.stdout);
+  // Over a build of the session's domains, with nothing staged, --resume starts over as before.
+  const over = await it.cli("discover", "--resume");
+  assert.equal(over.exit, 0, over.stdout);
+  assert.ok(over.json.warnings.some((warning) => warning.startsWith("cannot resume: nothing to resume")));
+});
+
+test("FIX-297: a discover that lost its lock names the flags of its staged rows, also where they do not say their domains, and is journaled as sent", async () => {
+  const it = setup();
+  it.lose("script_includes p1", (call) => {
+    rewrite(it, (found) => delete found.domains);
+    rmSync(lockFile("dev", it.home), { recursive: true });
+    return scriptOutput((m) => [`${m.result}{"rows":[],"first":"","last":"","count":0}`, `${m.meta}{"capture":{}}`])(call);
+  });
+  const out = await it.cli("discover", ...ALL_DOMAINS);
+  assert.equal(out.json.failure, "busy", out.stdout);
+  assert.ok(out.json.message.endsWith(`: ${resumeOf(ALL_DOMAINS)}`), out.json.message);
+  assert.deepEqual(it.outcome(), { ok: false, failure: "busy", ran: "unknown" });
+});
+
+test("FIX-297: a refusal of the info script is journaled as not run, any other answer to it as unknown", async () => {
+  for (const [kind, answer, ran] of ENDINGS) {
+    const it = setup();
+    it.lose("info", answer);
+    assert.equal((await it.cli("discover")).json.failure, kind);
+    assert.deepEqual(it.outcome(), { ok: false, failure: kind, ran });
+  }
+});
+
+test("FIX-323: a discover that lost its lock at an HTTP error records no failed page: the checkpoint may be another's", async () => {
+  const it = setup();
+  let before;
+  it.lose("overrides p1", () => {
+    before = readFileSync(it.checkpoint, "utf8");
+    rmSync(lockFile("dev", it.home), { recursive: true });
+    return HTTP_500;
+  });
+  const out = await it.cli("discover");
+  assert.equal(out.json.failure, "busy", out.stdout);
+  assert.equal(readFileSync(it.checkpoint, "utf8"), before);
+});
+
+test("FIX-323: a refresh that kept the views of its base build, as their read failed twice, says nothing of missing views", async () => {
+  const it = setup();
+  assert.equal((await it.cli("discover")).exit, 0);
+  it.runtime.db.importRow("sys_choice", { ...it.runtime.rows("sys_choice")[0], label: "Renamed", sys_updated_on: "2026-01-02 03:00:00" });
+  it.lose("db_views p1", HTTP_500);
+  assert.equal((await it.cli("discover", "--incremental")).json.failure, "unknown");
+  const out = await it.cli("discover", "--incremental", "--resume");
+  assert.deepEqual([out.exit, out.json.published], [0, true], out.stdout);
+  assert.ok(
+    it.meta().warnings.some((warning) => /^db_views skipped: .* are kept/.test(warning)),
+    JSON.stringify(it.meta().warnings),
+  );
+  assert.equal(viewsUnread(it.meta()), false);
 });

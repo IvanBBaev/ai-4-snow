@@ -55,6 +55,14 @@ test("<command> --help lists only that command's options", async () => {
   assert.doesNotMatch(add.stdout, /--timeout/);
 });
 
+test("FIX-297: the --reason help of every command names discover --all-domains among the uses that need one", async () => {
+  for (const command of ["run", "discover", "probe"]) {
+    const { stdout } = await runCli([command, "--help"]);
+    const line = stdout.split("\n").find((text) => text.trim().startsWith("--reason <text>"));
+    assert.match(line, /required with --write, with discover --all-domains and on protected instances/, command);
+  }
+});
+
 test("FIX-213: the --reason and --ticket help of every command that takes them says they never hold a secret, and a ticket is its number", async () => {
   for (const command of ["check", "run", "probe", "discover", "doctor"]) {
     const { exit, stdout } = await runCli([command, "--help"]);

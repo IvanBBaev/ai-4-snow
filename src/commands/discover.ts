@@ -61,7 +61,13 @@ interface KnowledgeBuild extends FailureDetail {
   warnings?: string[];
 }
 
-async function buildKnowledge(ctx: Context, profile: InstanceProfile, attribution: Attribution, domains: DomainChoice): Promise<KnowledgeBuild> {
+/** Builds the knowledge; `ran`, for the journal: of a failure that gives none, "no" only where no script was sent (FIX-297). */
+async function buildKnowledge(
+  ctx: Context,
+  profile: InstanceProfile,
+  attribution: Attribution,
+  domains: DomainChoice,
+): Promise<{ result: KnowledgeBuild; ran: Ran }> {
   const { stderr } = ctx.io;
   const postHooks = discoverHooks({ command: "discover", id: attribution.id, writeMode: false, stderr });
   ctx.progress(`building knowledge for "${profile.name}"…`);
@@ -82,7 +88,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   for (const warning of result.warnings ?? []) write(stderr, `ai-4-snow: warning: ${warning}\n`);
   if (!result.ok && result.precondition?.kind === "production") keepProduction(ctx, profile, result, result.live, result.refusedAt);
   if (!result.ok) {
-    return {
+    const failed: KnowledgeBuild = {
       ok: false,
       failure: result.failure,
       message: result.message,
@@ -96,6 +102,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
       ...(result.resumable ? { resumable: true } : {}),
       ...(result.warnings?.length ? { warnings: result.warnings } : {}),
     };
+    return { result: failed, ran: result.ran ?? (result.sent ? "unknown" : "no") };
   }
   const { meta, identity } = result;
   // B-025: a discover binds the instance key's stores to the instance it read; a full one rebinds them.
@@ -111,7 +118,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
   afterRun(ctx, bound, "session domain not named", () => {
     sessionDomain = sessionDomainField(ctx, profile.name, { id: meta.buildId, dir: result.dir }, meta);
   });
-  return {
+  const built: KnowledgeBuild = {
     ok: true,
     published: result.published,
     ...(result.published ? {} : { unchanged: true as const }),
@@ -128,6 +135,7 @@ async function buildKnowledge(ctx: Context, profile: InstanceProfile, attributio
     ...(result.pages ? { pages: result.pages } : {}),
     warnings: [...(result.warnings ?? []), ...meta.warnings, ...(bound.warnings ?? [])],
   };
+  return { result: built, ran: "yes" };
 }
 
 /**
@@ -175,13 +183,13 @@ export const handler: Handler = async (ctx) => {
   }
   // discover() adds domains=all to the trailers of a discover that reads every domain (B-340).
   rememberClass(ctx, profile);
-  const result = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id), domains);
+  const { result, ran } = await buildKnowledge(ctx, profile, attributionOf(ctx, profile, "discover", id), domains);
   historyWrite(ctx, profile, () => ({
     v: HISTORY_VERSION,
     kind: "finished",
     id,
     at: new Date(ctx.deps.now()).toISOString(),
-    outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran: result.ok ? "yes" : (result.ran ?? "no") },
+    outcome: { ok: result.ok, ...(result.failure ? { failure: result.failure } : {}), ran },
     durationMs: Date.now() - started,
   }));
   const discovered: DiscoverOutput = { v: 1, command: "discover", instance: profile.name, ...result, ...shown, host: new URL(profile.baseUrl).host };

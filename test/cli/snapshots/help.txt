@@ -305,7 +305,7 @@ Options:
   --allow <RULE[:table]>  One tier-X operation the user approved: RULE:table when the finding names its table, RULE when it names none; on a protected instance only a heavy read, as RULE:table; repeat the flag for each; never a rule of the never list
   --allow-heavy           Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved
   --force                 Send despite findings the analyzer says to fix (never unlocks writes, a hidden character or a line like the trailer: META-HIDDEN-CHAR, META-TRAILER-FORGED); a script the analyzer cannot parse only with --write
-  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --reason <text>         Why the run is needed (required with --write, with discover --all-domains and on protected instances); never a secret, a token or a password
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
   --all                   kb table: every field with its detail and the full lists in one document; kb pages build: every table
   --scope <sys_id>        Application scope sys_id (default: global)
@@ -420,7 +420,7 @@ Options:
   --offline               Contact nothing (the default)
   -i, --instance <name>   Instance to use (default: the one set with "use")
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
-  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --reason <text>         Why the run is needed (required with --write, with discover --all-domains and on protected instances); never a secret, a token or a password
   --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
   --pretty                Indent the JSON (default: one compact line)
@@ -531,7 +531,7 @@ Sign in and open Scripts - Background; runs nothing (--capabilities: one compile
 Options:
   -i, --instance <name>   Instance to use (default: the one set with "use")
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
-  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --reason <text>         Why the run is needed (required with --write, with discover --all-domains and on protected instances); never a secret, a token or a password
   --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
   --capabilities          Also post a compile test that tells whether the global scope accepts ES2021 syntax; records it
@@ -551,10 +551,10 @@ Usage: ai-4-snow discover [-i name] [--resume] [--incremental] [--all-domains --
 Options:
   -i, --instance <name>   Instance to use (default: the one set with "use")
   --allow-protected       Required to run on an instance marked SN_PROTECTED=true
-  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --reason <text>         Why the run is needed (required with --write, with discover --all-domains and on protected instances); never a secret, a token or a password
   --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
   --retry-auth            Sign in even within 15 minutes of a failed sign-in
-  --resume                Continue an interrupted discover from its last stored page
+  --resume                Continue an interrupted discover from its last stored page (with --all-domains --reason when that one read every domain)
   --incremental           Read only the rows changed since the current build, and code metadata in full (everything when that is not safe, or the last full discover was over 30 days ago; AI4SNOW_KB_FULL_EVERY_DAYS)
   --all-domains           Read every domain of a domain-separated instance (needs --reason "<why>"; recorded; refused on protected profiles, and on confidential ones without domains= in the authorisation record)
   --pretty                Indent the JSON (default: one compact line)
@@ -620,7 +620,7 @@ Options:
   --file <name>=<path>    Pass a local text file to the script as A4S.params.<name> (repeatable; 1 MB in total)
   --timeout <seconds>     Give up waiting after this long (default 110, 1-290)
   --write                 The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback
-  --reason <text>         Why the run is needed (required with --write and on protected instances); never a secret, a token or a password
+  --reason <text>         Why the run is needed (required with --write, with discover --all-domains and on protected instances); never a secret, a token or a password
   --ticket <id>           The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password
   --allow <RULE[:table]>  One tier-X operation the user approved: RULE:table when the finding names its table, RULE when it names none; on a protected instance only a heavy read, as RULE:table; repeat the flag for each; never a rule of the never list
   --allow-heavy           Allow a full scan of a huge table (syslog*, sys_audit, …) the user approved

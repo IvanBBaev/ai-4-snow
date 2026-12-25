@@ -79,7 +79,7 @@ export const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   "allow-protected": ["--allow-protected", "Required to run on an instance marked SN_PROTECTED=true"],
   "retry-auth": ["--retry-auth", "Sign in even within 15 minutes of a failed sign-in"],
   "no-history": ["--no-history", "Do not append the run to the local history; refused with --write, or when the analyzer finds a write or tier-X operation"],
-  resume: ["--resume", "Continue an interrupted discover from its last stored page"],
+  resume: ["--resume", "Continue an interrupted discover from its last stored page (with --all-domains --reason when that one read every domain)"],
   incremental: [
     "--incremental",
     "Read only the rows changed since the current build, and code metadata in full (everything when that is not safe, or the last full discover was over 30 days ago; AI4SNOW_KB_FULL_EVERY_DAYS)",
@@ -97,7 +97,10 @@ export const OPTION_HELP: Partial<Record<OptionName, [string, string]>> = {
   limit: ["--limit <n>", "kb find: results (default 10); history list: newest runs (default 20)"],
   before: ["--before <date>", "Only remove runs started before this date (ISO 8601)"],
   write: ["--write", "The script may change data (the user approved it); needs --reason; journaled to disk first; records rollback"],
-  reason: ["--reason <text>", "Why the run is needed (required with --write and on protected instances); never a secret, a token or a password"],
+  reason: [
+    "--reason <text>",
+    "Why the run is needed (required with --write, with discover --all-domains and on protected instances); never a secret, a token or a password",
+  ],
   ticket: [
     "--ticket <id>",
     "The change or incident the run belongs to; required on a protected instance unless its profile waives it; kept in history and the script trailer; its number only, never a secret, a token or a password",

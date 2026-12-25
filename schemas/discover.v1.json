@@ -28,7 +28,7 @@
         "busy",
         "io"
       ],
-      "description": "Failure only. csrf, auth and unknown also when the info script or a page of any dataset was not answered as a script (FIX-323): a CSRF rejection, a sign-in page (reason session_expired), or no script page at all, as an HTTP error. Each ends the discover: no further script is sent, nothing is published and the current build stays. extract: a script was answered, but what a required dataset or the instance info gave cannot be used."
+      "description": "Failure only. csrf, auth and unknown also when the info script or a page of any dataset was not answered as a script (FIX-323): a CSRF rejection, a sign-in page (reason session_expired), or no script page at all, as an HTTP error. Each ends the discover: no further script is sent, nothing is published and the current build stays. extract: a script was answered, but what a required dataset or the instance info gave cannot be used; or --resume was refused before anything was sent, as the message says: the staged rows are a newer masking version's or were read in other domains, or it would replace a build of every domain (FIX-297)."
     },
     "reason": {
       "enum": [
@@ -103,7 +103,7 @@
     },
     "hint": {
       "type": "string",
-      "description": "A plain next step for the reason; with resumable and no reason, the resume command."
+      "description": "A plain next step for the reason; with resumable, the resume command of the domains that this discover was asked to read (FIX-297), after that step where the failure has one: `discover --resume`, with --incremental where the staged rows are an incremental refresh's, and with --all-domains --reason \"<why>\", the reason to be filled in, where every domain was read. After a session that ended (session_expired) only that command, as the same command again would drop the staged rows."
     },
     "excerpt": {
       "type": "string",
@@ -119,7 +119,7 @@
     },
     "resumable": {
       "const": true,
-      "description": "Failure only: the pages stored so far are kept; `discover --resume` (after the user agrees) continues from the last stored page instead of starting over. When failure is unknown and the resumed discover gets no script page again at the same page of an optional dataset, it skips that dataset, and a warning names it (FIX-323)."
+      "description": "Failure only: the pages stored so far are kept, read in the domains that the resume command in `hint` names; `discover --resume` (after the user agrees) continues from the last stored page instead of starting over. When failure is unknown and the resumed discover gets no script page again at the same page of an optional dataset, it skips that dataset, and a warning names it (FIX-323)."
     },
     "published": {
       "type": "boolean",

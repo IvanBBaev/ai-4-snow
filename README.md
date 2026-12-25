@@ -628,7 +628,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--es es5\|es2021` | Target ES level of the analysis (`run`, `check`); `es2021` in the global scope is refused (exit 64) unless `probe --capabilities` proved it on this instance |
 | `--max-result <KB>` | A result whose JSON is longer stays on the instance (default 1024); see [Large results](#large-results-and-compile-errors) |
 | `--write` | The script writes; needs `--reason`; sent only with `--approve` ([Writes outside a story](#writes-outside-a-story---approve)) and only once its `started` line is flushed to the journal, and always records rollback ([Analyzer gate](#analyzer-gate), B-024) |
-| `--reason <text>` | Why the write or protected run is done (required with `--write` and `--allow-protected`; kept in history and in the trailer of every script the command posts); never a secret, a token or a password |
+| `--reason <text>` | Why the write or protected run is done (required with `--write`, `discover --all-domains` and `--allow-protected`; kept in history and in the trailer of every script the command posts); never a secret, a token or a password |
 | `--ticket <id>` | The change or incident the `run`, `discover`, `probe` or `doctor --online` belongs to: one or more ticket IDs, comma-separated (see [Instances](#instances)); required with `--allow-protected` unless the profile waives it (`SN_TICKET_WAIVER`), optional elsewhere; kept in history and in the trailer of every script the command posts; its number only, never a secret, a token or a password |
 | `--no-rollback` | Refused with `--write`, exit 64 before the script is read and before any request: `--write` always records its rollback context (B-024). Without `--write` it changes nothing: a tier-X write the analyzer found without `--write` records none unless `--rollback` is given |
 | `--rollback` | Record data changes for rollback (implied by `--write`) |
@@ -645,7 +645,7 @@ the version; `guide` (and `guide <topic>`) starts with a `<!-- ai-4-snow vX.Y.Z 
 | `--retry-auth` | Sign in even within 15 minutes of a failed sign-in ([Authentication](#authentication)) |
 | `--no-history` | Skip the local history file; refused on a protected instance, and for a write-mode run as `--raw` is (exit 64, B-024); a write the analyzer misses runs as a read and is sent with no journal line |
 | `--kb <build_id>` | The knowledge build the script was written from (`buildId` of `kb status`); an unknown id and a build of another instance exit 64 before any request, a match is echoed as `kb: {checked, current}` (the dry run too). The analyzer's KB rules check the script against the current build; when that is a newer one, `kb` names it (`build_id`) with what changed since (`changed`), and a warning says so; a write is then refused (exit 3) |
-| `--resume` | `discover` only: continue an interrupted discover from its last stored page |
+| `--resume` | `discover` only: continue an interrupted discover from its last stored page, with `--all-domains --reason` when that one read every domain |
 | `--incremental` | `discover` only: read only the rows changed since the current build, and code metadata in full (everything when that is not safe) |
 | `--no-discover` | Deprecated, no effect (`run` and `probe` never build the knowledge) |
 | `--pretty` | Indent the JSON (any JSON command) |
@@ -1730,7 +1730,8 @@ sign-in, a failed one included, is recorded in `<data>/history/<instance>.jsonl`
 folder 0700): a `started` line before anything is sent (script, its sha256, flags, host,
 user, CLI version, reason, ticket or the profile's `ticketWaiver`, and for a run the
 `inputHash` its dry run prints; never credentials) and a
-`finished` line with the outcome and `ran`. A run with no `finished` line (the CLI was killed)
+`finished` line with the outcome and `ran` (of a failed discover "no" only when none of its scripts was
+sent or the wrapper's check refused the last one, else "unknown"; FIX-297). A run with no `finished` line (the CLI was killed)
 reads back as `ran: "unknown"`; a refusal on a protected instance is a `blocked` line. A `run`
 that [One run in flight](#one-run-in-flight) refuses (`busy`, `unresolved`, or `io` for its lock
 or marker) is not recorded: those refusals come before its `started` line. On a
@@ -2163,10 +2164,18 @@ page is written to `<data>/knowledge/<instance>/staging/` as soon as it arrives,
 checkpoint after it, so memory stays bounded by one page (for 300k rows the peak grows by under 90 MB above the process's own footprint before the discover). When a
 discover fails or is interrupted (network, Ctrl+C, a bad page, a page past its 120 s, which is
 cancelled once and never retried on its own), the output says
-`resumable: true` and `ai-4-snow discover -i <name> --resume` continues at the page where it
-stopped; its `hint`, and the message of a discover that lost the instance lock, add
-`--incremental` only when the staged rows are an incremental refresh's, since rows of a full read,
-also one that `--incremental` began, resume without it (B-329). It resumes only for the same host, instance build tag, discovery version and
+`resumable: true` and the command in its `hint` continues at the page where it stopped (a failure's own
+hint, as after a refused sign-in, stands before the command). The command, also in the message of a
+discover that lost the instance lock, is `ai-4-snow discover -i <name> --resume`, with `--incremental`
+only when the staged rows are an incremental refresh's, since rows of a full read, also one that
+`--incremental` began, resume without it (B-329), and with `--all-domains --reason "<why>"` when the
+interrupted discover read every domain (FIX-297): the reason is yours to fill in, and an earlier one is
+never shown. A `--resume` in other domains than the staged rows were read in exits 2 (`extract`)
+before anything is sent, keeps those rows, and names the flags; so does one in the session's domains
+that has no staged rows, or rows that do not say their domains, while the current build holds every
+domain of a domain-separated instance. Only a discover of the session's domains, or the resume of
+one, replaces that build by one of those domains. A discover that ends before it staged a page of its own offers no
+resume of rows that an earlier one staged in other domains. It resumes only for the same host, instance build tag, discovery version and
 masking version, and only when the checkpoint's `instance_name` and `instance_id` match the
 instance's (a value that only one side reports, or a checkpoint of an older version, does not);
 otherwise it warns and starts over. An instance that reports neither value, at the interrupted
@@ -2195,8 +2204,7 @@ current build as it is. It exits 3 with `failure: "precondition"`, the kind in `
 `stopRetrying: true`. When the instance says that it is production, the staged rows are deleted and
 `run --raw` is refused until a wrapped run reads `false`. After a refusal of any other kind the
 staged rows stay (`resumable: true`), and the command in `hint` continues from the refused page once
-the instance no longer refuses it; after an `--all-domains` discover, add `--all-domains --reason <why>`
-to it, since without them it starts over in the session's domains.
+the instance no longer refuses it.
 
 A script that is not answered as a script ends the discover in the same way, whatever the dataset
 (FIX-323), since its answer says nothing of the table: a CSRF rejection (`failure: "csrf"`), a sign-in
@@ -2331,7 +2339,7 @@ instance and the dead holder's start and process; and by a change of the data cl
 warning that names the instance, what held it and the dead holder's start and process, and, of a
 dead discover's staged pages, whether a raise removed them with the builds (the next discover reads
 from the first page) or they are kept for `--resume`, which continues them if it can, else says
-why: an older masking version's rows, an `--all-domains` read or a domain dataset whose spec the
+why: an older masking version's rows or a domain dataset whose spec the
 change altered start from the first page, a newer version's rows are refused before anything is
 sent, the data policy can refuse the discover, and a raise still due (an instance that says it is
 production) removes the pages first. A raise that fails after taking the lock over names it too;

@@ -1000,6 +1000,11 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   string, through variables and conditional expressions too, no longer lifts `PERF-HUGE-TABLE`
   (`addQuery`, `addOrCondition`, `get(field, value)`, GlideQuery's `where` and `getBy`, and a blank
   value in an encoded query).
+- The command that a failed `discover` gives to continue it names `--all-domains --reason "<why>"` when every domain was read
+  (FIX-297). Without them it started over in the session's domains and replaced the build of every domain with exit 0. It
+  also stands after a failure's own hint, and after a session that ended it takes the place of "run the same command again",
+  which dropped the staged rows. A `--resume` in other domains than the interrupted discover's exits 2 before anything is
+  sent and names the flags. The journal says `ran: "no"` of a failed discover only when none of its scripts was sent.
 - A `discover` whose session is lost ends, in every mode, and stays resumable (FIX-323). A CSRF rejection, a sign-in page
   or an HTTP error, on the instance info script or on a page of any dataset, sends no further script, publishes nothing
   and keeps the current build: exit 2 with `csrf`, `auth` or `unknown`, where a dataset that discover needs and the info

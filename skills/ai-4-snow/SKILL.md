@@ -87,9 +87,9 @@ Every `kb` output starts with a tag line:
 `knowledge: {status: "missing", hint}`: ask the user whether to build it (metadata only, no
 business records; 1–3 minutes of read-only load; on a protected instance, for the ticket too),
 and only then run `ai-4-snow discover -i <name>` with a command timeout of at least 5 minutes.
-A failed discover that says `resumable: true` continues with `--resume` (ask again first). A
-field missing from the knowledge may exist live: check before saying it does not. On a
-domain-separated instance (`domainSeparated: true`) results depend on the session's domain
+A failed discover that says `resumable: true` continues with the command in its `hint` (ask
+again first; a `<why>` in it is the user's to give). A field missing from the knowledge may
+exist live: check before saying it does not. On a domain-separated instance (`domainSeparated: true`) results depend on the session's domain
 (`domain` in the run output): say so, and that what is missing may be in another domain.
 
 ## The script

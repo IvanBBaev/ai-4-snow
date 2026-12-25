@@ -8,8 +8,9 @@
 // order: one run when the file is ordered by table, one run per row when it is not (discover
 // stores rows in sys_id order). The content depends only on the TSV's bytes.
 
-import { closeSync, readSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, readSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
+import { removeTemp } from "../lock.js";
 import { openRegular, readRegular } from "./regular.js";
 import { FileWriter, unescapeTsv } from "./staging.js";
 
@@ -197,7 +198,7 @@ export function storeRowIndex(dir: string, dataset: string, { size, columns, run
     }
     renameSync(temp, target);
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
 }

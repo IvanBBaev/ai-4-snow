@@ -95,7 +95,7 @@ async function init(dir: string, context: ApprovalCliContext): Promise<number> {
     if ((await read("Type the passphrase again: ")) !== first) throw new InputError("the two passphrases differ: no key was made", AGAIN);
     passphrase = first;
   }
-  const record = await create(dir, passphrase, context.now());
+  const record = await create(dir, passphrase, context.now(), { warn: (line) => context.stderr.write(`ai-4-snow: warning: ${line}\n`) });
   context.print({
     v: 1,
     command: "approval-key init",

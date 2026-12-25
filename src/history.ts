@@ -85,7 +85,18 @@ import { MASK_VERSION, maskScript } from "./mask/index.js";
 import type { DataClass, EnvironmentRole } from "./policy.js";
 import type { CancelState, FailureKind, Ran } from "./runner.js";
 import { escapeHiddenInJson } from "./untrusted.js";
-import { acquireLock, LOCK_GRACE_MS, LockBusyError, LockLostError, namedHolder, retryFs, type Lock, type LockInfo, type LockOptions } from "./lock.js";
+import {
+  acquireLock,
+  LOCK_GRACE_MS,
+  LockBusyError,
+  LockLostError,
+  namedHolder,
+  removeTemp,
+  retryFs,
+  type Lock,
+  type LockInfo,
+  type LockOptions,
+} from "./lock.js";
 
 /** The version of every line this CLI appends (B-239: keyed fingerprints only). Readers take v2 lines too. */
 export const HISTORY_VERSION = 3;
@@ -1336,7 +1347,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
   } catch (error) {
     closeSync(target);
     if (source !== undefined) closeSync(source);
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
   closeSync(target);
@@ -1344,7 +1355,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
   try {
     retryFs(() => renameSync(temp, file));
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
   syncFolder(path.dirname(file));

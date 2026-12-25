@@ -52,7 +52,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { dataHome } from "../config.js";
-import { acquireLock, LockBusyError, LockLostError, retryFs, type Lock, type LockInfo } from "../lock.js";
+import { acquireLock, LockBusyError, LockLostError, removeTemp, retryFs, type Lock, type LockInfo } from "../lock.js";
 import { MASK_VERSION, type MaskRule } from "../mask/index.js";
 import { asPublished, changesBetween, contentFiles, contentHash, sameFiles, type Changed, type ContentFiles } from "./content.js";
 import {
@@ -346,7 +346,7 @@ function publish(root: string, id: string): void {
   try {
     retryFs(() => renameSync(temp, path.join(root, CURRENT_FILE)));
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
 }

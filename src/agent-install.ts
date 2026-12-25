@@ -29,7 +29,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ConfigError, InputError, UsageError } from "./errors.js";
 import { ensureWorkdir } from "./flags/out.js";
-import { retryFs } from "./lock.js";
+import { removeTemp, retryFs } from "./lock.js";
 import type { Env } from "./paths.js";
 import { packageVersion } from "./version.js";
 
@@ -588,7 +588,7 @@ function writeAtomic(file: string, text: string): void {
     }
     retryFs(() => renameSync(temp, file));
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
 }

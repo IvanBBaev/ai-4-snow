@@ -5,7 +5,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { cpSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  Dir,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -16,6 +30,7 @@ import {
   destroySalt,
   destroyStoryKey,
   INSTALL_KEY_FILE,
+  installKey,
   inventoryKeys,
   keyedFingerprint,
   readBinding,
@@ -28,6 +43,7 @@ import { historyFile, readHistory } from "../build/history.js";
 import { configHome } from "../build/config.js";
 import { dataDir, runCli, testEnv, writeInstance } from "./support/cli.mjs";
 import { fakeFetch, scriptOutput, scriptResult, scriptsBackground } from "./support/fake-fetch.mjs";
+import { heldTemp, withFaults } from "./support/file-faults.mjs";
 import { keysetPage, pageRequest, plausible } from "./support/knowledge.mjs";
 import { DATASETS } from "../build/knowledge/extract.js";
 import { tempDir } from "./support/tmp.mjs";
@@ -159,6 +175,162 @@ test("a creator killed between its link and its clean-up leaves a second link: t
   assert.deepEqual(readdirSync(path.dirname(file)), [], "no copy of the destroyed salt stays");
 });
 
+// --- A temporary file another program holds open (FIX-322) ---
+
+/** Each secret file: where it is, how its first use makes it, and what destroys it (nothing does the installation key). */
+const SECRETS = {
+  "the installation key": { file: (dirs) => path.join(dirs.configDir, INSTALL_KEY_FILE), use: (dirs) => installKey(dirs.configDir) },
+  "a salt": {
+    file: (dirs) => saltFile(dirs.dataDir, "dev1"),
+    // The salt shows only through the key derived with it.
+    use: (dirs) => deriveKey("history", "dev1", dirs)?.key,
+    of: (dirs, salt) => hkdf(Buffer.from(INSTALL, "hex"), salt, "ai-4-snow history v2\0dev1"),
+    destroy: (dirs) => destroySalt(dirs.dataDir, "dev1"),
+  },
+  "a story key": {
+    file: (dirs) => storyKeyFile(dirs.dataDir, "dev1", "s"),
+    use: (dirs) => storyKey(dirs.dataDir, "dev1", "s"),
+    destroy: (dirs) => destroyStoryKey(dirs.dataDir, "dev1", "s"),
+  },
+};
+
+/** A fresh setup of one secret: its file is not there yet, the installation key is unless it is the one asked for. */
+function secret(name) {
+  const { file: at, use, of = (_dirs, bytes) => bytes, destroy } = SECRETS[name];
+  const dirs = folders();
+  mkdirSync(dirs.configDir, { recursive: true });
+  if (name !== "the installation key") writeFileSync(path.join(dirs.configDir, INSTALL_KEY_FILE), `${INSTALL}\n`, { mode: 0o600 });
+  const file = at(dirs);
+  const names = () => readdirSync(path.dirname(file)).sort();
+  return {
+    file,
+    names,
+    temps: () => names().filter((entry) => entry.endsWith(".tmp")),
+    use: () => use(dirs),
+    /** What a use must give: made here from the bytes the file holds. */
+    held: () => of(dirs, Buffer.from(readFileSync(file, "utf8").trim(), "hex")),
+    destroy: destroy && (() => destroy(dirs)),
+  };
+}
+
+const WINNER = "33".repeat(32);
+/** Another process creates the file at the moment this one links its own: this one loses the race. */
+const lose = (file) => () => {
+  if (!existsSync(file)) writeFileSync(file, `${WINNER}\n`, { mode: 0o600 });
+};
+
+for (const name of Object.keys(SECRETS)) {
+  test(`FIX-322: ${name}: a temporary file that cannot be removed at once costs its first use nothing`, () => {
+    for (const code of ["EPERM", "EBUSY"])
+      for (const [role, link] of [
+        ["the winner of the race", () => () => undefined],
+        ["its loser", lose],
+        ["without hard links", () => () => "ENOTSUP"],
+      ]) {
+        const s = secret(name);
+        const key = withFaults({ platform: "win32", remove: heldTemp(code, 1), link: link(s.file) }, ({ waits }) => {
+          const got = s.use();
+          assert.deepEqual(waits, [50], `${code}, ${role}`);
+          return got;
+        });
+        assert.deepEqual(key, s.held(), `${code}, ${role}: the key the file holds`);
+        if (role === "its loser") assert.equal(readFileSync(s.file, "utf8"), `${WINNER}\n`, "the winner's file is not replaced");
+        assert.deepEqual(s.names(), [path.basename(s.file)], `${code}, ${role}: no temporary file stays`);
+        assert.equal(statSync(s.file).nlink, 1);
+      }
+  });
+
+  test(`FIX-322: ${name}: while its second link cannot be removed no key is returned and nothing throws; then the same key is, and the link goes`, () => {
+    for (const code of ["EPERM", "EBUSY"]) {
+      const s = secret(name);
+      withFaults({ platform: "win32", remove: heldTemp(code) }, ({ waits }) => {
+        assert.equal(s.use(), undefined, code);
+        // The creator's removal and the read's, each within 750 ms.
+        assert.deepEqual(waits, [50, 100, 200, 400, 50, 100, 200, 400]);
+        const before = readFileSync(s.file, "utf8");
+        assert.equal(s.use(), undefined, "a later use tries again and makes no second key");
+        assert.equal(readFileSync(s.file, "utf8"), before);
+      });
+      const held = s.held();
+      const [temp, ...others] = s.temps();
+      assert.deepEqual(others, []);
+      const left = statSync(path.join(path.dirname(s.file), temp));
+      assert.deepEqual([left.ino, left.nlink], [statSync(s.file).ino, 2], "what stays is a second link");
+      if (posix) assert.equal(left.mode & 0o777, 0o600);
+      assert.deepEqual(s.use(), held, "the key the file held all the time");
+      assert.deepEqual(s.names(), [path.basename(s.file)]);
+    }
+  });
+
+  test(`FIX-322: ${name}: a temporary file of its own that cannot be removed does not keep the key back; only the destroying step removes it`, () => {
+    for (const code of ["EPERM", "EBUSY"])
+      for (const [role, link] of [
+        ["the loser of the race", lose],
+        ["without hard links", () => () => "ENOTSUP"],
+      ]) {
+        const s = secret(name);
+        const key = withFaults({ platform: "win32", remove: heldTemp(code), link: link(s.file) }, () => s.use());
+        assert.deepEqual(key, s.held(), `${code}, ${role}`);
+        const [temp, ...others] = s.temps();
+        assert.deepEqual(others, []);
+        const full = path.join(path.dirname(s.file), temp);
+        if (posix) assert.equal(statSync(full).mode & 0o777, 0o600);
+        assert.equal(readFileSync(full, "utf8") === readFileSync(s.file, "utf8"), role === "without hard links", "a copy only without hard links");
+        assert.deepEqual(s.use(), key);
+        assert.deepEqual(s.temps(), [temp], "a read leaves it: its maker may still be at work");
+        if (!s.destroy) continue;
+        // While a copy stays, the step does not say that the secret is gone; it can be made again.
+        withFaults({ platform: "win32", remove: heldTemp(code) }, () => assert.throws(s.destroy, { code }));
+        assert.deepEqual(s.names(), [temp, path.basename(s.file)].sort());
+        assert.equal(s.destroy(), true);
+        assert.deepEqual(s.names(), []);
+      }
+  });
+}
+
+test("FIX-322: a hard link that Windows refuses at first is tried again before the key is written without one", () => {
+  for (const code of ["EPERM", "EBUSY"]) {
+    const s = secret("a story key");
+    withFaults({ platform: "win32", link: (_file, before) => (before < 2 ? code : undefined) }, ({ waits, tries }) => {
+      assert.deepEqual(s.use(), s.held());
+      assert.deepEqual([waits, tries.link], [[50, 100], 2]);
+    });
+    assert.deepEqual(s.names(), ["story.key"]);
+  }
+  // For good: EPERM is a file system without hard links, EBUSY is not, and makes no key.
+  const without = secret("a story key");
+  withFaults({ platform: "win32", link: () => "EPERM" }, ({ tries }) => {
+    assert.deepEqual(without.use(), without.held());
+    assert.equal(tries.link, 5);
+  });
+  const busy = secret("a story key");
+  withFaults({ platform: "win32", link: () => "EBUSY" }, () => assert.equal(busy.use(), undefined));
+  assert.deepEqual(busy.names(), []);
+  // Elsewhere EPERM is final at once.
+  const linux = secret("a story key");
+  withFaults({ platform: "linux", link: () => "EPERM" }, ({ waits, tries }) => {
+    assert.deepEqual(linux.use(), linux.held());
+    assert.deepEqual([waits, tries.link], [[], 1]);
+  });
+});
+
+test("FIX-322: destroying a secret waits for a file held open, throws while it stays, and shares one wait between the temporary files", () => {
+  const dirs = seeded();
+  const file = saltFile(dirs.dataDir, "dev1");
+  const temps = ["0", "1", "2"].map((n) => path.join(path.dirname(file), `.keys.salt.${n.repeat(16)}.tmp`));
+  for (const temp of temps) writeFileSync(temp, `${SALT}\n`);
+  withFaults({ platform: "win32", remove: heldTemp("EBUSY") }, ({ waits, tries }) => {
+    assert.throws(() => destroySalt(dirs.dataDir, "dev1"), { code: "EBUSY" });
+    assert.deepEqual([waits, tries.remove], [[50, 100, 200, 400], 7]);
+  });
+  assert.equal(existsSync(file), true, "the salt goes last");
+  withFaults({ platform: "win32", remove: (_name, before) => (before < 1 ? "EPERM" : undefined) }, () => assert.equal(destroySalt(dirs.dataDir, "dev1"), true));
+  assert.deepEqual(readdirSync(path.dirname(file)), []);
+  // A folder of such a name holds no secret of ours: left alone, and no reason to refuse.
+  mkdirSync(temps[0]);
+  assert.equal(destroySalt(dirs.dataDir, "dev1"), false);
+});
+
 test("the installation key is read as the salt is: a link, a FIFO or a folder gives no key and never blocks", (t) => {
   if (!posix) return t.skip("links and FIFOs as POSIX makes them");
   for (const plant of [
@@ -216,6 +388,123 @@ test("a salt that is a link, a hard link, a FIFO, a folder or not 64 hex digits 
     plant(file);
     assert.equal(deriveKey("history", "dev1", dirs), undefined, name);
     assert.equal(inventoryKeys(dirs).badSalts, existsSync(file) || name === "a symlink" ? 1 : 0, name);
+  }
+});
+
+test("FIX-322: destroying a secret throws, with the secret still there, when its folder's names cannot all be read", (t) => {
+  for (const name of ["a salt", "a story key"]) {
+    const planted = () => {
+      const s = secret(name);
+      const key = s.use();
+      const copy = path.join(path.dirname(s.file), `.${path.basename(s.file)}.${"0".repeat(16)}.tmp`);
+      writeFileSync(copy, readFileSync(s.file));
+      const stays = (code, message) => {
+        assert.throws(s.destroy, (error) => {
+          assert.deepEqual([error.name, error.code], ["SecretStaysError", code], name);
+          assert.match(error.message, message);
+          assert.ok(!error.message.includes(path.dirname(path.dirname(s.file))), "no absolute path");
+          return true;
+        });
+        assert.deepEqual(s.use(), key, `${name}, ${code}: the secret is still there`);
+      };
+      return { ...s, copy, stays };
+    };
+    const folder = name === "a salt" ? "state/dev1" : "stories/dev1/s";
+    for (const code of ["EPERM", "EMFILE"]) {
+      const s = planted();
+      withFaults({ list: () => code }, () =>
+        s.stays(code, new RegExp(`^${folder} in the data folder could not be read whole \\(${code}\\): a copy of the key`)),
+      );
+      assert.equal(existsSync(s.copy), true);
+      assert.equal(s.destroy(), true, "made again once the folder reads");
+      assert.deepEqual(s.names(), []);
+    }
+
+    // A listing that ends early, after some names.
+    const part = planted();
+    const { readSync } = Dir.prototype;
+    Dir.prototype.readSync = () => {
+      throw Object.assign(new Error("injected"), { code: "EIO" });
+    };
+    try {
+      part.stays("EIO", /could not be read whole \(EIO\)/);
+    } finally {
+      Dir.prototype.readSync = readSync;
+    }
+
+    // Past the names one call reads: those it read go, so a later call gets to the end.
+    const many = planted();
+    for (let i = 1; i <= 4200; i++)
+      writeFileSync(path.join(path.dirname(many.file), `.${path.basename(many.file)}.${i.toString(16).padStart(16, "0")}.tmp`), "");
+    many.stays("EOVERFLOW", /holds more than 4096 names/);
+    assert.equal(many.destroy(), true);
+    assert.deepEqual(many.names(), []);
+
+    if (!posix) continue;
+    const linked = planted();
+    const real = `${path.dirname(linked.file)}-real`;
+    renameSync(path.dirname(linked.file), real);
+    symlinkSync(real, path.dirname(linked.file));
+    linked.stays("ELOOP", /could not be read whole \(ELOOP\)/);
+    if (process.getuid() === 0) {
+      t.diagnostic("root reads every folder");
+      continue;
+    }
+    const closed = planted();
+    chmodSync(path.dirname(closed.file), 0o300);
+    try {
+      closed.stays("EACCES", /could not be read whole \(EACCES\)/);
+    } finally {
+      chmodSync(path.dirname(closed.file), 0o700);
+    }
+  }
+  // Nothing to remove: no folder, or a file in its place.
+  const dirs = folders();
+  assert.equal(destroySalt(dirs.dataDir, "dev1"), false);
+  mkdirSync(path.join(dirs.dataDir, "state"), { recursive: true });
+  writeFileSync(path.join(dirs.dataDir, "state", "dev1"), "");
+  assert.equal(destroySalt(dirs.dataDir, "dev1"), false);
+});
+
+test("FIX-322: a temporary file that another process removed first is no reason to refuse", () => {
+  const dirs = seeded();
+  const file = saltFile(dirs.dataDir, "dev1");
+  const temp = path.join(path.dirname(file), `.keys.salt.${"0".repeat(16)}.tmp`);
+  writeFileSync(temp, "");
+  const gone = (name) => (name === temp ? (renameSync(temp, path.join(dirs.dataDir, "gone")), "ENOENT") : undefined);
+  withFaults({ remove: gone }, ({ tries }) => {
+    assert.equal(destroySalt(dirs.dataDir, "dev1"), true);
+    assert.equal(tries.remove, 1);
+  });
+  assert.equal(existsSync(file), false);
+});
+
+test("FIX-322: a read removes the second link of its own file only, never the file another process is about to link", () => {
+  for (const name of Object.keys(SECRETS)) {
+    const s = secret(name);
+    const key = s.use();
+    const at = (hex) => path.join(path.dirname(s.file), `.${path.basename(s.file)}.${hex.repeat(16)}.tmp`);
+    writeFileSync(at("0"), `${WINNER}\n`);
+    writeFileSync(at("f"), `${WINNER}\n`);
+    linkSync(s.file, at("5"));
+    assert.deepEqual(s.use(), key, name);
+    assert.deepEqual(
+      s.temps(),
+      [at("0"), at("f")].map((full) => path.basename(full)),
+      name,
+    );
+  }
+});
+
+test("FIX-322: without hard links the key is written exclusively: one that another process made first is the key", () => {
+  for (const name of Object.keys(SECRETS)) {
+    const s = secret(name);
+    // The file appears after this process found none, and the link then fails for want of hard links, not for the file.
+    const link = () => (writeFileSync(s.file, `${WINNER}\n`, { mode: 0o600 }), "ENOTSUP");
+    const key = withFaults({ link }, () => s.use());
+    assert.equal(readFileSync(s.file, "utf8"), `${WINNER}\n`, `${name}: not written over`);
+    assert.deepEqual(key, s.held(), name);
+    assert.deepEqual(s.temps(), []);
   }
 });
 
@@ -491,6 +780,24 @@ test("while the key is stale a run's result gets no fingerprint; a full discover
   const after = lastHmac(env, "a");
   assert.match(after, /^[0-9a-f]{8}:/);
   assert.equal(compareFingerprints(before, after), "unknown", "the instances before and after are not linked");
+  // FIX-322: a full discover that cannot destroy the salt binds nothing and names the file; the next full one does both.
+  const salt = saltFile(dataDir(env), "a1");
+  const rebind = (id) => runCli(["discover", "-i", "a"], { env, fetchImpl: pagingInstance(id).fetchImpl });
+  const bindingBefore = readFileSync(bindingFile(dataDir(env), "a1"), "utf8");
+  writeFileSync(bindingFile(dataDir(env), "a1"), JSON.stringify({ ...JSON.parse(bindingBefore), instanceId: "id-9" }));
+  const copy = path.join(path.dirname(salt), `.keys.salt.${"0".repeat(16)}.tmp`);
+  writeFileSync(copy, readFileSync(salt));
+  const held = await withFaults({ remove: (file) => (file === copy ? "EPERM" : undefined) }, () => rebind("id-2"));
+  assert.equal(held.exit, 0, held.stdout);
+  const named = `identity record not written: state/a1/${path.basename(copy)} in the data folder could not be removed (EPERM): the program that has it open must let it go, or the user removes it`;
+  assert.ok(held.json.warnings.includes(named), held.json.warnings.join("\n"));
+  assert.ok(held.stderr.includes(`warning: ${named}\n`));
+  assert.equal(readBinding(dataDir(env), "a1").instanceId, "id-9");
+  assert.equal(existsSync(salt), true);
+  await run("id-2");
+  assert.deepEqual([readBinding(dataDir(env), "a1").instanceId, existsSync(copy)], ["id-9", true], "a run moves no binding");
+  assert.equal((await rebind("id-2")).exit, 0);
+  assert.deepEqual([readBinding(dataDir(env), "a1").instanceId, existsSync(copy)], ["id-2", false]);
   // An incremental discover against a binding of another instance (the knowledge itself is current): stale, no rebind.
   const file = bindingFile(dataDir(env), "a1");
   writeFileSync(file, JSON.stringify({ ...readBinding(dataDir(env), "a1"), instanceId: "id-0" }));
@@ -574,7 +881,6 @@ test("doctor warns about an unusable salt or story key and a loose installation 
   if (!posix) return t.diagnostic("modes are POSIX only");
   const env2 = cliSetup().env;
   await runCli(["run", script, "-i", "a"], { env: env2, fetchImpl: instance(1).fetchImpl });
-  const { chmodSync } = await import("node:fs");
   chmodSync(path.join(configHome(env2), INSTALL_KEY_FILE), 0o644);
   const loose = (await runCli(["doctor"], { env: env2 })).json.checks.find((c) => c.check === "keys");
   assert.equal(loose.status, "warn");

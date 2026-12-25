@@ -696,3 +696,39 @@ export function retryFs<T>(fn: () => T, options: RetryOptions = {}): T {
     }
   }
 }
+
+/** How long retryBriefly waits in all: a command meets it more than once. */
+const BRIEF_BUDGET_MS = 1_000;
+
+/** retryFs for a step a command must not wait 10 s for: after four waits (750 ms) the operation's own error is thrown. */
+export function retryBriefly<T>(fn: () => T): T {
+  let left = BRIEF_BUDGET_MS;
+  let last: unknown;
+  const attempt = (): T => {
+    try {
+      return fn();
+    } catch (error) {
+      last = error;
+      throw error;
+    }
+  };
+  const sleep = (ms: number): void => {
+    if (ms > left) throw last;
+    left -= ms;
+    sleepSync(ms);
+  };
+  return retryFs(attempt, { sleep });
+}
+
+/**
+ * Removes a temporary file of the caller's own, retried briefly on Windows. Never throws, so it cannot replace what the
+ * caller returns or throws: false when the file is still there.
+ */
+export function removeTemp(file: string): boolean {
+  try {
+    retryBriefly(() => nodeFsModule.unlinkSync(file));
+    return true;
+  } catch (error) {
+    return errnoCode(error) === "ENOENT";
+  }
+}

@@ -8,9 +8,9 @@
 // instance strings.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { retryFs } from "../../lock.js";
+import { removeTemp, retryFs } from "../../lock.js";
 import { MASK_VERSION } from "../../mask/index.js";
 import { looksLikeInstructions, UNTRUSTED_BANNER, visibleText } from "../../untrusted.js";
 import type { InstanceIdentity, StaleReason } from "../identity.js";
@@ -380,7 +380,7 @@ export function writeFileAtomic(file: string, text: string): void {
   try {
     retryFs(() => renameSync(temp, file));
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
 }

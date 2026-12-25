@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { instanceKey } from "../identity.js";
-import { acquireLock, LockBusyError, retryFs, type LockOptions } from "../lock.js";
+import { acquireLock, LockBusyError, removeTemp, retryFs, type LockOptions } from "../lock.js";
 import { policySeenOf, type PolicyKey, type PolicySeen } from "../prelude/policy.js";
 import type { LiveIdentity } from "../protocol.js";
 import type { InstanceInfo } from "./extract.js";
@@ -449,7 +449,7 @@ export function writeAtomic(file: string, text: string): void {
   try {
     retryFs(() => renameSync(temp, file));
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
 }

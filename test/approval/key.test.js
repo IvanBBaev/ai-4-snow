@@ -16,6 +16,7 @@ import { LineEditor, MAX_BYTES } from "../../build/approval/passphrase.js";
 import { sign, verify } from "../../build/approval/sign.js";
 import { NEW_KEY_MS as CARD_NEW_KEY_MS } from "../../build/story/card.js";
 import { SIGNED_TYPES } from "../../build/story/types.js";
+import { heldTemp, withFaults } from "../support/file-faults.mjs";
 import { SCHEMAS } from "../support/schema.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
@@ -209,6 +210,36 @@ test("create refuses while a key exists and keeps it; a passphrase under 16 char
   await assert.rejects(key.create(other, "fifteen chars!!", NOW), /fewer than 16 characters/);
   assert.deepEqual(readdirSync(other), []);
   assert.ok(await key.create(tempDir("ai4snow-key-"), "twelve chars🔑🔑🔑🔑", NOW), "twelve characters and four outside the BMP");
+});
+
+test("FIX-322: create succeeds while its temporary file cannot be removed, tries again on Windows, and names the one that stays; a key that was first is still said to exist", async () => {
+  const platform = process.platform; // whose rules the folder is judged by; the retries follow the faked one
+  for (const code of ["EPERM", "EBUSY"]) {
+    const make = (dir, warnings, faults) =>
+      withFaults({ platform: "win32", ...faults }, () => key.create(dir, PASSPHRASE, NOW, { platform, warn: (line) => warnings.push(line) }));
+    const warnings = [];
+    const once = tempDir("ai4snow-key-");
+    const record = await make(once, warnings, { remove: heldTemp(code, 1) });
+    assert.deepEqual([readdirSync(once), warnings], [[key.KEY_FILE], []]);
+    assert.deepEqual(await key.load(once), record);
+
+    const always = tempDir("ai4snow-key-");
+    const kept = await make(always, warnings, { remove: heldTemp(code) });
+    assert.deepEqual(await key.load(always), kept);
+    assert.ok(await key.unlock(always, PASSPHRASE), "the key works beside its second name");
+    const [temp, ...others] = readdirSync(always).filter((name) => name !== key.KEY_FILE);
+    assert.deepEqual(others, []);
+    assert.deepEqual(warnings, [
+      `the temporary file ${path.join(always, temp)} could not be removed: it holds a sealed approval key, as the key file does, and the person removes it by hand`,
+    ]);
+    if (posix) assert.equal(statSync(path.join(always, temp)).mode & 0o777, 0o600);
+
+    // Another init is first: that is what this one says, not that a file could not be removed.
+    const lost = tempDir("ai4snow-key-");
+    const first = path.join(lost, key.KEY_FILE);
+    await assert.rejects(make(lost, [], { remove: heldTemp(code), link: () => (writeFileSync(first, "theirs"), "EEXIST") }), /an approval key exists already/);
+    assert.equal(readFileSync(first, "utf8"), "theirs");
+  }
 });
 
 test("NEW KEY shows at 23 h and not at 25 h, by the card's own constant", () => {

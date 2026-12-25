@@ -82,7 +82,7 @@ import {
   preconditionExit,
   toEnvelope,
 } from "./errors.js";
-import { bindIdentity, deriveKey, instanceIdOf, keyedFingerprint, storeKey, type DerivedKey } from "./keys.js";
+import { bindIdentity, deriveKey, instanceIdOf, keyedFingerprint, SecretStaysError, storeKey, type DerivedKey } from "./keys.js";
 import {
   appendHistory,
   HISTORY_VERSION,
@@ -746,7 +746,8 @@ function afterRun(ctx: Context, output: { warnings?: string[] }, what: string, s
   try {
     step();
   } catch (error) {
-    const code = (error as { code?: unknown }).code;
+    // A key that could not be destroyed names the file or folder to free; any other failure is its errno code.
+    const code = error instanceof SecretStaysError ? undefined : (error as { code?: unknown }).code;
     const warning = `${what}: ${typeof code === "string" ? code : error instanceof Error ? error.message : String(error)}`;
     output.warnings = [...(output.warnings ?? []), warning];
     write(ctx.io.stderr, `ai-4-snow: warning: ${warning}\n`);

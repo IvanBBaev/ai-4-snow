@@ -11,6 +11,7 @@ import { KEY_FILE, unlock } from "../../build/approval/key.js";
 import { terminalProblem, WINDOWS_REFUSAL } from "../../build/approval/terminal.js";
 import { UsageError } from "../../build/errors.js";
 import { runCli, testEnv } from "../support/cli.mjs";
+import { heldTemp, withFaults } from "../support/file-faults.mjs";
 import { tempDir } from "../support/tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -188,6 +189,17 @@ test("init refuses while a key exists, before any prompt; a passphrase under 16 
     assert.match(result.json.message, why, what);
     assert.deepEqual(files(other), [], what);
   }
+});
+
+test("FIX-322: init exits 0 with the key's document when its temporary file cannot be removed, and names that file on stderr", async (t) => {
+  if (refusedFirst) return t.skip(NO_KEY_HERE);
+  const dir = keyFolder();
+  const made = await withFaults({ remove: heldTemp("EPERM") }, () => init(dir, person([PASSPHRASE, PASSPHRASE]), { env: ownTerminal() }));
+  assert.equal(made.exit, 0, made.stdout);
+  assert.equal(made.json.file, path.join(dir, KEY_FILE));
+  const temp = files(dir).find((name) => name !== KEY_FILE);
+  assert.ok(made.stderr.includes(`ai-4-snow: warning: the temporary file ${path.join(dir, temp)} could not be removed: `), made.stderr);
+  assert.ok(await unlock(dir, PASSPHRASE));
 });
 
 test("a harness marker warns on stderr and init goes on", async (t) => {

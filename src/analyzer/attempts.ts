@@ -8,7 +8,7 @@
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { acquireLock, LockLostError, retryFs, type Lock } from "../lock.js";
+import { acquireLock, LockLostError, removeTemp, retryFs, type Lock } from "../lock.js";
 
 export const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 export const STOP_AFTER = 3;
@@ -78,7 +78,7 @@ function save(file: string, state: Record<string, Entry>, lock: Lock | undefined
     if (lock && !lock.held()) throw new LockLostError(lock.file, lock.epoch);
     retryFs(() => renameSync(temp, file));
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeTemp(temp);
     throw error;
   }
 }

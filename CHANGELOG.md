@@ -1077,6 +1077,13 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   GlideAggregate and `A4S.count('incidnet', …)` gets `KB-UNKNOWN-TABLE`. An empty encoded query
   (`A4S.count(table, '')`, `addEncodedQuery('')`) no longer counts as a filter that passes those
   table rules (B-253).
+- On Windows, a temporary key file that another program holds open no longer costs a command the key: a run's journal
+  line keeps its fingerprints and a large result its spill object. Its removal is tried again for up to 750 ms, and so is
+  a hard link refused at first. While the file stays, the key is used, unless that file is a second link of the key's own:
+  then no key is, until a later command has removed it. `approval-key init` no longer reports a failure after it made the
+  key: it names a temporary file that stays on stderr. A write that fails reports its own error, not that of removing its
+  temporary file. A full `discover` that finds another instance destroys the fingerprint salt only when no copy of it can
+  stay; else it leaves the binding as it was and its warning names the file or folder (FIX-322).
 - A completed page of a wrapped run that carries no marker of the wrapper (for example after a
   cancelled transaction) is no longer `ok: true`, exit 0: it exits 4 with `failure: "unknown"`
   and `ran: "unknown"` (the wrapper did not finish; the script may have run partly), and no

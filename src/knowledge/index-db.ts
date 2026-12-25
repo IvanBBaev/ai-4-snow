@@ -12,6 +12,7 @@
 import { closeSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
+import { removeTemp } from "../lock.js";
 import { domainNames } from "./domains.js";
 import { tokens } from "./find.js";
 import { openRegular } from "./regular.js";
@@ -224,7 +225,8 @@ export function writeIndexDb(dir: string): IndexDbResult {
     } catch {
       /* already closed */
     }
-    rmSync(file, { force: true });
+    // One that stays without its user_version is taken by no reader.
+    removeTemp(file);
     return { ok: false, reason: `building ${INDEX_DB_FILE} failed: ${(error as Error).message}` };
   }
 }

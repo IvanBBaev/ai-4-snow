@@ -418,7 +418,7 @@ export class Staging implements PageTarget {
 
   skip(file: string, reason: string, missing = false): void {
     const prior = this.checkpoint.datasets[file];
-    rmSync(this.file(file), { force: true });
+    retryFs(() => rmSync(this.file(file), { force: true }));
     this.checkpoint.datasets[file] = { pages: 0, rows: 0, cursor: "", skipped: reason, ...(missing ? { missing: true } : {}), bytes: 0, ...fallbackOf(prior) };
     this.save();
   }
@@ -428,9 +428,9 @@ export class Staging implements PageTarget {
    * checkpoint records `reason`, so a resumed refresh reads it in full too.
    */
   refill(file: string, reason: string): void {
-    rmSync(this.file(file), { force: true });
+    retryFs(() => rmSync(this.file(file), { force: true }));
     const merged = this.merged.get(file);
-    if (merged) rmSync(merged, { force: true });
+    if (merged) retryFs(() => rmSync(merged, { force: true }));
     this.merged.delete(file);
     this.checkpoint.datasets[file] = { pages: 0, rows: 0, cursor: "", bytes: 0, fallback: reason };
     this.save();

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import * as nodeFs from "node:fs";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import {
@@ -15,10 +15,13 @@ import {
   markFile,
   namedHolder,
   processAlive,
+  removeTemp,
+  retryBriefly,
   retryFs,
   takenOverText,
 } from "../build/lock.js";
 import { LocalIoError } from "../build/fs/errors.js";
+import { heldTemp, withFaults } from "./support/file-faults.mjs";
 import { tempDir } from "./support/tmp.mjs";
 
 const lockIn = () => path.join(tempDir("ai4snow-lock-"), "inst", "lock");
@@ -535,6 +538,25 @@ test("retryFs gives up after about 10 s, and never retries other errors or other
     assert.throws(() => retryFs(op.fn, { platform, sleep: () => assert.fail("no sleep") }), new RegExp(code));
     assert.equal(op.calls(), 1);
   }
+});
+
+test("FIX-322: retryBriefly waits 750 ms at most, then throws the operation's own error; removeTemp never throws and says whether the file is gone", () => {
+  const dir = tempDir("ai4snow-brief-");
+  const file = path.join(dir, "x.tmp");
+  writeFileSync(file, "x");
+  for (const code of ["EPERM", "EBUSY"])
+    withFaults({ platform: "win32", remove: heldTemp(code) }, ({ waits, tries }) => {
+      assert.throws(() => retryBriefly(() => unlinkSync(file)), { code });
+      assert.deepEqual([waits, tries.remove], [[50, 100, 200, 400], 5]);
+      assert.equal(removeTemp(file), false);
+    });
+  withFaults({ platform: "linux", remove: heldTemp("EPERM") }, ({ waits, tries }) => {
+    assert.equal(removeTemp(file), false);
+    assert.deepEqual([waits, tries.remove], [[], 1], "once, without a wait");
+  });
+  withFaults({ platform: "win32", remove: heldTemp("EBUSY", 4) }, () => assert.equal(removeTemp(file), true));
+  assert.equal(existsSync(file), false);
+  assert.equal(removeTemp(file), true, "gone already");
 });
 
 test("FIX-076: a lock's messages name its holder only in the form this CLI writes: the file may hold any text", () => {

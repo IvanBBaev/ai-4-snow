@@ -1,6 +1,6 @@
 // HISTORY-KEY-V2 (B-025; OD-31 C4, OD-08 as OD-56 I4-U19 amends it, OD-56 I4-Q23, OD-61 E1-B-303):
 // one instance key for every store, fingerprint keys per instance with a salt `forget` destroys,
-// and a key per story. A leaf: node built-ins, src/fs/ and the instance key only.
+// and a key per story. A leaf: node built-ins, src/fs/, the lock's retries and the instance key only.
 //
 //   <config>/history.key                      the installation key (B-252): 32 random bytes in hex, 0600
 //   <data>/state/<key>/keys.salt              the instance key's salt: 32 random bytes in hex, 0600
@@ -23,15 +23,24 @@
 // a crash or a reader at that moment can meet a partial file, which reads as unusable. A secret file is read
 // without following a link, only when it is a regular file with one link and the expected form;
 // anything else leaves the fingerprint out, never a plain hash.
+//
+// Windows refuses to remove a file that another program has open (FIX-322). Each removal here is tried again for up to
+// 750 ms; a temporary file that still stays (0600, in the same folder) fails no command by itself:
+//   a second link of the secret file   the secret counts as unusable until a read, which tries first, removes the link
+//   a file of its own                  the secret is used; the file holds a secret that lost the race and was never used or,
+//                                      without hard links, a copy. No read removes it, as its maker may still be at work:
+//                                      destroySalt, destroyStoryKey and the `forget` sweep (src/stores.ts) do, and for
+//                                      the installation key only a person
 
 import { createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, linkSync, lstatSync, opendirSync, openSync, type Dir, readSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fstatSync, linkSync, lstatSync, opendirSync, openSync, type Dir, readSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { fsyncDir, writeAll, writeFileAtomic } from "./fs/atomic.js";
 import { mkdirPrivate } from "./fs/dirs.js";
-import { errnoCode } from "./fs/errors.js";
+import { errnoCode, relativePath } from "./fs/errors.js";
 import { NOFOLLOW, nodeFs } from "./fs/ops.js";
 import { instanceKey } from "./identity.js";
+import { removeTemp, retryBriefly } from "./lock.js";
 
 /** The installation key, in the config folder (B-252's name). */
 export const INSTALL_KEY_FILE = "history.key";
@@ -109,6 +118,26 @@ function ensureFolder(dir: string, root?: string): void {
   }
 }
 
+/**
+ * A secret that was to be destroyed may still be there: a file that cannot be removed, or a folder whose names cannot all
+ * be read. The message names it below the data folder, never by an absolute path.
+ */
+export class SecretStaysError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SecretStaysError";
+  }
+}
+
+const notRemoved = (error: unknown, file: string, dataDir: string): SecretStaysError =>
+  new SecretStaysError(
+    errnoCode(error),
+    `${relativePath(file, dataDir)} in the data folder could not be removed (${errnoCode(error)}): the program that has it open must let it go, or the user removes it`,
+  );
+
 type SecretRead = { state: "ok"; key: Buffer } | { state: "absent" } | { state: "bad" };
 
 /** The temporary names a secret file is written under before it is linked: `.<name>.<16 hex>.tmp`. */
@@ -117,25 +146,32 @@ const tempsOf = (file: string): RegExp => new RegExp(`^\\.${path.basename(file).
 /**
  * Removes the temporary names beside `file`: with `ino`, only the ones that are a second link of
  * that file (a creator killed between its link and its removal, or one about to remove it);
- * without, every one (a destroyed secret leaves no copy). Never follows a link. True when one went.
+ * without, every one (a destroyed secret leaves no copy). Never follows a link. Returns the first one
+ * that is still there with its error, and why the folder's names could not all be read, if so.
  */
-function clearTemps(file: string, ino?: number): boolean {
+function clearTemps(file: string, ino?: number): { stays?: { file: string; error: unknown }; unread?: unknown } {
   const dir = path.dirname(file);
   const temp = tempsOf(file);
-  let removed = false;
-  const names = folderNames(dir, { left: COUNT_MAX, capped: false }).filter((name) => temp.test(name));
+  let stays: { file: string; error: unknown } | undefined;
+  const budget: NameBudget = { left: COUNT_MAX, capped: false };
+  const names = folderNames(dir, budget).filter((name) => temp.test(name));
   for (const name of names) {
     const full = path.join(dir, name);
-    try {
+    // A name that another process is removing right now may refuse the lstat too on Windows, so both are tried again.
+    const remove = (): void => {
       const stat = lstatSync(full);
-      if (ino !== undefined && (!stat.isFile() || stat.ino !== ino)) continue;
-      unlinkSync(full);
-      removed = true;
-    } catch {
-      /* gone already, or another process's: judged again by the caller */
+      if (ino === undefined ? !stat.isDirectory() : stat.isFile() && stat.ino === ino) unlinkSync(full);
+    };
+    try {
+      // The names share one wait: once one has stayed, each other is tried once.
+      if (stays === undefined) retryBriefly(remove);
+      else remove();
+    } catch (error) {
+      if (errnoCode(error) !== "ENOENT") stays ??= { file: full, error };
     }
   }
-  return removed;
+  const unread = budget.failed ?? (budget.capped ? Object.assign(new Error("too many names"), { code: "EOVERFLOW" }) : undefined);
+  return { ...(stays ? { stays } : {}), ...(unread === undefined ? {} : { unread }) };
 }
 
 /**
@@ -206,7 +242,8 @@ function createSecret(file: string, folder: boolean): Buffer | undefined {
   try {
     writeNew(temp, bytes);
     try {
-      linkSync(temp, file);
+      // Tried again on Windows first: there EPERM may pass, and the fallback below writes the file not whole at once.
+      retryBriefly(() => linkSync(temp, file));
     } catch (error) {
       const code = errnoCode(error);
       if (NO_HARD_LINKS.has(code)) writeNew(file, bytes);
@@ -215,7 +252,8 @@ function createSecret(file: string, folder: boolean): Buffer | undefined {
   } catch (error) {
     if (errnoCode(error) !== "EEXIST") return undefined;
   } finally {
-    rmSync(temp, { force: true });
+    // One that stays is judged by the read below: this call returns the secret `file` holds, or none.
+    removeTemp(temp);
   }
   try {
     fsyncDir(nodeFs, dir);
@@ -286,17 +324,27 @@ export function compareFingerprints(a: unknown, b: unknown): "same" | "changed" 
 
 /**
  * Removes one file or link (never what a link points to), and every temporary name beside it, so
- * no copy of the secret stays; true when the file was there.
+ * no copy of the secret stays; true when the file was there. Throws a SecretStaysError when one
+ * cannot be removed, or when the folder cannot be read whole and so may hold one: before the file
+ * goes, so the same call can be made again.
  */
-function removeEntry(file: string): boolean {
-  clearTemps(file);
+function removeEntry(file: string, dataDir: string): boolean {
+  const { stays, unread } = clearTemps(file);
+  if (stays) throw notRemoved(stays.error, stays.file, dataDir);
+  if (unread !== undefined) {
+    const code = errnoCode(unread);
+    // No folder, or a file in its place: no secret of ours is there.
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    const folder = `${relativePath(path.dirname(file), dataDir)} in the data folder`;
+    const why = code === "EOVERFLOW" ? `holds more than ${COUNT_MAX} names` : `could not be read whole (${code})`;
+    throw new SecretStaysError(code, `${folder} ${why}: a copy of the key ${path.basename(file)} may still be there, so it was not destroyed`);
+  }
   try {
-    lstatSync(file);
+    retryBriefly(() => unlinkSync(file));
   } catch (error) {
     if (errnoCode(error) === "ENOENT" || errnoCode(error) === "ENOTDIR") return false;
-    throw error;
+    throw notRemoved(error, file, dataDir);
   }
-  unlinkSync(file);
   try {
     fsyncDir(nodeFs, path.dirname(file));
   } catch {
@@ -311,7 +359,7 @@ function removeEntry(file: string): boolean {
  * keys keep theirs. True when there was a salt.
  */
 export function destroySalt(dataDir: string, key: string): boolean {
-  return removeEntry(saltFile(dataDir, key));
+  return removeEntry(saltFile(dataDir, key), dataDir);
 }
 
 /**
@@ -325,7 +373,7 @@ export function storyKey(dataDir: string, key: string, storyId: string, create =
 
 /** Deletes a story's key, and with it every value hash made under it. True when there was one. */
 export function destroyStoryKey(dataDir: string, key: string, storyId: string): boolean {
-  return removeEntry(storyKeyFile(dataDir, key, storyId));
+  return removeEntry(storyKeyFile(dataDir, key, storyId), dataDir);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -550,14 +598,26 @@ export interface KeyInventory {
   capped: boolean;
 }
 
-/** The names in a folder, without following a link, at most `budget.left` of them in all; sets `budget.capped` when some were left out. */
-function folderNames(dir: string, budget: { left: number; capped: boolean }): string[] {
+/** How many names may still be read, and whether folderNames left some out: past that number, or for an error. */
+interface NameBudget {
+  left: number;
+  capped: boolean;
+  failed?: unknown;
+}
+
+/**
+ * The names in a folder, without following a link, at most `budget.left` of them in all; sets `budget.capped` when some
+ * were left out, and `budget.failed` to the first error that kept names from being read (ELOOP for a link).
+ */
+function folderNames(dir: string, budget: NameBudget): string[] {
   const out: string[] = [];
   let handle: Dir;
   try {
-    if (!lstatSync(dir).isDirectory()) return out;
+    const stat = lstatSync(dir);
+    if (!stat.isDirectory()) throw Object.assign(new Error("not a folder"), { code: stat.isSymbolicLink() ? "ELOOP" : "ENOTDIR" });
     handle = opendirSync(dir);
-  } catch {
+  } catch (error) {
+    budget.failed ??= error;
     return out;
   }
   try {
@@ -569,8 +629,9 @@ function folderNames(dir: string, budget: { left: number; capped: boolean }): st
       budget.left--;
       out.push(entry.name);
     }
-  } catch {
-    /* a folder that vanished or cannot be read further: what was listed counts */
+  } catch (error) {
+    // A folder that vanished or cannot be read further: what was listed counts, unless the caller needs every name.
+    budget.failed ??= error;
   } finally {
     handle.closeSync();
   }

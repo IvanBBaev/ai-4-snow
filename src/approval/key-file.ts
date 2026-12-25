@@ -24,7 +24,7 @@
 // opened KeyObject cannot be.
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, scrypt } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import type { Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +32,7 @@ import { systemAclReader, grantsBroadAccess } from "../acl.js";
 import type { AclReader } from "../acl.js";
 import { signedText } from "../canon.js";
 import { ConfigError, InputError } from "../errors.js";
+import { removeTemp } from "../lock.js";
 import type { KeyFp } from "../story/types.js";
 
 /** approval-key.v1's public record: what load() returns and an instance policy pins. */
@@ -189,6 +190,11 @@ export interface PrivacyOptions {
   readAcl?: AclReader;
 }
 
+/** What create() takes besides: where it says that a temporary file of the key stayed. */
+export interface CreateOptions extends PrivacyOptions {
+  warn?: (line: string) => void;
+}
+
 /** The largest key file read: a real one is under 1 KiB. */
 export const MAX_FILE_BYTES = 64 * 1024;
 const REFUSED_HINT = "the person makes the folder 0700 and the file 0600, owned by them, with no link";
@@ -311,8 +317,11 @@ export async function loadKey(dir: string, options: PrivacyOptions = {}): Promis
   return readKeyState(dir, options)?.record ?? null;
 }
 
-/** Writes `text` as `file`, never over one: a private temporary file, linked to its name, then removed. */
-function writeNew(dir: string, file: string, text: string): void {
+/**
+ * Writes `text` as `file`, never over one: a private temporary file, linked to its name, then removed. One that cannot be
+ * removed changes nothing of the outcome (FIX-322): `warn` names it, as nothing removes it later.
+ */
+function writeNew(dir: string, file: string, text: string, warn?: (line: string) => void): void {
   const temporary = path.join(dir, `.${KEY_FILE}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   const fd = openSync(temporary, "wx", 0o600);
   try {
@@ -327,11 +336,12 @@ function writeNew(dir: string, file: string, text: string): void {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ConfigError(`an approval key exists already: ${file}`, AGAIN);
     throw error;
   } finally {
-    unlinkSync(temporary);
+    if (!removeTemp(temporary))
+      warn?.(`the temporary file ${temporary} could not be removed: it holds a sealed approval key, as the key file does, and the person removes it by hand`);
   }
 }
 
-export async function createKey(dir: string, passphrase: string, nowMs: number, options: PrivacyOptions = {}): Promise<ApprovalKeyRecord> {
+export async function createKey(dir: string, passphrase: string, nowMs: number, options: CreateOptions = {}): Promise<ApprovalKeyRecord> {
   if (typeof passphrase !== "string" || [...passphrase].length < MIN_PASSPHRASE)
     throw new InputError(`the passphrase has fewer than ${MIN_PASSPHRASE} characters`);
   if (!Number.isFinite(nowMs)) throw new InputError("the clock gave no time");
@@ -361,7 +371,7 @@ export async function createKey(dir: string, passphrase: string, nowMs: number, 
     pkcs8.fill(0);
   }
   const sealed: SealedKey = { kdf, cipher: CIPHER, iv: iv.toString("base64"), tag: tag.toString("base64"), ciphertext: ciphertext.toString("base64") };
-  writeNew(dir, file, `${JSON.stringify({ ...record, sealed }, null, 2)}\n`);
+  writeNew(dir, file, `${JSON.stringify({ ...record, sealed }, null, 2)}\n`, options.warn);
   return record;
 }
 

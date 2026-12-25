@@ -4,7 +4,7 @@
 // made again (B-915 journals `key-replaced`); v1 has no `rotate`.
 import type { KeyObject } from "node:crypto";
 import { createKey, fingerprint as keyFingerprint, loadKey, unlockKey } from "./key-file.js";
-import type { ApprovalKeyRecord, PrivacyOptions } from "./key-file.js";
+import type { ApprovalKeyRecord, CreateOptions, PrivacyOptions } from "./key-file.js";
 import type { KeyFp } from "../story/types.js";
 
 export { KDF, KEY_FILE, MIN_PASSPHRASE, NEW_KEY_MS } from "./key-file.js";
@@ -12,7 +12,7 @@ export type { ApprovalKeyFile, ApprovalKeyRecord, PrivacyOptions, SealedKey } fr
 
 export interface KeyApi {
   /** Creates the key, protected by the person's passphrase; refuses while a key exists. */
-  create(dir: string, passphrase: string, nowMs: number, options?: PrivacyOptions): Promise<ApprovalKeyRecord>;
+  create(dir: string, passphrase: string, nowMs: number, options?: CreateOptions): Promise<ApprovalKeyRecord>;
   /** The public record of the key in a directory, if there is one; refuses a file outside approval-key.v1 or open to others. */
   load(dir: string, options?: PrivacyOptions): Promise<ApprovalKeyRecord | null>;
   /** "SHA256:" and the base64url SHA-256 of the public key's DER SPKI. */

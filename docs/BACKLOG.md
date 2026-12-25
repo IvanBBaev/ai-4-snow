@@ -14477,7 +14477,8 @@ IDs from B-901.
   1. `story reconcile <id> [--phase n]`: one generated read POST lists the execution-history rows of
      the frame's account since the frame opened (instance clock) and returns per row only the
      trailer's fields (B-917's format, matched by B-020's `n=` tag against the journal's
-     `nonceTag`), never the script body or its output; B-331's read covers the same window: the
+     `nonceTag`, by the matching rules of B-918's step 4, FIX-170), never the script body or its
+     output; B-331's read covers the same window: the
      account's `sys_update_xml` rows, those of the frame's application and set by every account,
      the live rows of the ledger's targets and the frame tables' fingerprints.
   2. Reconciled with the journal (`verifyChain` first): `matched`; `missing` (a journaled POST
@@ -14486,8 +14487,9 @@ IDs from B-901.
      hold: another tool or a `curl`, OD-48's unreflected activity), which also covers B-331's
      changes by any account in the frame's application or set after T0 and live rows or
      fingerprints that moved without a journaled op; `forged` (a trailer whose `n=` or `jh=`
-     matches no journal line); and B-331's capture outcomes. An incomplete B-331 part is
-     reported, never `matched`.
+     matches no journal line, or two rows with one tag, FIX-170); and B-331's capture outcomes. An
+     incomplete B-331 part is reported, never `matched`. `discover`'s pages carry no tag: a
+     journaled `discover`'s rows are `untagged`, a count that does not pause (B-918's step 4).
   3. The anchored head: the journal's head equals the newest `jh=` the instance holds, or follows it
      only by lines written after that POST; a journal re-chained end to end (so `verifyChain`
      passes) is `headUnanchored`. Each signed approval line is verified again against the
@@ -15995,7 +15997,22 @@ IDs from B-901.
      B-907's `anchor()` (`matched`, `missing`, `outOfBand`, `forged`, `headUnanchored`); this item
      passes it each B-948 `agent-run` line of another account, so that run's row is read by its
      account, window and trailer tag. The apply's row gives `historyId`, `rollbackContext`,
-     `rollbackUntil`, `historyExpires` (B-908's horizon).
+     `rollbackUntil`, `historyExpires` (B-908's horizon). How a row is matched (FIX-170):
+     - By `findTrailer`'s rules only (B-020), never by a text search for `n=<tag>`. Whether the
+       history keeps a posted text whole is unverified (B-219): a row cut short has no suffix, so
+       no trailer, and matches nothing.
+     - A missing row, a cut one included, never gives `ran: "no"`: an `unknown` outcome stays
+       `unknown`.
+     - Rows with one tag are counted first: two or more are a mismatch, whatever their texts
+       (`forged`), and settle nothing. The tag is no secret, so a row can be a copy.
+     - A write's one row must also have the text whose SHA-256 its `started` line keeps
+       (`posted.sha256`), as read or with CRLF read as LF and one final line break dropped (what
+       `findTrailer` tolerates). Any other text, or a hash the read cannot make, matches nothing.
+       The hash is made on the instance, as no script text leaves it.
+     - `discover`'s pages are excluded: their trailers carry no tag and no journal line keeps one,
+       so this item does not reconcile them. A row with a `discover` trailer is never `matched`.
+       With the run id of a journaled `discover` of that account, inside that run's window, it is
+       only counted (`untagged`: evidence of nothing); any other is `outOfBand`.
   5. Findings: a capture or read-back mismatch pauses (B-920) or leaves the step `unverified` for a
      signed `--decide`; `forged` and `headUnanchored` pause; an unexplained change (`outOfBand`,
      `unexpected`, an update outside the ledger) goes to B-970 (own: pause; agent: breach).
@@ -16018,8 +16035,14 @@ IDs from B-901.
      with its row removed from the fake's history it is `missing`.
   6. B-902's contract test `test/story/contract/verify.test.js` runs without `todo` and passes
      against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
+  7. FIX-170: for an apply whose outcome is `unknown`, a cut row, a missing row and two rows with
+     one tag each leave it `unknown`, never `ran: "no"`, and the step is not `verified`; the two
+     rows are a `forged` finding. A row with the right tag whose text differs from
+     `posted.sha256` matches nothing, and neither does a row that only holds `n=<tag>` in its text.
+  8. FIX-170: a journaled `discover`'s row is `untagged`, never `matched` or `outOfBand`; a row
+     with a `discover` trailer that no journaled `discover` accounts for is `outOfBand`.
 - **Tests to add:** the golden; a case per bucket, finding and account kind, on a 3-minute offset;
-  the resolved-ledger and other-account cases.
+  the resolved-ledger and other-account cases; the rows of AC 7 and AC 8.
 - **Open points:** none on the levels. Decided by OD-66 (E6-Q1): v1 has the levels `structure` and
   `capture`, and `behaviour` with B-934; there is no `ui` level and no `--ac`. A criterion the
   CLI cannot read leaves the step `unverified`, for the person's signed
@@ -16248,7 +16271,7 @@ IDs from B-901.
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·
   **Depends on:** B-916, B-905, B-907, B-279, B-132, B-020, B-023, B-350, B-967, FIX-170 · **Effort:** M ·
   **Review:** security · **Stability:** stable ·
-  **Needs owner / live instance:** no (the window, and when "not found" is final, are `provisional` until PDI-6)
+  **Needs owner / live instance:** no (the window is `provisional` until PDI-6)
 - **Sources:** story epic; OD-52 (I4-Q7: a separate verb for an unknown outcome; the person's
   decision is the signed `story approve <id> --decide <step> --as …`; I4-Q8: capture is the next
   `story verify`'s; I4-F2: resolve without a re-run is never cut), OD-54 (I4-U5: FX-23's markers
@@ -16268,13 +16291,21 @@ IDs from B-901.
      user, instance) and posts one read-only, attributed script (golden, registered with
      B-967) that reads the run user's `sys_script_execution_history` rows started in a
      window around the run's start (B-350) and matches the run id and the trailer's `n=` there.
+     It matches by `findTrailer`'s rules only (B-020), never by a text search for `n=<tag>`
+     (FIX-170). A row cut short has no suffix, so no trailer, and matches nothing (whether the
+     history keeps a posted text whole is unverified, B-219). Rows with one tag are counted first:
+     two or more are a mismatch, whatever their texts, and none of them is read further. A write's
+     one row must also have the text whose SHA-256 its `started` line keeps (`posted.sha256`),
+     compared as B-918's step 4 says; any other text matches nothing.
   2. For a story apply it also parses that row's `L` markers on the instance: refs and `sys_id`s
      only, ≤ 1 KB a row; no script text or result leaves the instance.
   3. The answer `{ran, finished, historyId, rollbackContext, applied[], evidence}`, with the
      `command`, `ok` and `instance` that the row adds, all in `history-resolve.v1`: a matching row
-     is `yes`, with the markers' ledger; a missing row is `no` only when the register's facts make
-     the evidence complete and terminal (the window closed, no transaction of the user still
-     running, the retention covering it); anything less stays `unknown`.
+     is `yes`, with the markers' ledger. A missing row never gives `no` (FIX-170): no row, a cut
+     one, a row whose text differs and two rows with one tag all stay `unknown`, and `evidence`
+     says which. The register's facts (the window closed, no transaction of the user still
+     running, the retention covering it) go into `evidence` for the person who decides; they
+     never settle the outcome.
   4. It journals `resolved` in the run journal and the story journal. A story step settled
      `ran: "yes"` (all of the card's ops or some) is `applied` with that ledger, and B-906 allows
      next only `story verify`: its CHECK reconciles the read-back, capture and history of the
@@ -16290,15 +16321,19 @@ IDs from B-901.
      preview right after is refused with zero requests (`story verify` first); after the CHECK has
      reconciled ops 1…k and, for k < n, the person has signed a decision, the next preview shows
      ops 1…k `noop`.
-  2. A transaction still running with no row resolves `unknown`; a POST that never reached the
-     runtime resolves `no` only with the facts recorded (an injected register).
-  3. A right run id with a wrong `n=` does not match; no script text, result or value reaches the
-     answer or the journals (a static test, a canary).
+  2. A missing row stays `unknown`, never `ran: "no"`: with a transaction still running, and also
+     for a POST that never reached the runtime with every fact recorded (an injected register).
+     So do a cut row and two rows with one tag; each `evidence` differs (FIX-170).
+  3. A right run id with a wrong `n=` does not match; nor does a row that only holds the right
+     `n=<tag>` somewhere in its text, or a write's row whose text differs from `posted.sha256`
+     (FIX-170). No script text, result or value reaches the answer or the journals (a static
+     test, a canary).
   4. B-902's contract test `test/story/contract/history-resolve.test.js` runs without `todo` and
      passes against this module and against its fake under `test/story/fakes/` (Variant B lever 2).
-- **Tests to add:** the golden and its footprint row; FX-23 and the fake-runtime cases; CLI cases.
-- **Open points:** the window and when "not found" is final (PDI-6, which B-140 observes; proposed
-  `[D − 60 s, D + timeout + 120 s]` with the nonce).
+- **Tests to add:** the golden and its footprint row; FX-23 and the fake-runtime cases; the rows of
+  AC 2 and AC 3; CLI cases.
+- **Open points:** the window (PDI-6, which B-140 observes; proposed
+  `[D − 60 s, D + timeout + 120 s]` with the nonce). "Not found" is never final (FIX-170).
 
 ### B-922 — One writer lease per instance and account, one story in flight, and the budget in OD-51's units — 15 write runs, 50 records, 80 script POSTs — with sign-ins reported (STORY-LEASE)
 - **Wave:** W9 · **Lane:** STORY · **Milestone:** story-v1 · **Priority:** 1 ·

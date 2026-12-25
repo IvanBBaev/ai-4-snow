@@ -17,6 +17,9 @@ No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEAS
   and `next` prints each flag. A comma-separated list, a space, another letter case, an empty value and a repeated
   approval exit 64. A bare rule no longer unlocks a finding on a known table (`META-UNUSED-ALLOW`) (B-260).
 - Copilot CLI's recipe approves every `guide` topic, so `guide story` no longer asks there (FIX-083).
+- A write's `started` history line keeps `posted.sha256`, the SHA-256 of the whole text its POST carries, and
+  `history show` prints it; a later reader of the instance's execution history can tell a row whose text differs. The
+  journal's scrub is at version 6, so each history file is rewritten once more (FIX-170).
 - On a protected instance `--force` and a suppression comment no longer lower the PERF findings that block there
   (`META-SUPPRESS-IGNORED`): they resolve as `approve`, and only the person's `--allow <RULE>:<table>` in the command
   that confirms the run unlocks one rule on one table. `SN_PERF_ALLOW=<table>:<field>` in a profile names custom fields

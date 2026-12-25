@@ -116,6 +116,21 @@
                 "null"
               ],
               "description": "B-230: the id of the profile's valid authorisation record, null without one; only where the class in force was confidential."
+            },
+            "posted": {
+              "type": "object",
+              "required": [
+                "sha256"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "The SHA-256 of the whole text the write's POST carried, its wrapper and trailer included."
+                }
+              },
+              "additionalProperties": false,
+              "description": "FIX-170: on a write only; absent on a read, a probe and a line written before it."
             }
           }
         },

@@ -1754,7 +1754,7 @@ line holds the result's shape, its size, `hmac` and `maskVersion`. The shape giv
 its length and its first item's type (`"array(500) of object"`). Any key can be picked by the
 data (a count per user name, the candidates a script found to be admins), and the keys a script
 writes itself are in the script the `started` line keeps. The journal keeps no plain hash
-but `authId` (lines are `v: 3`, B-239): `hmac` is `<keyId>:<hex>`, an HMAC-SHA256 of the result as masked for
+but `authId` and a write's `posted.sha256` (below; lines are `v: 3`, B-239): `hmac` is `<keyId>:<hex>`, an HMAC-SHA256 of the result as masked for
 every output, as JSON with its keys sorted, `maskVersion` naming that masking (beside a `started` line's script, the one that masked it); a `started` line's
 `scriptHmac` is one of the script as sent, its `inputHmac` one of the run's input (the text whose
 SHA-256 is the dry run's `inputHash`), and each `--file` in its `flags.files` keeps its name, its
@@ -1784,15 +1784,16 @@ scrubbed by the next history read or write, which checks every file of the histo
 restored from a backup later too) and, until it is done, of the old layout's (`history` in
 `~/.config/ai-4-snow` or `AI4SNOW_HOME`): an old file loses its result values and plain result
 hashes, its shapes become maps, a line cut short by a crash that could hold a result keeps only
-its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":5}` line
+its id, time and outcome, and the file then starts with a `{"kind":"scrubbed","scrub":6}` line
 (a file that cannot be scrubbed yet gives a warning and is tried again next time; so does what is
 no regular file, such as a pipe or a link, which the sweep leaves alone, FIX-058: the instance's
 next entry, or `history purge --before`, still puts a scrubbed copy in a link's place); `history
-show` never prints an old value either. The scrub is at version 5 (FIX-186, which keeps only
+show` never prints an old value either. The scrub is at version 6 (FIX-170, which
+keeps a write's `posted`; version 5 is FIX-186's, which keeps only
 the members of each kind of line, below; version 4 is FIX-272's, which masks every
 free-text string of a line again at any depth, version 3 FIX-057's, version 2 B-239's, which drops
-the plain hashes above): a file that version 1 (B-252), 2, 3 or 4 marked, and the old layout's folder,
-are scrubbed once more, with every rule in one rewrite, and a file version 5 marked is rewritten again
+the plain hashes above): a file that version 1 (B-252), 2, 3, 4 or 5 marked, and the old layout's folder,
+are scrubbed once more, with every rule in one rewrite, and a file version 6 marked is rewritten again
 only when a line in it needs the scrub (one an older CLI added, or an append cut short) or when its
 marker names an older masking, or none (FIX-250). Since version 3 no part of a line is kept as it was unless it is JSON, and
 B-239's rule holds in every line it keeps or writes. A JSON part keeps only the members its kind has, as some version of
@@ -1872,7 +1873,9 @@ wrapper, and the `started` history line of the `run` or `probe --capabilities` k
 `story verify`; not built yet) matches a run by that tag, never by the trailer's text, so a line
 in a script that looks like the trailer, or a trailer copied from another run, is never taken
 for it; and a script that holds such a line is refused before it is sent
-(`META-TRAILER-FORGED`, [Analyzer gate](#analyzer-gate)). A `--raw` run has no wrapper and no
+(`META-TRAILER-FORGED`, [Analyzer gate](#analyzer-gate)). A write's `started` line also keeps
+`posted.sha256`, the SHA-256 of the whole text its POST carries, so such a reader can tell a row
+with the run's tag whose text differs (FIX-170). A `--raw` run has no wrapper and no
 nonce, and no journal line keeps a tag of a `discover`'s scripts: their trailers carry none. In
 the reason, the ticket and `<what>`, an `=` after a non-space is written `:`, so none of them
 reads as `n=` or another field of the trailer.

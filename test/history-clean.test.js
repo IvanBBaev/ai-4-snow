@@ -19,7 +19,7 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const CANARY = "canary-value-131";
 const SCRIPT = "return 2;";
 const PLAIN = [sha256(SCRIPT), sha256("input"), sha256("a,b\n1,2\n"), sha256(CANARY)];
-const MARKER = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 5, mask: MASK_VERSION });
+const MARKER = JSON.stringify({ v: 3, kind: "scrubbed", at: "2026-01-01T00:00:00.000Z", scrub: 6, mask: MASK_VERSION });
 const AT = "2026-01-03T00:00:00.000Z";
 
 const started = (id, extra = {}) => ({
@@ -218,7 +218,7 @@ test("a note of another scrub, or one that does not read, is none: the file is r
     change(file);
     (await newProcess()).readHistory("dev", home);
     assertClean(file);
-    assert.equal(noteOf(file).scrub, 5, name);
+    assert.equal(noteOf(file).scrub, 6, name);
   }
 });
 
@@ -285,7 +285,7 @@ test(
       // A note that would hide the dirty lines, were it read.
       const stat = openStat(file);
       const note = {
-        scrub: 5,
+        scrub: 6,
         signature: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
         inode: String(stat.ino),
         offset: Number(stat.size),
@@ -387,7 +387,7 @@ test("purge keeps the note with its file: --before notes the rewritten file, a w
 });
 
 test("what is added to a file a newer version marked is that version's to judge: the file is not rewritten and gets no note", async () => {
-  const newer = JSON.stringify({ v: 3, kind: "scrubbed", at: AT, scrub: 6 });
+  const newer = JSON.stringify({ v: 3, kind: "scrubbed", at: AT, scrub: 7 });
   const { home, file } = journal(`${newer}\n${text(WRITERS["B-017"])}`);
   const before = readFileSync(file, "utf8");
   readHistory("dev", home);

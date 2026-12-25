@@ -594,6 +594,30 @@ test("B-020: findTrailer returns nothing when the last line is not the trailer w
   assert.equal(findTrailer(wrapScript("return 1;", NONCE, {}, story), TAG)?.line, `// ai-4-snow 1.2.3 story r1 n=${TAG} story= frame= step= cp= jh= kfp=`);
 });
 
+test("FIX-170: findTrailer returns nothing for a row cut short, wherever the cut falls, though the cut text may still hold the run's n=<tag>", () => {
+  // A script longer than a cut would leave, with the tag in it: a text search finds the run where findTrailer finds none.
+  const posted = wrapScript(`var note = "n=${TAG}";\nreturn "${"x".repeat(200)}";`, NONCE, {}, attributionTrailer(RUN));
+  const [first, real] = linesOf(posted);
+  const suffixAt = first.length + 1 + real.length + 1;
+  assert.equal(findTrailer(posted, TAG)?.line, real);
+  const cuts = {
+    "in the wrapper's line": first.length - 50,
+    "right after the wrapper's line": first.length,
+    "in the trailer": first.length + 10,
+    "in the trailer's tag": suffixAt - 2,
+    "after the whole trailer, before the suffix": suffixAt - 1,
+    "at the suffix's start": suffixAt,
+    "in the suffix": suffixAt + 20,
+    "one character short": posted.length - 1,
+  };
+  for (const [what, end] of Object.entries(cuts)) {
+    const row = posted.slice(0, end);
+    assert.ok(row.includes(`n=${TAG}`), what);
+    for (const text of [row, `${row}\n`, row.replace(/\n/g, "\r\n")]) assert.equal(findTrailer(text, TAG), undefined, what);
+  }
+  assert.equal(findTrailer("", TAG), undefined, "an empty row");
+});
+
 test("B-020 and B-967: wrappedParts and findTrailer read a wrapped text alike: the literal's nonce tags the trailer findTrailer picks, right before the suffix, and parameters that imitate it stay in A4S.params", () => {
   const story = attributionTrailer({ ...RUN, command: "story" }, "evidence");
   const look = `// ai-4-snow 1.2.3 story r1 n=${TAG} story=s1`;

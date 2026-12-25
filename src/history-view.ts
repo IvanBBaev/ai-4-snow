@@ -29,7 +29,7 @@ function shownScript(line: Record<string, unknown>, script: string): string {
 
 /** A fingerprint as the journal writes it (src/keys.ts keyedFingerprint), or as a layout before the key id wrote it (a bare run), in the members that hold one: eight digits and a long run read as a vendor's token. */
 const FINGERPRINT = /^([0-9a-f]{8}:)?[0-9a-f]{64}$/;
-const FINGERPRINTS = new Set(["scriptHmac", "inputHmac", "hmac"]);
+const FINGERPRINTS = new Set(["scriptHmac", "inputHmac", "hmac", "sha256"]);
 
 /**
  * The members the CLI writes in a fixed form, never as free text: an id, a time, a version, a name the CLI

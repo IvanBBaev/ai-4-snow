@@ -825,13 +825,14 @@ export const handler: Handler = async (ctx) => {
   } catch {
     sentAt = undefined;
   }
+  // One set of options for the POST and for the hash of its text. A write always has a nonce: --raw is refused in write mode.
+  const wrapped = { ...options, hooks, trailer };
+  const journaled = writeMode && nonce ? { ...sent, posted: postedScript(script, nonce, wrapped, profile.protected) } : sent;
   const result = await sendRun(
     profile,
     script,
     {
-      ...options,
-      hooks,
-      trailer,
+      ...wrapped,
       ...(nonce ? { nonce } : {}),
       fetchImpl: ctx.deps.fetchImpl,
       ...(ctx.deps.signal ? { signal: ctx.deps.signal } : {}),
@@ -852,7 +853,7 @@ export const handler: Handler = async (ctx) => {
       writeMode,
       stderr: ctx.io.stderr,
       ahead: () => {
-        ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, sent, tag, historyWarnings), writeMode, historyWarnings);
+        ahead = journalAhead(ctx, profile, () => startedLine(ctx, profile, "run", runId, flags, journaled, tag, historyWarnings), writeMode, historyWarnings);
         return ahead.failure;
       },
     },

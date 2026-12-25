@@ -6,7 +6,7 @@ import { authIdField } from "../mandate.js";
 import { historyWrite, journalAhead, type WriteAheadFailure } from "../flags/write-ahead.js";
 import { ProtectedError } from "../errors.js";
 import { bindIdentity, deriveKey, keyedFingerprint, SecretStaysError, storeKey, type DerivedKey } from "../keys.js";
-import { type appendHistory, HISTORY_VERSION, newRunId, type HistoryCommand, type JournalFile } from "../history.js";
+import { type appendHistory, HISTORY_VERSION, newRunId, sha256, type HistoryCommand, type JournalFile } from "../history.js";
 import { sweepExpired } from "../store/cas.js";
 import { recordProduction } from "../knowledge/identity.js";
 import { knowledgeDir } from "../knowledge/store.js";
@@ -146,6 +146,8 @@ export interface Sent {
   input?: InputRecord;
   /** Each `--file`'s bytes, by its name. */
   contents?: Readonly<Record<string, Uint8Array>>;
+  /** FIX-170: a write's whole posted text; its `started` line keeps the SHA-256. */
+  posted?: string;
 }
 
 /**
@@ -190,8 +192,10 @@ export function journalFlags(flags: Record<string, unknown>, key: DerivedKey | u
 /**
  * A command's `started` line; a run's keeps an HMAC of the input its dry run prints the hash of
  * (B-017, B-239), and a run's or a probe's an HMAC of its script and the `nonceTag` of the nonce
- * its POST is wrapped with, never the nonce (B-020). No plain hash: every fingerprint is
- * `<keyId>:<hex>` under the instance key's history key, and a line without that key has none.
+ * its POST is wrapped with, never the nonce (B-020). Every fingerprint is
+ * `<keyId>:<hex>` under the instance key's history key, and a line without that key has none. The one
+ * plain hash of a posted text is a write's `posted.sha256` (FIX-170): that text holds the run's random
+ * nonce, which no line keeps, so the hash confirms no guess of the script.
  */
 export function startedLine(
   ctx: Context,
@@ -224,6 +228,7 @@ export function startedLine(
     ...(waiver ? { ticketWaiver: waiver } : {}),
     ...(key && sent?.input ? { inputHmac: keyedFingerprint(key, signedText("input", sent.input)) } : {}),
     ...(tag !== undefined ? { nonceTag: tag } : {}),
+    ...(sent?.posted !== undefined ? { posted: { sha256: sha256(sent.posted) } } : {}),
     ...(sent ? { ...(key ? { scriptHmac: keyedFingerprint(key, sent.script) } : {}), script: sent.script } : {}),
   };
 }

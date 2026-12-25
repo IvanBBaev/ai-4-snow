@@ -6,6 +6,7 @@
 // single flight the started line goes once the flight is held (the lock, the markers read, a write's
 // marker on disk) and before the sign-in: B-023's refusals write none, and a line that cannot be
 // written lands the flight as not sent, its marker removed.
+// FIX-170: a write's started line keeps `posted.sha256`, the SHA-256 of the very text its POST carries.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -17,7 +18,7 @@ import { sendRun } from "../../build/flags/timeout.js";
 import { POSTED_NONCE } from "../../build/input-hash.js";
 import { runScript } from "../../build/runner.js";
 import { isRetryableCode } from "../../build/fs/errors.js";
-import { historyFile, readHistory } from "../../build/history.js";
+import { historyFile, JOURNAL_FIELDS, readHistory } from "../../build/history.js";
 import { approvedArgv, dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
 import { fakeFetch, scriptResult, scriptsBackground } from "../support/fake-fetch.mjs";
 import { tempDir } from "../support/tmp.mjs";
@@ -360,6 +361,37 @@ const PLANT = {
     writeFileSync(path.join(flightOf(env), "inflight"), "not a folder");
   },
 };
+
+test("FIX-170: a write's started line holds posted.sha256, the SHA-256 of the text its POST carries, on disk before the POST; a read's and a probe's hold none", async () => {
+  const writes = [
+    ...RUNS,
+    ["a write with a file", "dev", (files) => ["run", files.write, "-i", "dev", ...WRITE_FLAGS, "--file", `input=${files.write}`], true],
+    ["a probe", "dev", () => ["probe", "--capabilities", "-i", "dev"], false],
+  ];
+  const hashes = new Set();
+  for (const [label, name, argv, writeMode] of writes) {
+    const { env, files } = setup();
+    let text;
+    let atPost;
+    const instance = fakeFetch(
+      scriptsBackground((call) => {
+        text = call.body.get("script");
+        atPost = readHistory(name, dataDir(env)).at(-1)?.started;
+        return scriptResult(1)(call);
+      }),
+    );
+    const { json } = await runCli(argv(files), { env, fetchImpl: instance.fetchImpl, approve: true });
+    assert.ok(text && atPost, `${label}: ${JSON.stringify(json)}`);
+    assert.deepEqual(atPost.posted, writeMode ? { sha256: sha256(text) } : undefined, label);
+    if (!writeMode) continue;
+    hashes.add(atPost.posted.sha256);
+    // history show prints it whole (its schema is checked by runCli).
+    const shown = await runCli(["history", "show", atPost.id, "-i", name], { env });
+    assert.deepEqual(shown.json.entry.started.posted, atPost.posted, label);
+  }
+  assert.equal(hashes.size, 3);
+  assert.deepEqual(JOURNAL_FIELDS["posted.sha256"], ["B-918", "B-921"], "the field names its readers");
+});
 
 test("B-024 on B-023: before any request the run's flight is held and then its started line is on disk, flushed: nothing is sent unless both are", async () => {
   for (const [label, name, argv, writeMode] of RUNS) {

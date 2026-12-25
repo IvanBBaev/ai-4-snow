@@ -145,6 +145,16 @@ test("a generated line keeps the generator, the story and both HMACs, never the 
   );
 });
 
+test("FIX-170: a generated write's line keeps the SHA-256 of its posted text, and only a hash of that shape", () => {
+  const env = testEnv();
+  const generator = { name: "sample-apply", version: 1 };
+  const postedSha256 = "0123456789abcdef".repeat(4);
+  assert.deepEqual(generatedLine(generator, CHANGE_SET, run(keyFor(env), { postedSha256 })).line.posted, { sha256: postedSha256 });
+  assert.equal("posted" in generatedLine(generator, CHANGE_SET, run(keyFor(env))).line, false);
+  for (const bad of ["", postedSha256.toUpperCase(), postedSha256.slice(1), `${postedSha256}0`, `${postedSha256}\n`, CANARY])
+    assert.throws(() => generatedLine(generator, CHANGE_SET, run(keyFor(env), { postedSha256: bad })), /history: the hash of a posted text is 64 hex digits/);
+});
+
 test("a fake story apply writes its started line before the POST, and the change set's canary reaches no line or history output", async () => {
   const env = testEnv();
   writeInstance(env, "dev");

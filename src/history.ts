@@ -131,6 +131,11 @@ export interface JournalFile {
   hmac?: string;
 }
 
+/** FIX-170: what a write's `started` line keeps of its POST's text: 64 hex digits. */
+export interface PostedText {
+  sha256: string;
+}
+
 export interface StartedEntry {
   v: LineVersion;
   kind: "started";
@@ -159,6 +164,11 @@ export interface StartedEntry {
   inputHmac?: string;
   /** B-020: the tag of the nonce a run's or a probe's POST is wrapped with, which its trailer carries as `n=`; never the nonce. */
   nonceTag?: string;
+  /**
+   * FIX-170: the SHA-256 of the whole text a write's POST carries, so a reader of execution history tells a row with
+   * this run's tag whose text differs. Plain, as the text holds the run's random nonce, which no line keeps.
+   */
+  posted?: PostedText;
   /**
    * B-239: `<keyId>:<hex>`, an HMAC of the script as sent under the instance key's history key; absent
    * without a key. A v2 line held a plain `scriptSha256`: the sweep replaces it from the stored script.
@@ -238,9 +248,10 @@ export interface FinishedEntry {
 
 /**
  * Every field of a `finished` line, with who reads it. A field the CLI writes and no consumer is
- * named for does not belong on the line: the journal test fails on a field missing here.
+ * named for does not belong on the line: the journal test fails on a field missing here. Of a
+ * `started` line it names `posted.sha256` alone (FIX-170).
  */
-export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly string[]>> = {
+export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry | "posted.sha256", readonly string[]>> = {
   v: ["history show", "history list"],
   kind: ["history show", "history list"],
   id: ["history show", "history list"],
@@ -257,6 +268,7 @@ export const JOURNAL_FIELDS: Readonly<Record<keyof FinishedEntry, readonly strin
   historyExpiresSource: ["B-298"],
   instanceTime: ["history show", "B-921", "B-918", "B-907", "B-320"],
   staleIdentity: ["history show", "B-964"],
+  "posted.sha256": ["B-918", "B-921"],
 };
 
 export interface BlockedEntry {
@@ -420,8 +432,9 @@ interface SweepOptions extends HistoryOptions {
  * string of a line, at any depth, is masked again as `history show` reads it, so a file a shallower sweep marked
  * is swept once more. 5 (FIX-186): a JSON part keeps only its kind's members and is written as JSON.stringify writes
  * its value, and a line of no kind this CLI writes is dropped, so a file an earlier version found clean is judged again.
+ * 6 (FIX-170): a write's `started` line has `posted`, which a version 5 rewrite would drop.
  */
-const SCRUB_VERSION = 5;
+const SCRUB_VERSION = 6;
 export const HISTORY_LOCK_WAIT_MS = 10_000;
 /** A scrub or purge renews its file's lock at least this often while it streams; the lock's TTL is this plus LOCK_GRACE_MS (B-022). */
 const HISTORY_RENEW_MS = 10_000;
@@ -680,7 +693,7 @@ function scrubHashes(line: Record<string, unknown>, keyOf?: HistoryOptions["keyO
  */
 export function scrubLine(line: unknown, keyOf?: HistoryOptions["keyOf"]): unknown {
   if (!isRecord(line)) return line;
-  // Every version: a v3 line never holds a plain hash, but one that does (an older CLI's append after the marker, an edit) loses it too.
+  // Every version: a v3 line never holds a plain hash of what these name, but one that does (an older CLI's append after the marker, an edit) loses it too.
   if (isLineVersion(line.v) && (line.kind === "started" || line.kind === "blocked")) return scrubHashes(line, keyOf);
   if (isLineVersion(line.v)) {
     if (line.kind !== "finished" || !isRecord(line.result)) return line;
@@ -803,6 +816,7 @@ const STARTED_CUTS: Cuts<StartedEntry> = {
   ticketWaiver: scalar,
   inputHmac: scalar,
   nonceTag: scalar,
+  posted: closed({ sha256: scalar } satisfies Cuts<PostedText>),
   scriptHmac: scalar,
   script: scalar,
   scriptMasked: scalar,
@@ -1251,7 +1265,8 @@ function isShown(value: unknown): boolean {
  */
 function pieceValue(piece: Piece): unknown {
   if (!("text" in piece)) {
-    const shown = Object.entries(leadingMembers(piece.head)).filter(([name, value]) => name !== "result" && isShown(value));
+    // `posted` goes whole (FIX-170): without its hash, which the next line drops, it says nothing.
+    const shown = Object.entries(leadingMembers(piece.head)).filter(([name, value]) => name !== "result" && name !== "posted" && isShown(value));
     // Without plain hashes at any level.
     const view = JSON.parse(JSON.stringify(Object.fromEntries(shown)), (name, item: unknown) => (PLAIN_HASH_NAMES.has(name) ? undefined : item)) as object;
     return placeholderLine(piece.head, piece.bytes, "oversized") ?? { ...view, oversized: piece.bytes };
@@ -1362,7 +1377,7 @@ function rewriteFile(file: string, first: string, map: (line: FileLine) => strin
   return written;
 }
 
-/** The members that held a plain hash before B-239 (v2 lines, and B-211's results). */
+/** The members that held a plain hash before B-239 (v2 lines, and B-211's results); a write's `posted.sha256` (FIX-170) is no such one. */
 const PLAIN_HASH_NAMES = new Set(["scriptSha256", "inputHash", "sha256"]);
 
 /**
@@ -2105,6 +2120,7 @@ const GENERATOR_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const STORY_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** protocol.ts `nonceTag`: 16 hex digits. */
 const NONCE_TAG = /^[0-9a-f]{16}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 /** The codes a generated script's finished line keeps of its outcome (runner.ts): closed sets, never free text. */
 const OUTCOME_CODES: { readonly [name in "ran" | "failure" | "cancel"]: ReadonlySet<string> } = {
   ran: new Set<Ran>(["no", "yes", "unknown"]),
@@ -2208,6 +2224,8 @@ export interface GeneratedRun {
   ticket?: string | null;
   /** protocol.ts `nonceTag` of the nonce the POST is wrapped with: 16 hex digits. */
   nonceTag?: string;
+  /** FIX-170: the SHA-256 of the whole text the POST carries, 64 hex digits; the caller of a write always gives it. */
+  postedSha256?: string;
 }
 
 /**
@@ -2216,7 +2234,7 @@ export interface GeneratedRun {
  * `wrapScript(script, runNonce, params, trailer)`. The line's `scriptHmac` is always of that body
  * and its `inputHmac` of those parameters. The line keeps `generated`, `story`, `scriptHmac` and
  * `inputHmac` and no flags, and never the body or any value of the input. Of the members it takes
- * from `run`, the story and step ids, the run id, the time and the nonce tag are held to their fixed
+ * from `run`, the story and step ids, the run id, the time, the nonce tag and the posted text's hash are held to their fixed
  * forms; the profile's instance, host and user and the CLI version are kept as every line keeps
  * them, and the person's `reason` and `ticket` are masked as on every line (B-276). A story POST
  * writes it (appendHistory) before it posts, and its finished line through `generatedFinishedLine`.
@@ -2229,6 +2247,7 @@ export function generatedLine(
   if (!isGeneratedBy(generator)) throw new TypeError("history: a generated line names its generator by name and positive integer version");
   if (!isStoryStep(run.story)) throw new TypeError("history: a generated line names its story and step, each in the form story new takes");
   if (run.nonceTag !== undefined && !NONCE_TAG.test(run.nonceTag)) throw new TypeError("history: a nonce tag is 16 hex digits");
+  if (run.postedSha256 !== undefined && !SHA256_HEX.test(run.postedSha256)) throw new TypeError("history: the hash of a posted text is 64 hex digits");
   if (!RUN_ID.test(run.id) || !isIsoTime(run.at)) throw new TypeError("history: a generated line's id is a run id and its time an ISO instant");
   const script = regenerate(generator.name, generator.version, input);
   const { key } = run;
@@ -2247,6 +2266,7 @@ export function generatedLine(
     ticket: run.ticket ?? null,
     ...(key ? { inputHmac: keyedFingerprint(key, generatedInputText(generator, input)) } : {}),
     ...(run.nonceTag !== undefined ? { nonceTag: run.nonceTag } : {}),
+    ...(run.postedSha256 !== undefined ? { posted: { sha256: run.postedSha256 } } : {}),
     ...(key ? { scriptHmac: keyedFingerprint(key, script) } : {}),
     generated: { name: generator.name, version: generator.version },
     story: { id: run.story.id, step: run.story.step },

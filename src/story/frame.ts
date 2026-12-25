@@ -627,7 +627,7 @@ function roleAdmits(frame: Frame, ctx: FrameContext): boolean {
   try {
     answer = ctx.roleKinds(frame.envRole);
   } catch {
-    return false; // B-965 not built: the frame refuses
+    return false; // the table cannot answer: the frame refuses
   }
   if (answer.requires.some((requirement) => !ctx.met.includes(requirement))) return false;
   if (answer.kinds === "frame") return true;

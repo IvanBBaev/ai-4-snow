@@ -2,6 +2,7 @@
 // The key is a test key made here: it verifies only with the fake transport (QM-11).
 import { generateKeyPairSync, sign } from "node:crypto";
 import { signedText } from "../../build/canon.js";
+import { kindsFor } from "../../build/environments.js";
 import { dataPolicy } from "../../build/policy.js";
 import { frame as example } from "../story/fakes/examples.js";
 
@@ -38,13 +39,6 @@ export const kindStage = (kind) => STAGES[kind] ?? "off";
 export const OUTSIDE_PAIRS = new Set(["data sys_user_role", "data sys_security_acl", "config sys_script_include"]);
 export const KINDS = { kindStage, allows: (kind, table) => !OUTSIDE_PAIRS.has(`${kind} ${table}`) };
 
-/** B-965's table as its spec states it. */
-export function roleKinds(role) {
-  if (role === "pdi" || role === "dev") return { kinds: "frame", requires: [] };
-  if (role === "test") return { kinds: ["data"], requires: ["notifications-off", "authorisation-record"] };
-  return { kinds: [], requires: [] };
-}
-
 /** The context in which FRAME holds at OPENED: every fact the caller reads, overridable. */
 export function context(more = {}) {
   const { policy: policyInput = {}, profile: profileInput = {}, ...rest } = more;
@@ -58,7 +52,7 @@ export function context(more = {}) {
     key: { keyFp: FRAME.keyFp, publicKey: PUBLIC_KEY, test: true },
     profile,
     policy: dataPolicy({ profile: FRAME.profile, dataClass: "synthetic", protected: false, role, record: "missing", ...policyInput }),
-    roleKinds,
+    roleKinds: kindsFor,
     met: [],
     kinds: KINDS,
     journal: { firstOpenedAt: FRAME.openedAt, handles: [] },

@@ -15,11 +15,12 @@ import { register } from "node:module";
 import path from "node:path";
 import { create as createKey, KEY_FILE, unlock as unlockKey } from "../../build/approval/key.js";
 import { H, signedText } from "../../build/canon.js";
+import { kindsFor } from "../../build/environments.js";
 import { matchesNeverPattern, neverRows, isTableMatcher } from "../../build/never/index.js";
 import { dataPolicy } from "../../build/policy.js";
 import { runFlow } from "../../build/story/flow.js";
 import { createRuntime, loadSeed, PRINT_PREFIX } from "../../eval/fake-glide/index.mjs";
-import { KINDS, roleKinds } from "./frame.mjs";
+import { KINDS } from "./frame.mjs";
 import { PORTS, useHarness, ZERO } from "./story-ports.mjs";
 import { tempDir } from "./tmp.mjs";
 
@@ -216,7 +217,7 @@ export async function createHarness() {
         key: { keyFp, publicKey: spki, test: true },
         profile: { name: PROFILE.name, role: PROFILE.role, account: PROFILE.account, singleUser: true, userShared: false },
         policy: dataPolicy({ profile: PROFILE.name, dataClass: "synthetic", protected: false, role: "undeclared", record: "missing" }),
-        roleKinds,
+        roleKinds: kindsFor,
         met: [],
         kinds: KINDS,
         journal: { firstOpenedAt: frame.openedAt, handles: [] },

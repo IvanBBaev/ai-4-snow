@@ -138,7 +138,7 @@ test("the role: declared at add and equal to the frame's; a test role needs both
   for (const host of ["acme.example.test", "dev00000.service-now.com.example.test", "dev123.service-now.com"])
     assert.equal(reason(checkFrame(signFrame({ ...FRAME, instance: { ...FRAME.instance, host } }), context(), OPENED)), "frame:env-role", host);
   assert.equal(reason(checkFrame(FRAME, context({ policy: { role: "dev" } }), OPENED)), "frame:env-role");
-  // B-965 not built (its stub throws): the frame refuses.
+  // A table that cannot answer: the frame refuses.
   const notBuilt = () => {
     throw new Error("not built");
   };

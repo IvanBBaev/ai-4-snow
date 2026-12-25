@@ -41,7 +41,7 @@ import { childrenOf, isFunction, isVariableName, unwrap } from "./ast.js";
 import { endsWithKeywordStart, hasKeyword, isKeywordPiece, startsWithKeywordEnd } from "./encoded-query.js";
 import { JAVA_ROOTS } from "./java-roots.js";
 import { memberNameOf } from "./invocations.js";
-import type { Binding, ScopeAnalysis } from "./scope.js";
+import { everyWriteIs, type NameTest, type ScopeAnalysis } from "./scope.js";
 import { mayBeOther, type Values } from "./values.js";
 
 /** The wrapper's own members (`API` in src/protocol.ts): any other use of A4S may re-point them (FIX-041). */
@@ -151,10 +151,10 @@ export function paramsTrust(ctx: TrustContext): ParamsTrust {
   };
 
   /** A number, a boolean, null or undefined whatever the script does: a literal, arithmetic, a variable every write of which is one (a loop counter). */
-  const numeric = (expr: AnyNode, seen: Set<Binding>, depth = 0): boolean => {
+  const numberShape = (expr: AnyNode, depth: number, name: NameTest): boolean => {
     const e = unwrap(expr);
     if (depth >= MAX_NUMBER_STEPS) return false;
-    const of = (part: AnyNode): boolean => numeric(part, seen, depth + 1);
+    const of = (part: AnyNode): boolean => numberShape(part, depth + 1, name);
     switch (e.type) {
       case "Literal":
         return e.regex === undefined && (e.bigint !== undefined || e.value === null || typeof e.value === "number" || typeof e.value === "boolean");
@@ -170,23 +170,13 @@ export function paramsTrust(ctx: TrustContext): ParamsTrust {
         return of(e.consequent) && of(e.alternate);
       case "SequenceExpression":
         return of(e.expressions[e.expressions.length - 1]!);
-      case "Identifier": {
-        const binding = scopes.resolve(e);
-        if (!binding || binding.kind === "implicit") return false;
-        // A variable that reaches itself (`i = i + 1`) is a number on that path when its other writes are.
-        if (seen.has(binding)) return true;
-        if (seen.size >= MAX_NUMBER_STEPS) return false;
-        seen.add(binding);
-        return binding.definitions.every((d) => {
-          if (d.kind === "update") return true;
-          if (d.kind === "compound") return d.operator !== "+=" || (d.node.type === "AssignmentExpression" && of(d.node.right));
-          return (d.kind === "init" || d.kind === "assign") && d.value !== undefined && of(d.value);
-        });
-      }
+      case "Identifier":
+        return name(e, depth);
       default:
         return false;
     }
   };
+  const numeric = everyWriteIs(scopes, numberShape, { follows: (binding) => binding.kind !== "implicit", most: MAX_NUMBER_STEPS });
 
   /** `o[k]` in the body of `for (k in o)`, `o` a variable written at most once: an own or enumerable member of `o`, never a prototype or a built-in function. */
   const forInKey = (member: MemberExpression): boolean => {
@@ -215,7 +205,7 @@ export function paramsTrust(ctx: TrustContext): ParamsTrust {
 
   /** A member reached by a name the analyzer cannot read: a write, a call or a pattern's key (`read` false), or a read. */
   const unread = (member: MemberExpression | undefined, key: AnyNode, read: boolean): void => {
-    if (numeric(key, new Set())) return;
+    if (numeric(key)) return;
     if (member && plainReceiver(member.object)) return;
     if (member && read && forInKey(member)) return;
     trim = false;

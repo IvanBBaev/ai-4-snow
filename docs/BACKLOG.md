@@ -27012,6 +27012,26 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Open points:** some password managers offer a `.env` file as a pipe. Today such a profile works while its writer answers; step 2 ends that.
   If a user needs it, a profile gets a read with a time limit instead.
 
+### FIX-329 — A variable written many times and read many times is judged in linear time
+- **Wave:** FIX · **Lane:** ANALYZER · **Milestone:** 0.9-preview · **Priority:** 2 ·
+  **Depends on:** FIX-198 · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** no
+- **Sources:** FIX-198's growth tests in `test/analyzer/kb-conditions.test.js`, two of which ("names set by default", "indexes of a list")
+  stand at 15 to 21 times of an allowed 24 on c1d8acb7 and failed at 25.2 and 25.3 on a Windows runner, on a branch that does not
+  move them. Several rules ask at each read of a variable what all its writes come to, so a variable written n times and read n
+  times costs n times n.
+- **Files:** `src/analyzer/scope.ts`, `src/analyzer/params-trust.ts`, `src/analyzer/invocations.ts`, `src/analyzer/policy/prerun.ts`,
+  `query-script.ts`, `correctness.ts`, `dangerous.ts` and `never.ts` in `src/analyzer/rules/`, growth tests, CHANGELOG.md.
+- **What to do:** each such question is answered once a variable, with the answer it has today: cycles, depths and limits count as
+  before. Not here: `unmodeled.ts` (FIX-321), `ownersOf` and what asks it (FIX-325), `readStrings` (FIX-326).
+- **Acceptance criteria:** the two growth tests keep their bound and move away from it; scripts of n writes and n reads of one variable are
+  judged in time linear in n for each rule changed; no verdict of FIX-138's comparison (`test/support/verdict-compare.mjs`) differs; the
+  developer negative corpus keeps 0 blocks.
+- **Tests to add:** the growth at larger sizes, which the code before fails by a wide margin; the shared answer against a walk of every
+  write at each read, with cycles, the depth and the count of variables.
+- **Known issue (the cut):** `check` and `run` take seconds on a script that writes and reads one variable thousands of times. Nothing is
+  sent meanwhile. Workaround: split the script, or give the parts variables of their own.
+
 ### FIX-437 — Parse the packaged skill description as YAML
 - **Wave:** FIX · **Lane:** AGENT · **Milestone:** 0.9-preview · **Priority:** 1 ·
   **Depends on:** B-401 · **Review:** contract · **Stability:** stable

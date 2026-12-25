@@ -5490,12 +5490,18 @@ export function neverRule(
   const isGlideProperties = (object: AnyNode, ctx: WalkContext): boolean =>
     stripGlobal(globalName(object, ctx.scopes) ?? aliasedGlobalName(object, ctx.scopes) ?? "") === "GlideProperties";
 
+  const keysTaken = new Map<Binding, ReadonlyArray<string | undefined>>();
   /**
    * The keys a binding was taken under by destructuring: `var { setProperty: sp } = gs`,
    * `({ set } = x)`, a loop head's, a parameter's or a catch clause's `{ set }`, also inside a rest
-   * element (`...[{ set }]`); undefined for a computed key the analyzer cannot resolve.
+   * element (`...[{ set }]`); undefined for a computed key the analyzer cannot resolve. Read once a variable (FIX-329).
    */
-  const destructuredKeys = (binding: NonNullable<ReturnType<ScopeAnalysis["resolve"]>>, ctx: WalkContext): Array<string | undefined> => {
+  const destructuredKeys = (binding: Binding, ctx: WalkContext): ReadonlyArray<string | undefined> => {
+    let keys = keysTaken.get(binding);
+    if (!keys) keysTaken.set(binding, (keys = readDestructuredKeys(binding, ctx)));
+    return keys;
+  };
+  const readDestructuredKeys = (binding: Binding, ctx: WalkContext): Array<string | undefined> => {
     const stack: AnyNode[] = [];
     for (const definition of binding.definitions) {
       const node = definition.node;
@@ -5763,6 +5769,20 @@ export function neverRule(
     } else if (at.position === "query") queryRoots.add(at.root);
   };
 
+  /** Whether every value of a variable is a function of the script's that returns no value, read once a variable (FIX-329). */
+  const ownConstructors = new Map<Binding, boolean>();
+  const buildsOwnObject = (binding: Binding): boolean => {
+    let known = ownConstructors.get(binding);
+    if (known === undefined) {
+      const bodies = binding.definitions.map((d) => (d.kind === "function" ? d.node : d.value));
+      known =
+        bodies.length > 0 &&
+        bodies.every((body) => body !== undefined && (body.type === "FunctionDeclaration" || body.type === "FunctionExpression") && !returnsValue(body));
+      ownConstructors.set(binding, known);
+    }
+    return known;
+  };
+
   /**
    * True when `new <callee>(…)` may create a record, so its first argument is a table argument: a
    * record class, or a class the analyzer does not know (the script's own, an alias, a computed
@@ -5771,13 +5791,7 @@ export function neverRule(
   const mayCreateRecord = (callee: AnyNode, ctx: WalkContext): boolean => {
     // The script's own constructor that returns no value builds its own object, not a record.
     const own = callee.type === "Identifier" ? ctx.scopes.resolve(callee) : undefined;
-    const bodies = own?.definitions.map((d) => (d.kind === "function" ? d.node : d.value)) ?? [];
-    if (
-      bodies.length > 0 &&
-      bodies.every((body) => body !== undefined && (body.type === "FunctionDeclaration" || body.type === "FunctionExpression") && !returnsValue(body))
-    ) {
-      return false;
-    }
+    if (own && buildsOwnObject(own)) return false;
     const name = globalName(callee, ctx.scopes) ?? aliasedGlobalName(callee, ctx.scopes);
     if (name === undefined) return true;
     const bare = stripGlobal(name);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
-import { analyzeScopes, isConstant } from "../../build/analyzer/scope.js";
+import { analyzeScopes, everyWriteIs, isConstant } from "../../build/analyzer/scope.js";
 
 const scopesOf = (script) => {
   const parsed = parseSource(createSource(script));
@@ -154,4 +154,55 @@ test("scopeOf maps each scope-creating node; function bodies share the function 
   assert.equal(fnScope.children[0].kind, "block");
   assert.equal(fnScope.parent, scopes.program);
   assert.equal(scopes.program.parent, scopes.global);
+});
+
+test("everyWriteIs answers as a walk of every write at each read does: cycles, the depth and the count of variables (FIX-329)", () => {
+  const DEPTH = 6;
+  // The kind: a number literal, or a sum of such; a string is none.
+  const shape = (e, depth, name) => {
+    if (depth > DEPTH) return false;
+    if (e.type === "Literal") return typeof e.value === "number";
+    if (e.type === "BinaryExpression") return shape(e.left, depth + 1, name) && shape(e.right, depth + 1, name);
+    return e.type === "Identifier" && name(e, depth);
+  };
+  const walked = (scopes, expr, most) => {
+    const seen = new Set();
+    const name = (id, depth) => {
+      const binding = scopes.resolve(id);
+      if (!binding || binding.definitions.length === 0) return false;
+      if (seen.has(binding)) return true;
+      if (seen.size >= most) return false;
+      seen.add(binding);
+      return binding.definitions.every((d) => {
+        if (d.kind === "update") return true;
+        if (d.kind === "compound") return d.operator !== "+=" || shape(d.node.right, depth + 1, name);
+        return (d.kind === "init" || d.kind === "assign") && shape(d.value, depth + 1, name);
+      });
+    };
+    return shape(expr, 0, name);
+  };
+  let state = 329;
+  const random = (n) => (state = (state * 48271) % 2147483647) % n;
+  const value = (depth) => {
+    if (depth > 0 && random(3) === 0) return `(${value(depth - 1)} + ${value(depth - 1)})`;
+    const kind = random(12);
+    return kind === 0 ? "'x'" : kind < 5 ? "1" : `v${random(8)}`;
+  };
+  const write = () => [`v${random(8)} = ${value(2)};`, `v${random(8)} += ${value(1)};`, `v${random(8)} -= 'x';`, `v${random(8)}++;`][Math.min(random(9), 3)];
+  const answers = { true: 0, false: 0 };
+  for (let round = 0; round < 600; round++) {
+    const writes = Array.from({ length: 1 + random(10) }, write).join("\n");
+    const reads = Array.from({ length: 12 }, () => `(${value(2)});`).join("\n");
+    const { program, scopes } = scopesOf(`var ${Array.from({ length: 8 }, (_, i) => `v${i} = 1`).join(", ")};\n${writes}\n${reads}`);
+    for (const most of [2, 4, Infinity]) {
+      const is = everyWriteIs(scopes, shape, { follows: (binding) => binding.definitions.length > 0, most });
+      for (const { expression } of program.body.slice(-12)) {
+        const expected = walked(scopes, expression, most);
+        answers[expected]++;
+        assert.equal(is(expression), expected, `most ${most}: ${writes}\n${reads}`);
+        assert.equal(is(expression), expected, "asked again");
+      }
+    }
+  }
+  assert.ok(answers.true > 2_000 && answers.false > 2_000, JSON.stringify(answers));
 });

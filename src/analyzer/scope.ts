@@ -86,6 +86,71 @@ export function isConstant(binding: Binding): boolean {
   return kind === "init" || kind === "assign" || kind === "function" || kind === "class";
 }
 
+/** Asks about a name whose value counts, at the depth of the expression that holds it: false where the answer is no already. */
+export type NameTest = (id: Identifier, depth: number) => boolean;
+
+/**
+ * Whether an expression is of one kind (a number, no name) whatever the script does: `shape` tells it of an expression
+ * at a depth and asks `name` about each variable whose value counts, and a variable is of the kind where every write of
+ * it is. One that reaches itself (`i = i + 1`) is where its other writes are; one `follows` refuses, or past `most`
+ * variables, is not. What the writes of a variable come to is read once for each depth, so n reads of a variable
+ * written n times cost n and not n times n (FIX-329). `shape` must hold only where all it asks does.
+ */
+export function everyWriteIs(
+  scopes: ScopeAnalysis,
+  shape: (expr: AnyNode, depth: number, name: NameTest) => boolean,
+  { follows, most = Infinity }: { follows: (binding: Binding) => boolean; most?: number },
+): (expr: AnyNode) => boolean {
+  interface Use {
+    readonly binding: Binding;
+    readonly depth: number;
+    /** The variables its writes ask about, each where it is met first; null where a write is not of the kind. */
+    asks?: readonly Use[] | null;
+    /** The answer for a read of the variable alone. */
+    alone?: boolean;
+  }
+  const uses = new Map<Binding, Map<number, Use>>();
+  const useOf = (binding: Binding, depth: number): Use => {
+    let at = uses.get(binding);
+    if (!at) uses.set(binding, (at = new Map()));
+    let use = at.get(depth);
+    if (!use) at.set(depth, (use = { binding, depth }));
+    return use;
+  };
+  /** The variables `ask` asks about, or null where it does not hold. */
+  const asked = (ask: (name: NameTest) => boolean): Use[] | null => {
+    const met = new Map<Binding, Use>();
+    const holds = ask((id, depth) => {
+      const binding = scopes.resolve(id);
+      if (!binding || !follows(binding)) return false;
+      if (!met.has(binding)) met.set(binding, useOf(binding, depth));
+      return true;
+    });
+    return holds ? [...met.values()] : null;
+  };
+  const isKind = (use: Use, seen: Set<Binding>): boolean => {
+    const { binding, depth } = use;
+    if (seen.has(binding)) return true;
+    if (seen.size >= most) return false;
+    seen.add(binding);
+    if (use.asks === undefined)
+      use.asks = asked((name) =>
+        binding.definitions.every((d) => {
+          if (d.kind === "update") return true;
+          if (d.kind === "compound") return d.operator !== "+=" || (d.node.type === "AssignmentExpression" && shape(d.node.right, depth + 1, name));
+          return (d.kind === "init" || d.kind === "assign") && d.value !== undefined && shape(d.value, depth + 1, name);
+        }),
+      );
+    return use.asks !== null && use.asks.every((next) => isKind(next, seen));
+  };
+  return (expr) => {
+    const all = asked((name) => shape(expr, 0, name));
+    if (all?.length === 1) return (all[0]!.alone ??= isKind(all[0]!, new Set()));
+    const seen = new Set<Binding>();
+    return all !== null && all.every((use) => isKind(use, seen));
+  };
+}
+
 class ScopeImpl implements Scope {
   readonly children: Scope[] = [];
   readonly bindings = new Map<string, Binding>();
@@ -110,17 +175,27 @@ class ScopeImpl implements Scope {
   }
 }
 
+/** What {@link isScriptFunction} found of each variable: every call of it asks (FIX-329). */
+const scriptFunctions = new WeakMap<Binding, boolean>();
+
 /** A function the script defines: the walk sees its body. */
 export function isScriptFunction(callee: AnyNode, scopes: ScopeAnalysis): boolean {
   if (callee.type === "FunctionExpression" || callee.type === "ArrowFunctionExpression") return true;
   if (callee.type !== "Identifier") return false;
   const binding = scopes.resolve(callee);
-  if (!binding || binding.definitions.length === 0) return false;
-  return binding.definitions.every(
-    (d) =>
-      d.kind === "function" ||
-      ((d.kind === "init" || d.kind === "assign") && (d.value?.type === "FunctionExpression" || d.value?.type === "ArrowFunctionExpression")),
-  );
+  if (!binding) return false;
+  let known = scriptFunctions.get(binding);
+  if (known === undefined) {
+    known =
+      binding.definitions.length > 0 &&
+      binding.definitions.every(
+        (d) =>
+          d.kind === "function" ||
+          ((d.kind === "init" || d.kind === "assign") && (d.value?.type === "FunctionExpression" || d.value?.type === "ArrowFunctionExpression")),
+      );
+    scriptFunctions.set(binding, known);
+  }
+  return known;
 }
 
 /**

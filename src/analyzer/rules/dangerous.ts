@@ -1119,10 +1119,15 @@ export function dangerousRule(options: DangerousRuleOptions = {}): WalkRule {
   };
 
   /** A use of a variable (USED_FACT): not where it is declared or written, nor where it is only read or tested. */
+  /** The names each variable is declared or written by, asked at each of its uses (FIX-329). */
+  const writtenBy = new Map<Binding, ReadonlySet<Identifier>>();
   const noteUse = (node: Identifier, ctx: WalkContext): void => {
     if (!isVariableName(ctx.parent, ctx.key)) return;
     const binding = ctx.scopes.resolve(node);
-    if (!binding || binding.declarations.includes(node) || binding.definitions.some((d) => d.target === node)) return;
+    if (!binding) return;
+    let names = writtenBy.get(binding);
+    if (!names) writtenBy.set(binding, (names = new Set([...binding.declarations, ...binding.definitions.map((d) => d.target)])));
+    if (names.has(node)) return;
     if (isDirectCallee(node, ctx) || flowOf(node, ctx) !== undefined) ctx.addFact(binding, USED_FACT, node.start);
   };
 

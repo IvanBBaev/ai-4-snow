@@ -1107,6 +1107,9 @@ missing}`, `ran: "no"`, exit 1, and never `writesMayHaveCommitted`. `error.kind`
   its value, instead of failing in the transport with a misleading error; an IPv6 proxy address
   (`http://[::1]:3128`) works; and a refused setting no longer stops a `run`, `probe` or
   `discover` that `NO_PROXY` sends directly to the instance (FIX-001).
+- `check` and `run` judge a script that writes one variable many times and reads it as often in time that grows with the
+  script: several rules went through all of a variable's writes again at each read, so twice the script took up to four
+  times as long. No verdict changes (FIX-329).
 - `run` lists `build`, `live`, `capture`, `excerpt` and (with `--verbose`) `scope` in `untrusted`, a
   spilled summary those it keeps, and `kb` when `kb.stale` quotes what the instance reported; text in them that
   looks like instructions adds the warning (FIX-098). The warnings about another platform build and

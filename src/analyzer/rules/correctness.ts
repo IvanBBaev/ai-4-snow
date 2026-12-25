@@ -48,7 +48,7 @@ import { heldMethods, mayRebind, memberNameOf, methodRuns, OWN_BUILT_INS, runsOt
 import { A4S_MEMBERS } from "../params-trust.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { READ_ONLY_SINKS } from "../record-escapes.js";
-import type { Binding, Definition, Scope, ScopeAnalysis } from "../scope.js";
+import { everyWriteIs, type Binding, type Definition, type NameTest, type Scope, type ScopeAnalysis } from "../scope.js";
 import type { Position } from "../types.js";
 import { aliasedGlobalName, globalName, isUntyped, likely, mayBeOther, type Values, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
@@ -1103,10 +1103,10 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
    * a literal, arithmetic, a comparison, and a variable every write of which is one (a loop counter).
    * Past {@link MAX_VALUE_DEPTH} operators or {@link MAX_OWNER_CHAIN} variables it is not (fail closed).
    */
-  const numeric = (expr: AnyNode, ctx: WalkContext, seen: Set<Binding> = new Set(), depth = 0): boolean => {
+  const numberShape = (expr: AnyNode, depth: number, name: NameTest): boolean => {
     const e = unwrap(expr);
     if (depth >= MAX_VALUE_DEPTH) return false;
-    const of = (part: AnyNode): boolean => numeric(part, ctx, seen, depth + 1);
+    const of = (part: AnyNode): boolean => numberShape(part, depth + 1, name);
     switch (e.type) {
       case "Literal":
         return e.regex === undefined && (e.bigint !== undefined || e.value === null || typeof e.value === "number" || typeof e.value === "boolean");
@@ -1125,23 +1125,17 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
       case "AssignmentExpression":
         if (e.operator === "=") return of(e.right);
         return !["+=", "||=", "&&=", "??="].includes(e.operator) || (of(e.left) && of(e.right));
-      case "Identifier": {
-        const binding = ctx.binding(e);
-        // A global may be set through the global object (`this.i = …`): never a counter.
-        if (!binding || binding.kind === "implicit") return false;
-        // A variable that reaches itself (`i = i + 1`) is a number on that path when its other writes are.
-        if (seen.has(binding)) return true;
-        if (seen.size >= MAX_OWNER_CHAIN) return false;
-        seen.add(binding);
-        return binding.definitions.every((d) => {
-          if (d.kind === "update") return true;
-          if (d.kind === "compound") return d.operator !== "+=" || (d.node.type === "AssignmentExpression" && of(d.node.right));
-          return (d.kind === "init" || d.kind === "assign") && d.value !== undefined && of(d.value);
-        });
-      }
+      case "Identifier":
+        return name(e, depth);
       default:
         return false;
     }
+  };
+  let numbers: ((expr: AnyNode) => boolean) | undefined;
+  const numeric = (expr: AnyNode, ctx: WalkContext): boolean => {
+    // A global may be set through the global object (`this.i = …`): never a counter.
+    numbers ??= everyWriteIs(ctx.scopes, numberShape, { follows: (binding) => binding.kind !== "implicit", most: MAX_OWNER_CHAIN });
+    return numbers(expr);
   };
 
   /** A key whose value the code fixes: a literal, or a template with no `${…}`. */
@@ -2831,6 +2825,8 @@ function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRu
     functions.push(node);
   };
   const recordVariables = new Map<Binding, boolean>();
+  /** For each variable, whether a write of it makes a record in place, read once however many variables hold it (FIX-329). */
+  const madeInPlace = new Map<Binding, boolean>();
   /**
    * A value that may be a GlideRecord or GlideRecordSecure: typed so, or a variable whose record
    * (through its plain aliases) may be one made in place, A4S.table(…) through an alias of A4S too.
@@ -2852,7 +2848,11 @@ function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRu
       }
       const value = ctx.values.bindingValue(binding);
       const beyond = source !== undefined && source !== root && value.some((v) => v.kind === "Unknown");
-      known = beyond || mayBeRecord(value) || root.definitions.some((d) => d.value !== undefined && made(d.value, ctx.scopes, ctx.values).fresh);
+      known = beyond || mayBeRecord(value) || madeInPlace.get(root);
+      if (known === undefined) {
+        known = root.definitions.some((d) => d.value !== undefined && made(d.value, ctx.scopes, ctx.values).fresh);
+        madeInPlace.set(root, known);
+      }
       recordVariables.set(binding, known);
     }
     return known;
@@ -3340,7 +3340,27 @@ function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRu
       return group;
     };
 
-    const isParameter = (binding: Binding): boolean => binding.definitions.some((d) => d.kind === "param");
+    // What the writes of a variable come to, read once a variable: each write of its record asks (FIX-329).
+    const parameters = new Map<Binding, boolean>();
+    const isParameter = (binding: Binding): boolean => {
+      let known = parameters.get(binding);
+      if (known === undefined) parameters.set(binding, (known = binding.definitions.some((d) => d.kind === "param")));
+      return known;
+    };
+    /** `single`: at most one write of the variable may give a record object at all; `others`: the writes that may give more than a record made in place or no record. */
+    const valuesOfRoot = new Map<Binding, { single: boolean; others: readonly Definition[] }>();
+    const rootValues = (root: Binding): { single: boolean; others: readonly Definition[] } => {
+      let known = valuesOfRoot.get(root);
+      if (!known) {
+        const written = root.definitions.map((d) => ({ d, made: d.value === undefined ? undefined : made(d.value, scopes, values) }));
+        known = {
+          single: written.filter(({ made: m }) => m === undefined || m.fresh || !m.unloaded).length <= 1,
+          others: written.filter(({ made: m }) => !m?.unloaded).map(({ d }) => d),
+        };
+        valuesOfRoot.set(root, known);
+      }
+      return known;
+    };
     let unloading: { readonly unloads: ReadonlySet<Binding | Place>; readonly keeps: ReadonlySet<Binding | Place> } | undefined;
     /**
      * The parameters, and the places the calls give a record to, whose function may unload the record it
@@ -3765,11 +3785,7 @@ function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRu
       const resetLoops = resetLoopsOf(site, group);
       const holds = (load: AnyNode): boolean => load.start >= last && resetLoops.every((loop) => repeats(loop, load));
       // Shared only when the root holds one record: one of its values may be a record object at all.
-      const objects = group.root.definitions.filter((d) => {
-        const m = d.value === undefined ? undefined : made(d.value, scopes, values);
-        return m === undefined || m.fresh || !m.unloaded;
-      });
-      const evidence = objects.length <= 1 ? group.members : new Set<Binding>([site.binding]);
+      const evidence = rootValues(group.root).single ? group.members : new Set<Binding>([site.binding]);
       // An alias that may hold the record of an earlier turn is this record only where it was just written;
       // its own loads count while it is not written again.
       const sameRecord = (binding: Binding, load: AnyNode): boolean => {
@@ -4149,9 +4165,7 @@ function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRu
         // variable may hold there is a record made in place or no record at all.
         const precedes = (node: AnyNode, fn: AnyNode): boolean => fn !== write.fn || node.start < write.call.end || loops.some((loop) => repeats(loop, node));
         const mayLoad = group.loads.some((p) => !write.own.has(p.self) && precedes(p.node, p.fn));
-        const madeHere = group.root.definitions.every(
-          (d) => !precedes(d.node, functionOf(d.node)) || (d.value !== undefined && made(d.value, scopes, values).unloaded),
-        );
+        const madeHere = !rootValues(group.root).others.some((d) => precedes(d.node, functionOf(d.node)));
         certain = !group.overflow && !mayLoad && madeHere;
         test = !certain && needsTest(site, group, false);
       } else {

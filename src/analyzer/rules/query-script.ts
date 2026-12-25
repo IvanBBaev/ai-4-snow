@@ -82,7 +82,7 @@ import {
 } from "../text-fold.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge, type QuerySite } from "../query-body.js";
-import type { Binding, Definition } from "../scope.js";
+import { everyWriteIs, type Binding, type Definition, type NameTest } from "../scope.js";
 import type { AnalyzeOptions, Finding, Position } from "../types.js";
 import { aliasedGlobalName, globalName, likely, mayBeOther, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
@@ -999,10 +999,10 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
   };
 
   /** Whether an expression gives no member name a script could define: a number, a boolean, a `typeof` (`list[i]` with a loop counter, `list[n - 1]`). */
-  const nameless = (node: AnyNode, ctx: WalkContext, seen: Set<Binding>, depth = 0): boolean => {
+  const namelessShape = (node: AnyNode, depth: number, name: NameTest): boolean => {
     const n = unwrap(node);
     if (depth > MAX_QUERY_DEPTH) return false;
-    const next = (e: AnyNode): boolean => nameless(e, ctx, seen, depth + 1);
+    const next = (e: AnyNode): boolean => namelessShape(e, depth + 1, name);
     switch (n.type) {
       case "Literal":
         return typeof n.value !== "string";
@@ -1019,28 +1019,20 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
         return next(n.expressions[n.expressions.length - 1]!);
       case "AssignmentExpression":
         return n.operator === "=" ? next(n.right) : next(n.left) && next(n.right);
-      case "Identifier": {
-        const binding = ctx.binding(n);
-        if (!binding || binding.definitions.length === 0) return false;
-        // A binding met again on its own path: its other definitions decide.
-        if (seen.has(binding)) return true;
-        seen.add(binding);
-        return binding.definitions.every((d) => {
-          if (d.kind === "update") return true;
-          if (d.kind === "init" || d.kind === "assign") return d.value !== undefined && next(d.value);
-          return d.kind === "compound" && (d.operator !== "+=" || (d.node.type === "AssignmentExpression" && next(d.node.right)));
-        });
-      }
+      case "Identifier":
+        return name(n, depth);
       default:
         return false;
     }
   };
+  let namelessKeys: ((node: AnyNode) => boolean) | undefined;
 
   /** The member names a computed key may give: its strings when the analyzer knows them all, none for a nameless key; undefined: any name. */
   const keyNames = (key: AnyNode, ctx: WalkContext): readonly string[] | undefined => {
     const values = ctx.values.valueOf(key);
     if (values.every((v) => v.kind === "Str")) return values.map((v) => (v.kind === "Str" ? v.value : ""));
-    return nameless(key, ctx, new Set()) ? [] : undefined;
+    namelessKeys ??= everyWriteIs(ctx.scopes, namelessShape, { follows: (binding) => binding.definitions.length > 0 });
+    return namelessKeys(key) ? [] : undefined;
   };
 
   /**
@@ -1753,28 +1745,31 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
        * known texts. The strings around a value's script (`bodyJudge`'s spans) are read without it.
        */
       let givenBackRead = false;
+      /** Bindings whose values were all marked in {@link followed}, or are being. */
+      const followedBindings = new Set<Binding>();
       /** Marks the strings a whole value is made of as followed: every `javascript:` of theirs is in the value judged. */
-      const markFollowed = (node: AnyNode, depth: number, seen: Set<Binding>): void => {
+      const markFollowed = (node: AnyNode, depth: number): void => {
         if (depth > MAX_QUERY_DEPTH || followed.has(node)) return;
         followed.add(node);
         const n = unwrap(node);
         if (n.type === "BinaryExpression" || n.type === "LogicalExpression") {
-          markFollowed(n.left, depth, seen);
-          markFollowed(n.right, depth, seen);
+          markFollowed(n.left, depth);
+          markFollowed(n.right, depth);
         } else if (n.type === "TemplateLiteral") {
-          for (const sub of n.expressions) markFollowed(sub, depth, seen);
+          for (const sub of n.expressions) markFollowed(sub, depth);
         } else if (n.type === "ConditionalExpression") {
-          markFollowed(n.consequent, depth, seen);
-          markFollowed(n.alternate, depth, seen);
+          markFollowed(n.consequent, depth);
+          markFollowed(n.alternate, depth);
         } else if (n.type === "AssignmentExpression") {
-          markFollowed(n.right, depth, seen);
+          markFollowed(n.right, depth);
         } else if (n.type === "SequenceExpression") {
-          markFollowed(n.expressions[n.expressions.length - 1]!, depth, seen);
+          markFollowed(n.expressions[n.expressions.length - 1]!, depth);
         } else if (n.type === "Identifier") {
+          // Once a binding: a second walk finds each of its values marked, and one per read costs reads times values (FIX-329).
           const binding = ctx.scopes.resolve(n);
-          if (!binding || seen.has(binding)) return;
-          seen.add(binding);
-          for (const definition of binding.definitions) if (definition.value) markFollowed(definition.value, depth + 1, seen);
+          if (!binding || depth >= MAX_QUERY_DEPTH || followedBindings.has(binding)) return;
+          followedBindings.add(binding);
+          for (const definition of binding.definitions) if (definition.value) markFollowed(definition.value, depth + 1);
         }
       };
 
@@ -1952,7 +1947,7 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
         // The value engine follows the names an expression holds, which `with` may shadow.
         const values = follow && withSeen ? [] : ctx.values.valueOf(node);
         if (values.length > 0 && values.every((v) => v.kind === "Str")) {
-          if (follow) markFollowed(node, depth, new Set());
+          if (follow) markFollowed(node, depth);
           return alt(values.map((v) => known((v as { value: string }).value)));
         }
         if (follow) followed.add(node);

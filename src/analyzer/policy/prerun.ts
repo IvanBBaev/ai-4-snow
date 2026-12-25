@@ -589,9 +589,14 @@ function isForceable(f: PolicyFinding, flags: PolicyFlags, context: PolicyContex
 function unverifiedFilterFindings(findings: readonly PolicyFinding[]): PolicyFinding[] {
   const out: PolicyFinding[] = [];
   const done = new Set<number | string>();
+  /** The first finding of an unknown field on each binding. */
+  const unknown = new Map<number | string, PolicyFinding>();
+  for (const k of findings) {
+    if ((k.rule === "KB-UNKNOWN-FIELD" || k.rule === "KB-FIELD-ON-CHILD") && k.binding !== undefined && !unknown.has(k.binding)) unknown.set(k.binding, k);
+  }
   for (const w of findings) {
     if (!BULK_WRITE_RULES.has(w.rule) || w.binding === undefined || done.has(w.binding)) continue;
-    const kb = findings.find((k) => (k.rule === "KB-UNKNOWN-FIELD" || k.rule === "KB-FIELD-ON-CHILD") && k.binding === w.binding);
+    const kb = unknown.get(w.binding);
     if (!kb) continue;
     done.add(w.binding);
     out.push({

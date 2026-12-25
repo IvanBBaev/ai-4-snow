@@ -393,11 +393,17 @@ export function memberWriterTargets(node: CallExpression, ctx: InvocationContext
   }
   // A writer taken from `Object` or `Reflect` by a pattern or a member's name `methodRuns` does not read (review round 2).
   const callee = unwrap(node.callee);
-  if (targets.length === 0 && callee.type === "Identifier" && mayHoldWriter(callee, ctx, new Set())) {
+  if (targets.length === 0 && callee.type === "Identifier" && holdsWriter(callee, ctx)) {
     const first = argumentAt(node.arguments, 0);
     targets.push(first && first.type !== "SpreadElement" ? first : undefined);
   }
   return targets;
+}
+
+/** {@link mayHoldWriter} of a variable called, read once a variable: each call of it asks (FIX-329). */
+function holdsWriter(callee: Identifier, ctx: InvocationContext): boolean {
+  const binding = ctx.scopes.resolve(callee);
+  return binding !== undefined && bindingAnswer(ctx, "writer", binding, true, () => mayHoldWriter(callee, ctx, new Set()));
 }
 
 /**

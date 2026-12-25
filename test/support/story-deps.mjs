@@ -173,15 +173,27 @@ export async function createHarness() {
       return keyFp;
     },
     async sign(type, x) {
+      const length = await journalLength(inFlight?.story ?? null);
       const signature = signText(null, Buffer.from(signedText(type, x), "utf8"), privateKey).toString("base64");
-      record.push({ what: "signed", verb: inFlight?.verb ?? null, actor: inFlight?.actor ?? null, type, x: structuredClone(x), hash: H(type, x), signature });
+      record.push({
+        what: "signed",
+        verb: inFlight?.verb ?? null,
+        actor: inFlight?.actor ?? null,
+        type,
+        x: structuredClone(x),
+        hash: H(type, x),
+        signature,
+        journalLength: length,
+      });
+      harness.afterSignature?.(type);
       return signature;
     },
   };
   /** The person reads every prompt (a second a line) and types the code it asks for. */
   const person = {
     async readLine(prompt) {
-      record.push({ what: "shown", verb: inFlight?.verb ?? null, actor: inFlight?.actor ?? null, text: prompt });
+      const length = await journalLength(inFlight?.story ?? null);
+      record.push({ what: "shown", verb: inFlight?.verb ?? null, actor: inFlight?.actor ?? null, text: prompt, journalLength: length });
       clock.t += 1000 * prompt.split("\n").length;
       return /Type (\S+) to sign: $/.exec(prompt)?.[1] ?? "";
     },
@@ -205,6 +217,8 @@ export async function createHarness() {
     passphrase: PASSPHRASE,
     publicKey: spki,
     key: { record: keyRecord },
+    /** Called with the type of each signature before its command goes on, when a test sets it. */
+    afterSignature: undefined,
     get fetches() {
       return fetches;
     },

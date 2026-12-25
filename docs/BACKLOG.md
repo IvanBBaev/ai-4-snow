@@ -15736,7 +15736,7 @@ IDs from B-901.
   3. It shows the summary (escaped, at most 40 lines, the budget and the horizon included), asks
      the attestation about another write path (a "yes" needs a second confirmation), the typed
      name and the passphrase (B-913), signs the frame, writes `frame.r<rev>.json` write-once with
-     the facts in its `platform` block, and journals `opened`.
+     the facts in its `platform` block, and journals `frame`.
   4. `open` on a story that has a frame is its next revision (same `storyUid`), accepted only when
      every step of the previous one is verified or decided and inside the horizon; a wider one
      (B-908's `compareRevision`) needs `--widen`, else `widen-needed`; the previous becomes
@@ -15777,7 +15777,7 @@ IDs from B-901.
      one of a family without a recorded default, exit 3 `precondition: horizon-unknown` at `open`
      and at `resume`, with nothing signed or written.
   3. Without a controlling terminal, under `CI` or after three wrong passphrases nothing is
-     written; with the passphrase `frame.r1.json` and one `opened` line exist and the signature
+     written; with the passphrase `frame.r1.json` and one `frame` line exist and the signature
      verifies; a harness marker only warns.
   4. A second revision before the first is reconciled is refused; a wider one without `--widen`
      is `widen-needed`, with it r2 is signed and r1 `closed`; a `rollbackUntil` 47 h ahead makes

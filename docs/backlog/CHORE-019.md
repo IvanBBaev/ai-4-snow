@@ -1,7 +1,7 @@
 ---
 id: CHORE-019
 title: The coverage gate gives the same figures for the same code: a line or a branch is covered when any process ran it
-status: todo
+status: done 9b9200b8
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview

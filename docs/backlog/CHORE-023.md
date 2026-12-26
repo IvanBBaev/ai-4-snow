@@ -1,7 +1,7 @@
 ---
 id: CHORE-023
 title: `0.1.0-rc.1` goes to npm: the release workflow and the public package metadata
-status: todo
+status: done 56bc5464
 wave: CHORE
 lane: INFRA
 milestone: 0.9-preview

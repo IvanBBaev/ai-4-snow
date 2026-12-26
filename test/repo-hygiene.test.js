@@ -277,7 +277,7 @@ test("the story job: three OSes with Node 24.x, 3 minutes for its test step, sum
   assert.deepEqual(STORY_LEGS, [
     { os: "ubuntu-latest", node: "24.x" },
     { os: "windows-latest", node: "24.x" },
-    { os: "macos-latest", node: "24.x" },
+    { os: "macos-15-intel", node: "24.x" },
   ]);
   assert.deepEqual(jobNeeds(story), ["plan"]);
   assert.match(story, /^ {10}node-version: \$\{\{ matrix\.node \}\}$/m);

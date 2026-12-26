@@ -79,7 +79,9 @@ export const MAX_ANCESTORS = 50;
 /** The refs of the merge trains (B-119). */
 const TRAIN_REF = "refs/heads/train/";
 /** The legs of the `story` job (OD-57, I4-U15): the only macOS leg of a branch gate. */
-export const STORY_LEGS = OSES.map((os) => ({ os, node: "24.x" }));
+// macOS on Intel here: GitHub's arm64 runners were not acquired for hours on 2026-12-26 (CHORE-023), and
+// a story leg that never starts keeps the gate red. The nightly still runs the story tests on arm64.
+export const STORY_LEGS = ["ubuntu-latest", "windows-latest", "macos-15-intel"].map((os) => ({ os, node: "24.x" }));
 /** The mark of a story-critical path in review-paths.txt (B-121). */
 export const CRITICAL_MARK = "story-critical";
 /** The jobs whose matrix the plan sets, and the plan output that holds it: an empty one is skipped, and the gate accepts that. */

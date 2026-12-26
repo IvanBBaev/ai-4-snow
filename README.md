@@ -53,6 +53,14 @@ Not affiliated with or endorsed by ServiceNow, Inc.; ServiceNow is a trademark o
 
 ## Install
 
+The release candidate from npm:
+
+```sh
+npm install -g ai-4-snow@next
+```
+
+From source:
+
 ```sh
 npm install
 npm run build

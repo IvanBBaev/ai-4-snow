@@ -1,10 +1,15 @@
 {
   "name": "ai-4-snow",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.0-rc.1",
   "description": "ServiceNow access for AI coding agents, human-controlled and instance-aware: a live local model of each instance, an offline gate before any script is sent (a change needs explicit write flags in a command the harness shows), runs that are attributed and journaled, and honest JSON results. Nothing installed on the instance; no MCP. Not affiliated with or endorsed by ServiceNow, Inc.; ServiceNow is a trademark of ServiceNow, Inc.",
   "author": "Ivan Baev <ivanbbaev@gmail.com>",
   "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IvanBBaev/ai-4-snow.git"
+  },
+  "homepage": "https://ivanbbaev.github.io/ai-4-snow/",
+  "bugs": "https://github.com/IvanBBaev/ai-4-snow/issues",
   "type": "module",
   "bin": {
     "ai-4-snow": "./build/bin.js"

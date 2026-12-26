@@ -44,7 +44,6 @@ test("every workflow action is pinned to a full commit SHA with its version in a
 test("the licence is GPL-3.0-or-later in LICENSE, package.json and the README, and the tarball carries it (OD-69, B-501)", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.license, "GPL-3.0-or-later");
-  assert.equal(pkg.private, true);
   assert.ok(pkg.files.includes("LICENSE"));
   assert.match(read("LICENSE"), /^\s+GNU GENERAL PUBLIC LICENSE\n\s+Version 3, 29 June 2007\n/);
   assert.ok(read("LICENSE").includes("END OF TERMS AND CONDITIONS"), "the full GPL v3 text");
@@ -332,6 +331,7 @@ test("workflows are read-only: contents: read for the workflow, checks: read onl
   for (const name of workflows) {
     const text = read(".github", "workflows", name);
     assert.deepEqual(permissionsAt(text, 0), ["contents: read"], name);
+    if (name === "release.yml") continue; // its write permissions are pinned per job below
     assert.doesNotMatch(text, /: write\b|write-all|read-all/, name);
   }
   const jobPermissions = (jobs) => Object.fromEntries([...jobs].map(([id, job]) => [id, permissionsAt(job, 4)]).filter(([, granted]) => granted !== null));
@@ -373,4 +373,70 @@ test("installs never run package scripts", () => {
       .filter((l) => /\bnpm (ci|install)\b/.test(l)))
       assert.match(line, /^\s*- run: npm ci --ignore-scripts$/, name);
   }
+});
+
+test("release.yml publishes only a pushed tag, in the release environment, and only its last two jobs can write (OD-82)", () => {
+  const release = read(".github", "workflows", "release.yml").replace(/^ *#.*\n/gm, "");
+  const jobs = workflowJobs(release);
+  // Everything above the jobs, so no workflow-level env or trigger can be added.
+  assert.equal(
+    release.slice(0, release.indexOf("\njobs:\n")),
+    [
+      "name: Release\n",
+      "on:\n  push:\n    tags: ['v*']\n  workflow_dispatch:\n",
+      "permissions:\n  contents: read\n",
+      "concurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\n",
+    ].join("\n"),
+  );
+  // Each job's own keys, in full: an added `if`, `env` or permission fails here.
+  const head = (id) => jobs.get(id).slice(0, jobs.get(id).indexOf("    steps:\n"));
+  assert.deepEqual([...jobs.keys()], ["build", "publish", "github-release"]);
+  assert.equal(head("build"), "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    permissions:\n      contents: read\n      checks: read\n");
+  assert.equal(
+    head("publish"),
+    "    needs: build\n    if: ${{ github.event_name == 'push' }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    environment: release\n    permissions:\n      contents: read\n      id-token: write\n",
+  );
+  assert.equal(head("github-release"), "    needs: publish\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    permissions:\n      contents: write\n");
+  assert.deepEqual(
+    release.split("\n").filter((line) => /\bsecrets\b/i.test(line)),
+    ["          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}"],
+  );
+  assert.equal(release.match(/\bnpm publish\b/g).length, 1);
+  const step = (id, name) => stepsOf(jobs.get(id)).find((text) => text.startsWith(`      - name: ${name}\n`));
+  assert.equal(
+    step("build", "The commit is on main and has a green gate"),
+    [
+      "      - name: The commit is on main and has a green gate",
+      "        env:",
+      "          GITHUB_TOKEN: ${{ github.token }}",
+      "        run: |",
+      '          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main',
+      '          node scripts/ci-audit.mjs --sha "$GITHUB_SHA"',
+    ].join("\n"),
+  );
+  assert.equal(
+    step("build", "The tag, the version and the changelog agree"),
+    [
+      "      - name: The tag, the version and the changelog agree",
+      "        run: |",
+      "          version=$(node -p \"require('./package.json').version\")",
+      '          [ "$(node build/bin.js --version)" = "$version" ]',
+      '          grep -qF "## [$version] - " CHANGELOG.md',
+      '          if [ "$GITHUB_EVENT_NAME" = push ]; then [ "$GITHUB_REF_NAME" = "v$version" ]; fi',
+    ].join("\n"),
+  );
+  assert.equal(
+    step("publish", "Publish").trimEnd(),
+    [
+      "      - name: Publish",
+      "        env:",
+      "          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}",
+      "        run: |",
+      "          cd dist",
+      "          sha256sum --check SHA256SUMS",
+      '          if [ -n "$NPM_TOKEN" ]; then npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"; fi',
+      '          case "$GITHUB_REF_NAME" in *-*) tag=next ;; *) tag=latest ;; esac',
+      '          npm publish ./*.tgz --provenance --access public --tag "$tag"',
+    ].join("\n"),
+  );
 });

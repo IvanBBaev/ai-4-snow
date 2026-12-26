@@ -7,20 +7,13 @@ outside the project.
 
 ## Where things stand
 
-- Nothing has been published or tagged. `package.json` has `"private": true`, which makes
-  `npm publish` refuse; it stays until the v1.0 cut (B-507).
-- **The licence is GPL-3.0-or-later** (OD-69, which replaces OD-03's licence part): `LICENSE` and
-  the `license` field exist (B-501). Distribution (public or private) and the package name stay open under OD-03, and
-  OD-02 (IP / employer clearance) is open; see
-  [DECISIONS → Open owner decisions](DECISIONS.md#open-owner-decisions). No step below may
-  assume their answer. Releases carry an SBOM and npm provenance (B-506).
-- OD-04 (employer identifiers in the docs and in the git history) must be settled, and B-504
-  (identifier gate) and B-505 (fresh-history publication) done, before any repository or
-  package becomes public.
-- The release workflow `.github/workflows/release.yml` does not exist yet. B-506 builds it
-  (it depends on OD-02, OD-03 and B-103); this document describes it as specified there and in
-  [reviews/03 §5 "Release"](reviews/03-node-cli-engineer.md#release). Until it exists, testers
-  get a tarball from `npm pack` (ROADMAP D1, "tarball first"), and only with the owner's go.
+- The first version is `0.1.0-rc.1`, on the dist-tag `next`, on the owner's go of 2026-12-26
+  ([OD-82](DECISIONS.md)). OD-02 (IP / employer clearance) stays open; no release waits for it.
+- **The licence is GPL-3.0-or-later** (OD-69), and the package is the public, unscoped `ai-4-snow` (OD-65).
+- `.github/workflows/release.yml` publishes a `v*` tag after the owner's approval. It does less than
+  B-506 specifies: it makes no SBOM and does not check that the tag is signed. B-506 stays open for these.
+- The first version is published with the secret `NPM_TOKEN`, since npm takes a trusted publisher only
+  for a package that exists. After it, add the trusted publisher (One-time setup, step 4) and delete the secret.
 
 ## Versioning
 
@@ -33,18 +26,17 @@ outside the project.
 
 ## One-time setup (owner only)
 
-Each step is done once, by the owner, after the decisions it depends on.
+Steps 4 and 5 are what `release.yml` needs. Steps 1 to 3 belong to the 1.0 publication, and no release
+candidate waits for them (OD-82).
 
-1. Decide OD-02 and the rest of OD-03 (distribution and name), and record the answers in
-   `docs/DECISIONS.md`.
-2. Decide OD-04; then B-504 and B-505 are done, and the repository is published from the fresh
-   history if OD-03 makes it public. npm provenance is attached only for a public repository.
-3. Merge B-508 (package metadata per OD-03; the GPL-3.0-or-later licence is in already, B-501 and OD-69) and B-506
-   (`release.yml`).
+1. Record the rest of OD-03 (the name check) in `docs/DECISIONS.md`.
+2. B-504 and B-505: the publication from a fresh history.
+3. B-508 and the rest of B-506.
 4. On npmjs.com, with two-factor authentication on the account: own the package name chosen in
    OD-03 (and any typo names OD-03 asks to reserve), and add a **trusted publisher** for it:
-   this GitHub repository, workflow file `release.yml`, environment `release`. No `NPM_TOKEN`
-   secret is created.
+   this GitHub repository, workflow file `release.yml`, environment `release`. The
+   `NPM_TOKEN` secret of the first version is deleted then. Until then it belongs in the `release`
+   environment and not in the repository's secrets, which a workflow on any pushed branch can read.
 5. In the GitHub repository settings:
    - create the Environment `release` with the owner as the **required reviewer**, and allow
      only `v*` tags to deploy to it;
@@ -57,40 +49,29 @@ Steps marked **(owner)** are manual and only the owner does them. The rest may b
 contributor on a normal branch.
 
 1. **(owner)** Give the go for the version, e.g. `0.9.0-rc.1` or `1.0.0`.
-2. On an up-to-date `main` with green CI:
-   - move the `[Unreleased]` entries of `CHANGELOG.md` into a new
-     `## [x.y.z] - YYYY-MM-DD` section, and merge that change through the normal workflow;
-   - once that commit is `main`'s tip, dispatch `nightly.yml` on `main` (Actions → Nightly →
-     Run workflow) and wait for it to pass: the full matrix and every pack-smoke shell, which a
-     push no longer runs;
-   - run `npm run check` and `npm run pack:smoke` locally;
-   - check `npm pack --dry-run`: the file list must be what the sources give (`test/support/pack-list.mjs`,
-     with the names in `test/pack-files.txt`; also checked by `npm test`).
-3. **(owner)** Bump the version and create the tag (the working tree must be clean):
+2. On a work branch, through the normal workflow:
+   - set the version: `npm version 0.9.0-rc.1 --no-git-tag-version`;
+   - move the `[Unreleased]` entries of `CHANGELOG.md` into a new `## [x.y.z] - YYYY-MM-DD` section;
+   - run `npm run check` and `npm run pack:smoke` locally, and check `npm pack --dry-run`: the file list
+     must be what the sources give (`test/support/pack-list.mjs`, with the names in
+     `test/pack-files.txt`; also checked by `npm test`).
+3. Once that commit is `main`'s tip with a green `gate`, dispatch `nightly.yml` on `main` (Actions →
+   Nightly → Run workflow) and wait for it to pass: the full matrix and every pack-smoke shell, which
+   a push no longer runs.
+4. **(owner)** Tag that commit and push only the tag:
 
    ```sh
-   npm version 0.9.0-rc.1        # or: npm version prerelease --preid rc / npm version 1.0.0
+   git tag -a v0.9.0-rc.1 -m v0.9.0-rc.1 <sha>
+   git push origin v0.9.0-rc.1
    ```
 
-4. **(owner)** Push the commit and the tag:
-
-   ```sh
-   git push --follow-tags
-   ```
-
-5. The `v*` tag starts `release.yml` (B-506):
-   1. **verify** runs the full matrix and every pack smoke, as `nightly.yml` does.
-   2. **publish** runs on Node 24.x in the `release` environment and waits for approval.
-      Its permissions are `id-token: write` and `contents: write`; every action is pinned by
-      SHA.
-   3. Guards before publishing: `npm ci`, `npm run check`; the tag equals the `package.json`
-      version, which equals `ai-4-snow --version`; `private` is not set; `CHANGELOG.md` has a
-      section for the version.
-   4. `npm publish --provenance` through npm trusted publishing (OIDC), to the dist-tag `next`
-      for a version with `-` and `latest` otherwise. Before B-507, a dry run
-      (`npm publish --dry-run --provenance`, via `workflow_dispatch` or a test tag in a fork)
-      proves the workflow.
-   5. A GitHub Release with the tarball, its SHA-256 and the CHANGELOG section of the version.
+5. The `v*` tag starts `release.yml`:
+   1. **build** checks that the commit is on `main` with a green `gate`, and that the tag, the
+      `package.json` version, `ai-4-snow --version` and a `CHANGELOG.md` section agree; then it runs
+      the pack smoke and packs the tarball. A dispatch of the workflow stops here.
+   2. **publish** waits for approval in the `release` environment, then publishes that tarball with
+      provenance, to `next` for a version with `-` and to `latest` otherwise.
+   3. **github-release** creates the GitHub Release with the tarball and its SHA-256.
 6. **(owner)** Review the run and **approve the `release` environment**. Without this approval
    nothing is published.
 7. **(owner)** Check the result:

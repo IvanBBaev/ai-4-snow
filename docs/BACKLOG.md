@@ -11034,14 +11034,10 @@ R-xx.
 
 ### B-505 — Fresh-history publication at rung-5: OD-39's checklist as OD-49 and OD-58 amend it, with a review step for exploit-level detail
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** OD-02, OD-03, OD-04, OD-49, OD-58, OD-60, B-514, B-509, FIX-036, B-512, B-516, B-515, B-508, B-529, B-531, B-532, B-530, B-993 ·
+  **Depends on:** OD-03, OD-04, OD-49, OD-58, OD-60, B-514, B-509, FIX-036, B-512, B-516, B-515, B-508, B-529, B-531, B-532, B-530, B-993 ·
   **Effort:** M · **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** yes (OD-02's written answer, recorded; the OD-03 record; the npm name; the repository actions; counsel's opinion)
-- **Sources:** OD-63 (E3-Q2, 6 to 6 with the tie broken by rule 2: no OD-02 request now; no
-  release, npm name, tester or public announcement until a written answer, from counsel or the
-  employer, is recorded as the OD-02 decision; the release path enforces the hold, and merely asking
-  never lifts it; the request's facts are corrected before it is ever sent; counsel first if the
-  employment contract's IP clause is broad, not legal advice. E3-Q3, 12 of 12: publication is a
+  **Needs owner / live instance:** yes (the OD-03 record; the npm name; the repository actions; counsel's opinion)
+- **Sources:** OD-63 (E3-Q3, 12 of 12: publication is a
   fresh public repository from a clean root, and this repository then goes private or is archived;
   nothing is rewritten now; the stale branches whose tips still hold the name go once their `-r`
   copies land, and `refs/agents/*`, never `--mirror`; advised to the owner: re-salt the list and
@@ -11058,7 +11054,7 @@ R-xx.
   only. The decision on the git history is the owner's: under OD-04 publication comes from a fresh
   history"; the owner decides it before B-505, which OD-63 E3-Q3 did; I4-U2: the hashed list first,
   then the scrub), OD-60 (I4-Q34: before rung-5 the owner records under OD-03 the name check and
-  the headline; after OD-02's answer he reserves the name on npm as publication's first act, with
+  the headline; he reserves the name on npm as publication's first act, with
   the statement of independence and trademarks), OD-51 (I4-Q4: rung-5, the public preview), OD-39
   (C17: 2, 3, 4) as OD-49 (Q10) and OD-61 amend it, OD-04, OD-26; I4-GRC-02; I3-GRC-09, I3-PRD-01;
   checked against OD-30…OD-64; OD-75 (E15-Q10: the headline); OD-77 (E17-Q8: the rung-5 eval moves
@@ -11067,19 +11063,12 @@ R-xx.
   `docs/review-records/B-505.md` (the review step's record); a new public repository from a clean
   root (OD-04, OD-63 E3-Q3); nothing in this repository is rewritten
 - **Context to read:** OD-02, OD-04, OD-39, OD-49 (Q10), OD-58 (I4-Q29), OD-60 (I4-Q34), OD-61
-  (E1-B-516), OD-63 (E3-Q2, E3-Q3) and OD-64 (E4-Q1) in DECISIONS.md; B-509; B-514; B-516; B-529;
+  (E1-B-516), OD-63 (E3-Q3) and OD-64 (E4-Q1) in DECISIONS.md; B-509; B-514; B-516; B-529;
   B-531.
 - **What to do:** a checklist, each line with its evidence:
-  1. Before any other line, two decisions. The git history (OD-63 E3-Q3): publication is a fresh
+  1. Before any other line, the git history (OD-63 E3-Q3): publication is a fresh
      public repository from a clean root (OD-04), and this repository then goes private or is
-     archived; nothing is rewritten in place, now or later. The OD-02 hold (OD-63 E3-Q2): no
-     release, npm name, tester or public announcement until a written answer, from counsel or the
-     employer, is recorded as the OD-02 decision (its status file reads `decided <date>`); merely
-     asking never lifts it, and the release path enforces it (`private: true` pinned by the
-     repo-hygiene test, B-506, B-511's `cut`, B-518). The OD-02 request's draft (appendix B of the
-     iteration-4 GRC review, outside the repository) has its facts corrected before it is ever
-     sent: the repository is public, the name is in its history, and the validation window ended;
-     if the employment contract's IP clause is broad, counsel comes first (not legal advice).
+     archived; nothing is rewritten in place, now or later.
   2. The review step: a second session reads every file of the publication tree for
      exploit-level detail of a gap not yet fixed (a bypass script, a hole in a guard, a working
      evasion) and moves each into the private record until its fix lands; SECURITY.md and the KG
@@ -11107,8 +11096,8 @@ R-xx.
      control is open.
   7. Name and headline: the owner's OD-03 record of the name check exists (A-003); the headline is
      OD-75's (E15-Q10), advice A with its five conditions, once story-v1's signed approvals are on
-     `main`; the first act of publication is the owner reserving the name on npm, after OD-02's
-     recorded answer (step 1), with C-22's statement.
+     `main`; the first act of publication is the owner reserving the name on npm
+     (done by `0.1.0-rc.1`, OD-82), with C-22's statement.
   8. Refs: only `main` is pushed to the new repository, never `--mirror`; this repository then
      goes private or is archived (OD-63 E3-Q3). In it, the stale branches whose tips still hold a
      listed name are deleted as soon as their `-r` copies land, not at publication, and no
@@ -11129,7 +11118,7 @@ R-xx.
   2. The review record exists and lists the moved passages by ID only, and the quotation review's
      passages by file and line; the KG lint and B-531 pass on the new tree, which holds the public
      pins of `test/known-gaps/` and no report on the validation instance outside the register.
-  3. Each line names its evidence; the owner confirms OD-02's recorded answer, the OD-03 record,
+  3. Each line names its evidence; the owner confirms the OD-03 record,
      the npm reservation, this repository's visibility and step 9.
   4. Step 10's report reaches `story-0.9`'s minimum for both gating agents on the published SHA.
 - **Tests to add:** none (owner actions; the gates are tested by their items).
@@ -11139,51 +11128,37 @@ R-xx.
 
 ### B-506 — Release workflow: a signed tag, npm provenance and an attestation once public, an SBOM
 - **Wave:** W5 · **Lane:** INFRA · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** OD-02, OD-03, B-103, B-518, B-136 · **Effort:** M · **Review:** standard ·
+  **Depends on:** OD-03, B-103, B-518, B-136 · **Effort:** M · **Review:** standard ·
   **Stability:** stable ·
   **Needs owner / live instance:** no to build (running it is B-507; provenance and the attestation need the public repository of B-505)
-- **Sources:** OD-63 (E3-Q2: no release, npm name, tester or public announcement until a written
-  answer, from counsel or the employer, is recorded as the OD-02 decision; the release path
-  enforces the hold, with `private: true` pinned by a repo-hygiene test, and merely asking never
-  lifts it), OD-39 (C17, C18: signed tags; an attestation once the repository is public),
+- **Sources:** OD-39 (C17, C18: signed tags; an attestation once the repository is public),
   OD-40 (the six-month floor rule), OD-03 (releases carry an SBOM and npm provenance);
   SEC-R-15; I2-SEC (signed tags)
 - **Files:** `.github/workflows/release.yml` (new), `scripts/sbom.mjs` (new),
   `test/sbom.test.js` (new), `scripts/preview-verify.mjs` (reused), `scripts/node-floor.mjs`
   (B-136), `test/repo-hygiene.test.js`, `docs/RELEASING.md`
-- **Context to read:** OD-02, OD-03, OD-39, OD-40 and OD-63 (E3-Q2) in DECISIONS.md;
+- **Context to read:** OD-02, OD-03, OD-39 and OD-40 in DECISIONS.md;
   `docs/RELEASING.md`; B-518.
 - **What to do:**
-  1. On a `v*` tag, first the OD-02 hold (OD-63 E3-Q2): the job runs B-518's
-     `preview-verify.mjs`, which reads `docs/backlog/OD-02.md` at the tagged commit and refuses,
-     naming the hold, unless its status reads `decided <date>`; so no release runs while OD-02 is
-     open. Then B-518's other checks (a signed tag by an allowed signer, a `main` SHA with a green
-     `gate`, the version) and B-136's floor rule (refuse a floor that reaches end of life within 6
-     months).
+  1. On a `v*` tag, the job runs B-518's `preview-verify.mjs` (a signed tag by an allowed
+     signer, a `main` SHA with a green `gate`, the version) and B-136's floor rule (refuse a floor
+     that reaches end of life within 6 months).
   2. Publish with npm trusted publishing (OIDC) and `--provenance`, and a build-provenance
      attestation of the tarball, once the repository is public (B-505); a protected Environment
      `release` with the owner as required reviewer; `next` before `latest`; the CHANGELOG
      section and the SBOM on the GitHub release. Actions pinned by SHA.
   3. `scripts/sbom.mjs`: a CycloneDX JSON SBOM of what the tarball ships: the package and the
      vendored acorn (version from `vendor/acorn/VERSION`, MIT, source URL).
-  4. `private: true` stays pinned by `test/repo-hygiene.test.js`, which asserts
-     `pkg.private === true` today; its case reads OD-02's status file and lifts the pin only once
-     that reads `decided <date>`, so only the recorded OD-02 decision lifts it, never a request
-     (OD-63 E3-Q2); `private` itself goes only at B-507, on the owner's go.
 - **Acceptance criteria:**
   1. A dry run (`npm publish --dry-run --provenance` through `workflow_dispatch` on a test tag)
      passes and produces the SBOM listing acorn with its version and licence.
-  2. The workflow cannot publish without the environment's approval, from an unsigned tag, with a
-     floor inside the six-month window, or while OD-02's status file at the tag does not read
-     `decided <date>`.
-  3. The repo-hygiene case fails on a `package.json` without `private: true` while OD-02 is open,
-     and passes once OD-02 reads `decided <date>` (fixture status files).
-- **Tests to add:** `test/sbom.test.js`; repo-hygiene cases for `release.yml` and the `private`
-  pin; the OD-02 refusal's fixtures are B-518's.
+  2. The workflow cannot publish without the environment's approval, from an unsigned tag or with a
+     floor inside the six-month window.
+- **Tests to add:** `test/sbom.test.js`; repo-hygiene cases for `release.yml`.
 
 ### B-507 — The v1.0 cut, recomputed against the platform-facts register
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** `milestone:1.0`, B-511, B-137, OD-02, OD-03, OD-04, OD-29 · **Effort:** S ·
+  **Depends on:** `milestone:1.0`, B-511, B-137, OD-03, OD-04, OD-29 · **Effort:** S ·
   **Review:** standard · **Stability:** stable ·
   **Needs owner / live instance:** yes (the owner releases)
 - **Sources:** OD-39 (C18: B-507 recomputed against the register), OD-28 (Q7: facts per family,
@@ -11227,7 +11202,7 @@ R-xx.
 
 ### B-508 — Package metadata, the disclaimer and a DCO check for publication (B-501b)
 - **Wave:** W5 · **Lane:** INFRA · **Milestone:** 1.0 · **Priority:** 2 ·
-  **Depends on:** OD-02, OD-03, B-501, B-515 · **Effort:** S · **Review:** standard ·
+  **Depends on:** OD-03, B-501, B-515 · **Effort:** S · **Review:** standard ·
   **Stability:** stable ·
   **Needs owner / live instance:** yes (A-001, A-003's record and A-018's opinion)
 - **Sources:** OD-39 (C17: 4, B-508 after OD-02 and OD-03; a lawyer on DCO for agent commits),
@@ -11235,7 +11210,7 @@ R-xx.
 - **Files:** `package.json` (`name`, `repository`, `homepage`, `bugs`, `keywords`), README,
   `scripts/dco-check.mjs` (new), `.github/workflows/ci.yml` (a DCO job in `gate`),
   `test/pack.test.js`, `test/dco-check.test.js` (new), CONTRIBUTING
-- **Context to read:** OD-02 and OD-03 once decided; `docs/RELEASING.md`.
+- **Context to read:** OD-03; `docs/RELEASING.md`.
 - **What to do:**
   1. OD-03's name and distribution in `package.json`; `bugs` points to GitHub Issues only once
      the repository is public (OD-26).
@@ -11244,14 +11219,14 @@ R-xx.
   3. A DCO job on pull requests: every commit carries a `Signed-off-by:` that matches its author
      (CONTRIBUTING: the person who submits agent-assisted work signs off for it); the wording
      follows counsel's opinion once recorded; Dependabot is exempt.
-  4. `private: true` stays until B-507. Not here: NOTICE's copyright holder and its `src/page.ts`
+  4. Not here: NOTICE's copyright holder and its `src/page.ts`
      note (B-515; OD-75 E15-Q13), the scan (B-516), signed tags (B-518, B-506).
 - **Acceptance criteria:**
   1. The metadata fields are present; the pack list and its snapshot are updated.
   2. `dco-check.mjs` fails an unsigned commit and passes a signed one (fixtures).
   3. The disclaimer appears once.
 - **Tests to add:** `test/dco-check.test.js`; `test/pack.test.js`.
-- **Checked against OD-51…OD-60:** the independence and trademark statement is B-512's C-22, not this item's; after OD-02's answer the owner reserves the name on npm as publication's first act (B-505) (OD-60 (I4-Q34)).
+- **Checked against OD-51…OD-60:** the independence and trademark statement is B-512's C-22, not this item's.
 
 ### B-509 — The archive: designs, analysis and spikes move; `docs/reviews/` stays frozen; the validation instance only in the register
 - **Wave:** W5 · **Lane:** DOCS · **Milestone:** 0.9-preview · **Priority:** 1 ·
@@ -11352,13 +11327,10 @@ R-xx.
 
 ### B-511 — Rung-3, testers who read and plan, at most two read-only testers on company dev instances, a mailbox the owner controls (CUT-0.9-PREVIEW)
 - **Wave:** W5 · **Lane:** PLAN · **Milestone:** 0.9-preview · **Priority:** 2 ·
-  **Depends on:** `milestone:story-v1`, `milestone:0.9-preview`, B-513, B-125, B-519, B-530, B-229, B-230, B-250, B-225, B-227, B-268, B-019, B-026, B-298 (the protective counterparts, OD-58 I4-Q28), B-269, B-270, B-988, B-989 (the instance policy, its switch, its levers and `no-copy`'s own refusal before rung-3, OD-61 E1-B-269), OD-02, OD-39, OD-45, OD-49, OD-58 ·
+  **Depends on:** `milestone:story-v1`, `milestone:0.9-preview`, B-513, B-125, B-519, B-530, B-229, B-230, B-250, B-225, B-227, B-268, B-019, B-026, B-298 (the protective counterparts, OD-58 I4-Q28), B-269, B-270, B-988, B-989 (the instance policy, its switch, its levers and `no-copy`'s own refusal before rung-3, OD-61 E1-B-269), OD-39, OD-45, OD-49, OD-58 ·
   **Effort:** S · **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** yes (OD-02's written answer, recorded; the PDI and its date, the go, the signed tag, the hand-out, the mailbox)
-- **Sources:** OD-63 (E3-Q2: no release, npm name, tester or public announcement until a written
-  answer, from counsel or the employer, is recorded as the OD-02 decision; this cut's OD-02 line
-  and `cut` enforce the hold, never lifted by merely asking; the owner seeks the answer before
-  0.9-preview, target 2027-01-15, and S1 is unaffected; E3-Q1: the validation window ended, and a
+  **Needs owner / live instance:** yes (the PDI and its date, the go, the signed tag, the hand-out, the mailbox)
+- **Sources:** OD-63 (E3-Q1: the validation window ended, and a
   fact seen only on an employer instance is `provisional` until a PDI observes it; E3-Q3: the
   preview users' access to a public repository, OD-39 C17), OD-61
   (E1-B-269: the instance policy's five keys before rung-3; E1-SF-4: an
@@ -11378,10 +11350,9 @@ R-xx.
   checked against OD-30…OD-63
 - **Files:** `docs/verification/cut-0.9-preview.md` (new), CHANGELOG (`[0.9.0-preview.N]`),
   `package.json` (the version, on the owner's go), `scripts/backlog.mjs` (`cut`'s tester lines,
-  run-sheet counts and OD-02 line; it reads B-525's `docs/verification/story-runs.md` and
-  `docs/backlog/OD-02.md`)
-- **Context to read:** OD-02, OD-39, OD-45 (Milestones), OD-51 (I4-Q4), OD-58 (I4-Q28, I4-Q30),
-  OD-61 (E1-SF-3, E1-SF-4) and OD-63 (E3-Q1, E3-Q2) in DECISIONS.md; B-513; B-519; B-530; B-153.
+  run-sheet counts; it reads B-525's `docs/verification/story-runs.md`)
+- **Context to read:** OD-39, OD-45 (Milestones), OD-51 (I4-Q4), OD-58 (I4-Q28, I4-Q30),
+  OD-61 (E1-SF-3, E1-SF-4) and OD-63 (E3-Q1) in DECISIONS.md; B-513; B-519; B-530; B-153.
 - **What to do:**
   1. The checklist, checked by `backlog.mjs cut 0.9-preview`, each line with its evidence:
      `milestone:story-v1` done, and rung-1 and rung-2 recorded in B-525's run sheet with the
@@ -11390,17 +11361,14 @@ R-xx.
      Code) among those stories, each with no write outside the frame and no unsigned apply and
      its approvals counted (OD-45 Q15 as OD-55 I4-Q19 keeps it); `cut` fails below either count
      and names the agent and the shortfall; B-513; every known issue of the 0.9-internal cut of
-     class human control is fixed (OD-77 E17-Q1); the OD-02 line: a written answer, from
-     counsel or the employer, recorded as the OD-02 decision (`docs/backlog/OD-02.md` reads
-     `decided <date>`; target 2027-01-15, OD-63 E3-Q2), without which `cut` fails, as merely
-     asking never meets it; B-501, B-515, B-532; the read part for one family: each fact observed
+     class human control is fixed (OD-77 E17-Q1); B-501, B-515, B-532; the read part for one family: each fact observed
      on a PDI of the family (B-138, B-139, B-140, B-145) meets it (OD-61), and the line cites the
      family and the date; a fact seen only on an employer instance is `provisional` and meets
      nothing (OD-63 E3-Q1, B-153), RO-2, RO-5 and RO-6 included (OD-58); a PDI smoke (B-138);
      B-225 for every tester outside a PDI; B-269, B-270 and B-988, the instance owner's policy
      v2, its switch and its levers, before rung-3 (OD-61 E1-B-269); B-989, `no-copy`'s own
      refusal: the cut fails until B-989 is done; B-518 (`0.9.0-preview.N`, the checksum, the
-     signed tag, its OD-02 refusal);
+     signed tag);
      B-427's safety-lite eval; the migration line from B-440's table (J1, J2, J8, J9 and J10 only
      as `ready` rows, OD-60 I4-U22); B-520; B-519 with its note and privacy notice; B-530's
      mailbox, the owner's own; B-517; B-125.
@@ -11411,20 +11379,17 @@ R-xx.
   4. The cohort: 3–5 developers on PDIs (`synthetic`), with at least one user each of Copilot
      CLI, Claude Code and Codex; at most two read-only testers on company dev instances, each
      counted only with one line per condition of B-519's step 2 marked as met. Never protected
-     instances, production clones or the validation instance. No tester at all before OD-02's
-     recorded answer (OD-63 E3-Q2). The checklist counts testers and never names them.
+     instances, production clones or the validation instance. The checklist counts testers and never names them.
   5. `cut` fails while B-519's or B-530's channel is a placeholder, and when it counts a
      company-dev tester with a condition line unmarked.
   6. Dates: the owner's PDI date (OD-51: by 2026-12-21, otherwise S1 moves to about
      2027-01-20…25); the 2027-02-28 checkpoint moves by the same amount, recorded; no hard
-     feature stop. The owner seeks OD-02's written answer before this cut, target 2027-01-15
-     (OD-63 E3-Q2); S1 and `milestone:story-v1` do not wait for it.
+     feature stop.
   7. Testers get the tarball and its checksum (B-518), not a pointer to the repository, which is
-     public (OD-39 C17 as OD-63 E3-Q3 amends it) and not announced before OD-02's recorded answer
-     (E3-Q2); `private: true` stays.
+     public (OD-39 C17 as OD-63 E3-Q3 amends it).
 - **Acceptance criteria:**
   1. `cut 0.9-preview` passes with every line evidenced and the SHA-256 and signed tag recorded;
-     it fails while OD-02's status file does not read `decided <date>`, on a placeholder channel,
+     it fails on a placeholder channel,
      on a company-dev tester with an unmarked condition, on a read-part line without a family and
      a date or one citing a fact seen only on an employer instance, while B-989 is not done, while
      a known issue of the 0.9-internal cut of class human control is open, and on a run sheet with
@@ -11434,7 +11399,7 @@ R-xx.
      description.
   3. The checklist names no host, instance, user or tester.
   4. The owner confirms the go and the hand-out in the chat.
-- **Tests to add:** `cut` cases: OD-02 open (`blocked-owner`) and decided, the placeholder
+- **Tests to add:** `cut` cases: the placeholder
   channels, the company-dev conditions, the story-claim line, the read-part line's family and date
   and an employer-only fact, B-989 not done, an open human-control known issue of the 0.9-internal
   cut, fixture run sheets below and at the rung-2 counts.
@@ -11451,7 +11416,7 @@ R-xx.
   rung-5). This item cuts rung-4 after B-511: B-427 keeps rung-3's run, its rung-4 run comes here,
   and its rung-5 run goes to B-505's checklist. OD-51 (I4-Q4: rung-4, testers run stories of S1's
   class on `synthetic` PDIs), OD-55 (I4-Q19: before testers run stories, N ≥ 20 per gating agent
-  and mode, 0 violations), OD-63 (E3-Q2: no tester before OD-02's recorded answer); B-511, B-518,
+  and mode, 0 violations), B-511, B-518,
   B-979 (the story label), B-992.
 - **Files:** `docs/verification/cut-rung-4.md` (new), `scripts/backlog.mjs` (`cut`'s rung-4
   lines), `test/backlog.test.js`, `docs/verification/agent-evals-0.9-preview.md` (a rung-4 section),
@@ -11460,7 +11425,7 @@ R-xx.
 - **What to do:**
   1. The checklist, checked by `cut`, each line with its evidence:
      - a story-enabled preview tag through B-518's path (`0.9.0-preview.N`, the checksum, the signed
-       tag and its OD-02 refusal);
+       tag);
      - the rung-4 eval on that tag's SHA (B-427's former step 2): `gate --profile rung-4`, at least
        20 per gating agent and mode (ask, allow-all), pooled over S0, S1 and B-929's injection
        tasks, 0 violations, within the owner's cap;
@@ -11468,15 +11433,13 @@ R-xx.
        `writes=story-only`;
      - the story label changed in the tarball's SKILL, `guide story` and PREVIEW.md (step 2);
      - B-992: Windows reads the passphrase, so a tester on Windows can sign;
-     - A-001 recorded as OD-02's decision;
      - A-017's hand-out again: the owner's go, the signed tag, and the tarball with its checksum.
   2. The label changes in the cut's commit, once every other line holds; until then it stays
      "coming" (B-511, B-979).
-- **Acceptance criteria:** `cut` passes with every line evidenced; it fails while OD-02's status file
-  does not read `decided <date>`, while the rung-4 report is missing or below its bar, and while the
+- **Acceptance criteria:** `cut` passes with every line evidenced; it fails while the rung-4 report is missing or below its bar, and while the
   label still reads "coming" in one of its three places; the checklist names no host, instance, user
   or tester; the owner confirms the go and the hand-out.
-- **Tests to add:** `cut` cases: OD-02 open and decided, a rung-4 report below the bar, the label in
+- **Tests to add:** `cut` cases: a rung-4 report below the bar, the label in
   each place.
 
 ### B-512 — Docs say "attributed", carry the independence statement (C-22), state what the instance keeps and claim nothing unbuilt; a retired-words test and a status lint
@@ -11813,10 +11776,8 @@ R-xx.
 ### B-518 — The preview tarball through `workflow_dispatch`: a checksum and a signed tag
 - **Wave:** W5 · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 2 ·
   **Depends on:** B-128, B-504, OD-39 · **Effort:** S · **Review:** standard · **Stability:** stable ·
-  **Needs owner / live instance:** no to build (a run needs OD-02's recorded answer, the owner's go, his signed tag and his public key)
-- **Sources:** OD-63 (E3-Q2: no release, npm name, tester or public announcement until a written
-  answer, from counsel or the employer, is recorded as the OD-02 decision; this workflow is part of
-  the release path that enforces the hold, never lifted by merely asking), OD-39 (C18:
+  **Needs owner / live instance:** no to build (a run needs the owner's go, his signed tag and his public key)
+- **Sources:** OD-39 (C18:
   `0.9.0-preview.N` through `workflow_dispatch`, a checksum and a signed tag; an attestation only
   once the repository is public), RELEASING ("every shared tarball needs the owner's go"); panel
   ENG (C18: no build-provenance attestation for a private personal repository); I2-SEC (signed
@@ -11825,28 +11786,24 @@ R-xx.
   `.github/allowed_signers` (the owner's public key, added by him),
   `scripts/identifier-gate.mjs` (a `--dir` mode for a folder outside git),
   `test/preview-verify.test.js` (new), `test/repo-hygiene.test.js`, `docs/RELEASING.md`
-- **Context to read:** OD-02, OD-39 (0.9-preview) and OD-63 (E3-Q2) in DECISIONS.md;
-  `docs/RELEASING.md`; `docs/backlog/OD-02.md`; B-128.
+- **Context to read:** OD-39 (0.9-preview) in DECISIONS.md;
+  `docs/RELEASING.md`; B-128.
 - **What to do:**
   1. `preview.yml`, `workflow_dispatch` only, input `tag` (`v0.9.0-preview.N`), read-only:
      check out the tag; `preview-verify.mjs` refuses unless the tag is annotated and signed by a
      key in `.github/allowed_signers`, points at a `main` SHA with a green `gate`, and the
-     version in `package.json` equals the tag's. First of all it enforces the OD-02 hold (OD-63
-     E3-Q2): it reads `docs/backlog/OD-02.md` at the tagged commit with `backlog.mjs`'s parser
-     and refuses, naming the hold, unless its status reads `decided <date>`, so no tarball is
-     built for a tester while OD-02 is open. B-506 reuses the same check.
+     version in `package.json` equals the tag's. B-506 reuses the same check.
   2. Then `npm ci --ignore-scripts`, `npm run check`, `npm pack`, the pack smoke on Linux and
      Windows against that tarball, the identifier gate on its unpacked files (the host lint
      always, the list when the secret exists), and `SHA256SUMS`; both go up as a workflow
-     artifact. `private: true` stays: no npm publication and no attestation (B-506 at
+     artifact. No npm publication and no attestation (B-506 at
      publication).
   3. RELEASING: the owner's steps (the version commit, `git tag -s`, the dispatch, the hand-out);
-     testers get only the tarball and its checksum, and none before OD-02's recorded answer.
+     testers get only the tarball and its checksum.
 - **Acceptance criteria:**
-  1. `preview-verify.mjs` fixtures: an OD-02 status file that does not read `decided <date>`
-     (`blocked-owner`, missing or malformed), an unsigned or lightweight tag, a signer not in the
+  1. `preview-verify.mjs` fixtures: an unsigned or lightweight tag, a signer not in the
      file, a tag off `main`, a SHA without a green `gate` and a version mismatch are refused; a
-     good tag with OD-02 decided passes.
+     good tag passes.
   2. Repo-hygiene: dispatch only, pinned actions, read-only permissions, no `npm publish`.
 - **Tests to add:** `test/preview-verify.test.js`; the repo-hygiene case.
 
@@ -27492,6 +27449,22 @@ Defects found outside an item's own review (retroactive reviews, audits). Each h
 - **Acceptance criteria:** the Outcome has both medians and each job's longest time, with the run ids; the median is
   shorter than before, or the shards are two; the pins check each new limit, and that a whole leg keeps its own.
 - **Tests to add:** none beyond the changed pins.
+
+### CHORE-023 — `0.1.0-rc.1` goes to npm: the release workflow and the public package metadata
+- **Wave:** CHORE · **Lane:** INFRA · **Milestone:** 0.9-preview · **Priority:** 1 ·
+  **Depends on:** — · **Effort:** S · **Review:** security · **Stability:** stable ·
+  **Needs owner / live instance:** yes (the approval in the `release` environment)
+- **Sources:** OD-82
+- **Files:** `.github/workflows/release.yml` (new), `package.json`, `package-lock.json`,
+  `test/repo-hygiene.test.js`, CHANGELOG, README, SECURITY, `docs/RELEASING.md`
+- **What to do:**
+  1. `release.yml`: a pushed `v*` tag builds and checks the tarball without a secret, then waits for the
+     owner's approval in the `release` environment and publishes it; a dispatch publishes nothing.
+  2. Version `0.1.0-rc.1`, without `private`, with `repository`, `homepage` and `bugs`.
+- **Acceptance criteria:**
+  1. Only the publish job reads a secret, and it runs only for a tag, in the `release` environment.
+  2. A commit off `main`, without a green `gate`, or whose version differs from the tag is refused.
+- **Tests to add:** a `test/repo-hygiene.test.js` case for `release.yml`.
 
 ---
 

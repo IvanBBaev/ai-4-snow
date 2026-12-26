@@ -12,7 +12,7 @@ wins.
     ([00-SUMMARY §4](reviews/00-SUMMARY.md#4-contradictions-and-lead-resolutions)).
   - `D1`…`D6` — the original owner decisions of
     [ROADMAP Phase 0](ROADMAP.md#phase-0--owner-decisions-blocking-publish-not-development).
-  - `OD-01`…`OD-78` — owner decisions; they get an entry only when Ivan decides them (until
+  - `OD-01`…`OD-82` — owner decisions; they get an entry only when Ivan decides them (until
     then they are listed under [Open owner decisions](#open-owner-decisions)).
   - Decisions made by a backlog item use the item's ID (e.g. `B-105`, `B-112`, `B-221`).
   - Labels local to one review iteration are not IDs of this log; entries cite them with their
@@ -5724,7 +5724,8 @@ or an earlier entry disagrees, the entry here wins.
 - **Status:** decided (owner: the repository stays public; owner-delegated decision panel of 12
   roles, decision epoch E3, convened by the lead on the owner's answers of 2026-12-13: E3-Q1…E3-Q3;
   the lead on the owner's instruction: E3-Q4), 2026-12-13: binding, and the owner may overrule any
-  line; amended by OD-75 (E15-Q12: A-001, the request for OD-02's written answer, is started now)
+  line; amended by OD-75 (E15-Q12: A-001, the request for OD-02's written answer, is started now);
+  amended by OD-82 (E3-Q2: the hold on releases is deleted)
 - **Decision:**
   - The repository's visibility (the owner's decision, 2026-12-13): the repository stays public.
     This overrules OD-58's I4-U2 order that the owner first makes it private, and the recording
@@ -5740,15 +5741,7 @@ or an earlier entry disagrees, the entry here wins.
     the profiles and their stored credentials are removed, and their local knowledge, history and
     session folders deleted; he changes the stored passwords. B-153 records "D6 ended <date>"
     without details. Reopening needs a written authorisation and an epoch.
-  - The OD-02 hold (E3-Q2, option c): no OD-02 request now, and the repository stays public.
-    [amended by OD-75 (E15-Q12)] No
-    release, npm name, tester or public announcement until a written answer, from counsel or the
-    employer, is recorded as the OD-02 decision. The release path enforces the hold: `private: true`
-    pinned by a repo-hygiene test, B-511's and B-505's OD-02 lines, `cut` and B-518; asking alone
-    never lifts it. The request's facts are corrected before it is ever sent (the repository is
-    public, the instance's name is in its history, the window has ended), and counsel comes first
-    if the employment contract's clause on intellectual property is broad (not legal advice). The
-    owner seeks the written answer before 0.9-preview (target 2027-01-15); S1 is unaffected.
+  - E3-Q2: deleted on the owner's instruction. [amended by OD-75 (E15-Q12), OD-82 (E3-Q2)]
   - What a public repository requires (E3-Q3, option c), the tree now: FIX-030 (done, `eb6cf93`),
     the I4-Q29 rewrite of the log's narrative into register form (split from B-509), and CI
     requiring the hashed list, for which the owner adds the secret `AI4SNOW_DENYLIST` and
@@ -5776,16 +5769,6 @@ or an earlier entry disagrees, the entry here wins.
     not built, while profiles and credentials that are gone enforce the end (rule 1; DEV, AGT, ENG,
     QA, PRD, DEL). S1 needs only PDIs, and a PDI's observation meets the 0.9-preview read
     criterion (E1-SF-4); RO-2, RO-5 and RO-6 stay provisional (PLAT, DEL). Dissent: none.
-  - E3-Q2: 6 of 12 for option c (GRC, AGT, DEL, ENG, OPS, KNW) against 6 of 12 for option a, the
-    request now (PRD, PLAT, SCR, SEC, QA, DEV): a tie, broken by the tie rule. Rule 1 does not
-    separate them, as the CLI and the release path enforce both holds; under rule 2, option c frees
-    the owner's hours for S1 now. Option c's side: the release path already holds every
-    irreversible act until OD-02 is decided (D2, OD-27 Q24, OD-39, B-505, B-511, `private: true`),
-    the request's text misstates the repository and the window, and the holder turns on the
-    contract, so counsel comes first. Option a's side: only the employer can say which of its
-    information must go, OD-58 asked for the request now, the answer is the long pole for testers
-    and for npm, and asking costs S1 nothing; QA and PLAT add that a hold lifted on asking would be
-    empty, which the decision excludes, as only a written answer lifts it.
   - E3-Q3: 12 of 12. OD-04 and OD-39 (C17) already plan publication from a fresh history
     (B-505), so option c adds nothing now and keeps every commit the record cites. A rewrite in
     place would change about 294 commit ids, cited about 380 times, break the exact-SHA merges and
@@ -5806,18 +5789,16 @@ or an earlier entry disagrees, the entry here wins.
   public repository), D6 (E3-Q3: the repository is public, by the owner's decision) and B-504
   (E3-Q3: CI requires the list now, with the one-commit baseline). It confirms OD-27 (Q21: no
   employer instances; Q24), D2, OD-03 and OD-60 (the npm name after OD-02's answer) (E3-Q2), and
-  OD-28's and OD-39's (C17) identifier classes (E3-Q4); OD-02's row in
-  [Open owner decisions](#open-owner-decisions) records the hold.
+  OD-28's and OD-39's (C17) identifier classes (E3-Q4).
 - **Affects:** B-125 (the owner runs its list by hand now, for all eight profiles), B-137 and
   B-153 (the facts recorded as `provisional`; "D6 ended <date>"), B-219 (no reads on the
-  validation instance; its facts come from PDIs), B-511, B-505, B-518 and B-506 (the OD-02 hold
-  in the release path), B-509 (the register-form rewrite leaves it), B-514 and B-504 (CI requires
-  the list with the one-commit baseline) and FIX-030 (done); the repo-hygiene test already pins
+  validation instance; its facts come from PDIs), B-509 (the register-form rewrite leaves it), B-514 and B-504 (CI requires
+  the list with the one-commit baseline) and FIX-030 (done); the repo-hygiene test already pinned
   `private: true`. Not filed: the register-form rewrite split from B-509, which the planning
   session files. The planning session writes the marks of these items; this commit changes no
   status file. The owner: B-125 by hand and the password changes; the secret,
   `AI4SNOW_DENYLIST_REQUIRED=true` and the one-commit baseline together; the stale branches and
-  `refs/agents/*`; the written OD-02 answer before 0.9-preview (target 2027-01-15); advised: a
+  `refs/agents/*`; advised: a
   new salt for the list and private vulnerability reporting.
 - **Source:** decision epoch E3, convened by the lead on the owner's answers of 2026-12-13
   (E3-Q1…E3-Q3, and the owner's added E3-Q4); the answers of the 12 roles (DEV, PLAT, OPS, SEC,
@@ -5927,19 +5908,15 @@ or an earlier entry disagrees, the entry here wins.
 
 ### OD-65 — Decision epoch E5: the owner's answers on OD-02, OD-03, OD-05, OD-06, OD-07 and OD-10
 - **Status:** decided (owner), 2026-12-14: final; changed only by a new entry; amended by OD-69
-  (E9-Q1: the licence is GPL-3.0-or-later)
+  (E9-Q1: the licence is GPL-3.0-or-later); amended by OD-82 (E5-Q1: no confirmation comes first)
 - **Decision:**
-  - OD-02, the direction (E5-Q1, option a): ai-4-snow is the owner's personal project, and a
-    written confirmation from the employer comes before any public artifact. This records the
-    direction only. OD-02 stays open, and the OD-02 hold (OD-63, E3-Q2) stands unchanged: nothing
-    is released, named on npm, given to testers or announced until that written answer is
-    recorded as OD-02's decision.
+  - OD-02, the direction (E5-Q1, option a): ai-4-snow is the owner's personal project. OD-02 stays
+    open. [amended by OD-82 (E5-Q1)]
   - OD-03, distribution and name (E5-Q2): the package goes to the public npm registry under the
     unscoped name `ai-4-snow`. Release candidates `0.9.0-rc.N` go out under the `next` dist-tag
     first, and the obvious typo names are reserved. The licence stays MIT (OD-03, licence part).
     [amended by OD-69 (E9-Q1): the licence is GPL-3.0-or-later]
-    Before rung 5 the owner still records the npm name check and the headline (OD-60). Every
-    step waits for the OD-02 hold.
+    Before rung 5 the owner still records the npm name check and the headline (OD-60).
   - OD-06, the PDI (E5-Q3): live tests and fixtures use a dedicated, disposable PDI. The
     supported families are Yokohama and later, and the UI is English only for 1.0. Committed
     fixtures come from a PDI only (R-27). A GitHub Environment `pdi` has the owner as its
@@ -6294,7 +6271,7 @@ or an earlier entry disagrees, the entry here wins.
   - Unchanged: outside contributions need a DCO 1.1 sign-off by a person (OD-03), and vendored
     third-party code keeps its own licence (acorn, MIT, in `NOTICE`), which GPL v3 allows.
     The commits made under MIT on 2026-12-13 and 2026-12-14 keep that grant. Publication comes
-    from a fresh repository anyway (OD-63, E3-Q3), and the OD-02 hold is unaffected.
+    from a fresh repository anyway (OD-63, E3-Q3).
 - **Reason:** the owner's instruction in the chat of 2026-12-14: "the licence is GPL-3", "like
   the others", "GPL-3.0-or-later".
 - **Affects:** `LICENSE`, `package.json`, README (Licence), CONTRIBUTING, docs/RELEASING.md,
@@ -7256,6 +7233,21 @@ or an earlier entry disagrees, the entry here wins.
   FIX-317's measurements; the reviews of FIX-318, FIX-319 and FIX-320; the work on FIX-315 and FIX-321;
   a Windows test leg and nightly run 51646139578 of 2026-12-24.
 
+### OD-82 — No release waits for OD-02; `0.1.0-rc.1` goes to npm's `next`
+- **Status:** decided (owner), 2026-12-26
+- **Amends:** OD-63 (E3-Q2: the hold on releases is deleted) and OD-65 (E5-Q1: no confirmation comes first)
+- **Decision:**
+  - The rule that no release, npm name, tester or announcement comes before a written answer from the
+    employer or counsel (E3-Q2, E5-Q1) is deleted from this log and from the items that carried it.
+    OD-02 itself stays open, and no such answer is recorded.
+  - `0.1.0-rc.1` is published to npm as the public package `ai-4-snow`, on the dist-tag `next`, before
+    B-505, B-506 and B-507 are done. `private: true` and its pin in `test/repo-hygiene.test.js` go.
+  - Each later version still needs the owner's own go and approval (docs/RELEASING.md).
+- **Reason:** the owner's instruction, given after the rule, its origin and the open question of the
+  employer's rights were put to him. The repository is already public under the GPL.
+- **Affects:** OD-63 and OD-65 (amended); B-505, B-506, B-507, B-508, B-511, B-518 and B-528; CHORE-023 (filed).
+- **Source:** the owner's instructions in the chat of 2026-12-26.
+
 ---
 
 ## Open owner decisions
@@ -7268,7 +7260,7 @@ its ID above this section.
 | OD | Decision | Status |
 |---|---|---|
 | OD-01 | Positioning vs `now-sdk exec` and portfolio | decided 2026-12-12 ([entry](#od-01--the-developers-instance-context-layer-alongside-now-sdk)); superseded by OD-29 on 2026-12-13 ([entry](#od-29--the-goal-a-human-controlled-agent-carries-a-development-story-end-to-end)) |
-| OD-02 | IP / employer clearance (was D2) | open; direction chosen 2026-12-14: option (a), a personal project with the employer's written confirmation ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); the request is started now (A-001, [OD-75](#od-75--decision-epoch-e15-what-waited-for-the-owner-answered-by-the-lead-fix-128-and-fix-159-join-the-cut-san-25s-budget-scales-by-the-runner-b-926-moves-to-09-preview) E15-Q12): nothing is released, named on npm, given to testers or announced until a written answer, from counsel or the employer, is recorded as its decision ([OD-63](#od-63--decision-epoch-e3-the-owners-answers-the-validation-window-ends-the-od-02-hold-a-public-repository)) |
+| OD-02 | IP / employer clearance (was D2) | open; direction chosen 2026-12-14: a personal project (OD-65 E5-Q1); no release waits for it (OD-82) |
 | OD-03 | License, distribution, name (was D1, D3, D4) | licence decided 2026-12-12 (MIT, [entry](#od-03-licence-part--the-licence-is-mit)), replaced 2026-12-14 by GPL-3.0-or-later ([OD-69](#od-69--decision-epoch-e9-the-licence-is-gpl-30-or-later)); distribution decided 2026-12-14 (public unscoped `ai-4-snow`, release candidates on `next`, [OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)); the headline is decided, the panel's advice A with its conditions ([OD-75](#od-75--decision-epoch-e15-what-waited-for-the-owner-answered-by-the-lead-fix-128-and-fix-159-join-the-cut-san-25s-budget-scales-by-the-runner-b-926-moves-to-09-preview) E15-Q10); before rung-5 the owner records the name check (A-003; [OD-60](#od-60--migration-and-positioning-the-headline-advice-and-its-conditions-the-pdi-baseline-claims-the-jobs-data)) |
 | OD-04 | Employer identifiers in committed docs and git history | decided 2026-12-12 ([entry](#od-04--employer-identifiers-go-now-publication-from-a-fresh-history)) |
 | OD-05 | Auth strategy against MFA (after B-223) | decided 2026-12-14, conditional on B-223 ([OD-65](#od-65--decision-epoch-e5-the-owners-answers-on-od-02-od-03-od-05-od-06-od-07-and-od-10)) |

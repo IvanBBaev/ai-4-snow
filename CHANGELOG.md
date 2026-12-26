@@ -6,9 +6,13 @@ All notable changes to ai-4-snow are recorded here. The format follows
 the CLI or its output contract bumps the minor version. The output contract carries its own
 version (`"v": 1`). Backlog IDs refer to [docs/BACKLOG.md](docs/BACKLOG.md).
 
-No version has been published or tagged yet; see [docs/RELEASING.md](docs/RELEASING.md).
+How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
+
+## [0.1.0-rc.1] - 2026-12-26
+
+The first version published to npm, as a release candidate on the dist-tag `next` (OD-82).
 
 ### Changed
 

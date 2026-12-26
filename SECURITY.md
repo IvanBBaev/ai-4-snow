@@ -41,9 +41,9 @@ personal developer instance (PDI) when a real value is needed.
 | Version       | Supported                                                        |
 | ------------- | ---------------------------------------------------------------- |
 | `main` branch | yes: fixes land here                                             |
-| 0.1.x         | no release has been published; `package.json` is `private: true` |
+| 0.1.0-rc.x    | release candidates on npm's `next`; fixes come in a newer one    |
 
-Nothing is published to npm yet. Once v1.0 ships (B-507), the latest minor release gets
+Only release candidates are published to npm (OD-82). Once v1.0 ships (B-507), the latest minor release gets
 security fixes; this table is updated then.
 
 ## What ai-4-snow is not

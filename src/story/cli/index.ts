@@ -8,7 +8,7 @@
 import { parseArgs } from "node:util";
 import { UsageError } from "../../errors.js";
 import { NotBuiltError } from "../types.js";
-import type { Await, ItemId, StoryCommand, StoryDeps, StoryId, StoryOutput } from "../types.js";
+import type { Await, ItemId, StoryCliContext, StoryCommand, StoryDeps, StoryId, StoryOutput } from "../types.js";
 
 /** not-built.v1 (schemas/not-built.v1.json): a command that is not built yet refuses; exit 3, nothing sent, nothing written. */
 export interface NotBuiltEnvelope {
@@ -30,9 +30,9 @@ export interface NotBuiltEnvelope {
 export interface StoryCliApi {
   /**
    * Runs `ai-4-snow story <verb> …`; the output is the typed envelope of the verb. A usage error throws; a verb that is
-   * not built yet answers its not-built envelope. `env` is the CLI's environment, which the verb's context carries.
+   * not built yet answers its not-built envelope. `cli` is what the CLI resolved, which the verb's context carries.
    */
-  runStory(argv: readonly string[], cwd: string, deps: StoryDeps, env: Readonly<Record<string, string | undefined>>): Promise<StoryOutput>;
+  runStory(argv: readonly string[], cwd: string, deps: StoryDeps, cli: StoryCliContext): Promise<StoryOutput>;
   /** The refusal of `command`, which `item` builds: the same document wherever it is raised. */
   notBuiltEnvelope(command: string, item: string, story?: StoryId | null): NotBuiltEnvelope;
   /** The last section of `story report --md`: `## Next`, then one `key: value` line each for next, who, command, why and until. */
@@ -240,7 +240,7 @@ function instanceOf(args: readonly string[]): string | undefined {
 
 const refusal = (command: string, item: string, story: StoryId | null): StoryOutput => ({ ...notBuiltEnvelope(command, item, story), story });
 
-export const runStory: StoryCliApi["runStory"] = async (argv, cwd, deps, env) => {
+export const runStory: StoryCliApi["runStory"] = async (argv, cwd, deps, cli) => {
   const [verb, ...args] = argv;
   if (verb === undefined || verb === "") throw new UsageError("story needs a verb: ai-4-snow story <verb> …", HELP_HINT);
   if (verb.startsWith("-")) throw new UsageError(`the verb comes first, right after "story": ${quoted(verb)} is not a verb`, HELP_HINT);
@@ -254,7 +254,7 @@ export const runStory: StoryCliApi["runStory"] = async (argv, cwd, deps, env) =>
   if (seam === undefined) return refusal(command, RUNG_1_GO, story);
   try {
     const { run } = await row.load();
-    return await run({ instance: instanceOf(args), cwd, storyId: story, deps: seam, env }, args);
+    return await run({ ...cli, instance: instanceOf(args), cwd, storyId: story, deps: seam }, args);
   } catch (error) {
     if (error instanceof NotBuiltError) return refusal(command, error.notBuilt, story);
     throw error;

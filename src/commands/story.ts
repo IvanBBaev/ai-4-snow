@@ -2,6 +2,7 @@ import { EXIT, UsageError } from "../errors.js";
 import type { Output } from "../output.js";
 import { print, write, type Context, type Handler } from "../cli/context.js";
 import { storyExit } from "../cli/exit.js";
+import { storyCliContext } from "../cli/story-context.js";
 
 // ---------------------------------------------------------------------------------------------
 // The story surface (B-919): lazy rows. Their modules (src/story/**, src/approval/**, src/scratch.ts,
@@ -33,7 +34,7 @@ async function storyCommand(ctx: Context, called: { command: string }): Promise<
   const verb = ctx.args[0];
   if (story.VERBS.some((row) => row.verb === verb)) called.command = `story ${verb}`;
   const markdown = verb === "report" && reportInMarkdown(ctx.args);
-  const output = await story.runStory(ctx.args, ctx.deps.cwd?.() ?? process.cwd(), ctx.deps.story ?? story.NO_STORY_SEAM, ctx.deps.env);
+  const output = await story.runStory(ctx.args, ctx.deps.cwd?.() ?? process.cwd(), ctx.deps.story ?? story.NO_STORY_SEAM, storyCliContext(ctx));
   if (markdown) write(ctx.io.stdout, storyMarkdown(output, story.nextSection));
   else print(ctx, output as unknown as Output);
   const exit = storyExit(output);

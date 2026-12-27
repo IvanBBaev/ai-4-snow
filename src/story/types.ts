@@ -351,8 +351,32 @@ export interface StoryDeps {
   clock: StoryClock;
 }
 
-/** What a story verb receives: the story, the instance and the injected seams. */
-export interface StoryContext {
+/** What the CLI resolves for a story verb (FIX-235): `src/story/**` reads no environment and no process of its own. */
+export interface StoryCliContext {
+  /** The CLI's environment (CliDeps.env; tests inject it), never process.env read directly (FIX-081). */
+  env: Readonly<Record<string, string | undefined>>;
+  /** CliDeps.platform: with it a verb takes B-913's default key folder (`defaultKeyDir`), naming no process. */
+  platform: NodeJS.Platform;
+  /** The CLI's data folder, absolute: a story's journal and store are below it. */
+  dataDir: string;
+  /**
+   * OD-08's key of the instance a profile names, from the profile's host; an unknown profile is refused (ConfigError). A
+   * function, since only the verb's own strict parse chooses the instance: a key resolved from the dispatcher's early
+   * read of `-i` could name another's folder (`-cimg` reads as instance `mg` there). `storyPlace` calls it.
+   */
+  instanceKey(instance: string): string;
+  /** The approval key's folder where a test sets it (CliDeps.approvalKeyDir); absent: B-913's pinned default for `platform`. */
+  approvalKeyDir?: string;
+}
+
+/** Where an instance's stories live: `<dataDir>/stories/<instanceKey>/<storyId>/` (B-907 items 1 and 6). */
+export interface StoryPlace {
+  dataDir: string;
+  instanceKey: string;
+}
+
+/** What a story verb receives: the story, the instance, what the CLI resolved and the injected seams. */
+export interface StoryContext extends StoryCliContext {
   /**
    * The instance the verb's `-i` names: undefined when it names none, "" when the name is empty or missing, which
    * `storyInstance` (src/story/instance.ts) refuses as every command does (FIX-081).
@@ -361,8 +385,6 @@ export interface StoryContext {
   cwd: string;
   storyId: StoryId | null;
   deps: StoryDeps;
-  /** The CLI's environment (CliDeps.env; tests inject it), never process.env read directly (FIX-081). */
-  env: Readonly<Record<string, string | undefined>>;
 }
 
 /** Every story output starts with `v: 1, command` and carries one `next` and an `await`. */

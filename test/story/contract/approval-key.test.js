@@ -1,3 +1,7 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { testEnv } from "../../support/cli.mjs";
+import { contextOf } from "../../support/story-context.mjs";
 import * as real from "../../../build/approval/key.js";
 import { tempDir } from "../../support/tmp.mjs";
 import { fake } from "../fakes/approval-key.js";
@@ -31,4 +35,17 @@ contract({
       return (await api.unlock(dir, `${PASSPHRASE}.`)) === null;
     },
   },
+});
+
+test("a verb run through main loads the key from the folder its context carries; absent, the context names none (FIX-235)", async () => {
+  const dir = tempDir("ai4snow-key-context-");
+  const made = await real.create(dir, PASSPHRASE, NOW);
+  const ctx = await contextOf(["story", "status"], { env: testEnv(), seams: { approvalKeyDir: dir } });
+  assert.equal(ctx.approvalKeyDir, dir);
+  assert.equal((await real.load(ctx.approvalKeyDir)).keyFp, made.keyFp);
+  assert.equal(
+    "approvalKeyDir" in (await contextOf(["story", "status"], { env: testEnv(), seams: { approvalKeyDir: undefined } })),
+    false,
+    "B-913's pinned default is the verb's to take",
+  );
 });

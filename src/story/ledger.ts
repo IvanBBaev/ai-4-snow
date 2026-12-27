@@ -1,4 +1,5 @@
 // The apply ledger: which records a step created, for the rollback and the verify (B-902 stub; B-916 fills it).
+// It works on the story's journal, so the item that fills it takes a `StoryPlace` (B-916; FIX-235), not the story id alone.
 import { notBuilt } from "./types.js";
 import type { CardHash, Ref, StoryId, SysId } from "./types.js";
 

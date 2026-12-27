@@ -1,3 +1,4 @@
+import { storyCliContext } from "../cli/story-context.js";
 import { resolveInstanceName } from "../config.js";
 import { maxStdout } from "../flags/out.js";
 import { historyOptions } from "../flags/write-ahead.js";
@@ -96,7 +97,7 @@ function historyPart(ctx: Context, name: string, object: string, budget: number)
 async function historyResolve(ctx: Context, instance: string, runId: string): Promise<number> {
   const [{ resolve }, { NO_STORY_SEAM }] = await Promise.all([import("../history-resolve.js"), import("../story/cli/index.js")]);
   const result = await resolve(
-    { instance, cwd: ctx.deps.cwd?.() ?? process.cwd(), storyId: null, deps: ctx.deps.story ?? NO_STORY_SEAM, env: ctx.deps.env },
+    { ...storyCliContext(ctx), instance, cwd: ctx.deps.cwd?.() ?? process.cwd(), storyId: null, deps: ctx.deps.story ?? NO_STORY_SEAM },
     runId,
   );
   print(ctx, { ...result, command: "history resolve", ok: true, instance } as unknown as Output);

@@ -17,9 +17,11 @@ import { create as createKey, KEY_FILE, unlock as unlockKey } from "../../build/
 import { H, signedText } from "../../build/canon.js";
 import { kindsFor } from "../../build/environments.js";
 import { matchesNeverPattern, neverRows, isTableMatcher } from "../../build/never/index.js";
+import { instanceKey } from "../../build/identity.js";
 import { dataPolicy } from "../../build/policy.js";
 import { runFlow } from "../../build/story/flow.js";
 import { createRuntime, loadSeed, PRINT_PREFIX } from "../../eval/fake-glide/index.mjs";
+import { writeInstance } from "./cli.mjs";
 import { KINDS } from "./frame.mjs";
 import { PORTS, useHarness, ZERO } from "./story-ports.mjs";
 import { tempDir } from "./tmp.mjs";
@@ -116,9 +118,13 @@ export async function createHarness() {
     updateSet: runtime.rows("sys_update_set").find((row) => row.name === "story-1").sys_id,
   };
   const cwd = tempDir("ai4snow-story-");
-  const env = { AI4SNOW_HOME: tempDir("ai4snow-story-home-"), CI: "true" };
+  // Every verb resolves the story's instance, and its key, from the profile on disk (FIX-235), with or without `-i`.
+  const env = { AI4SNOW_HOME: tempDir("ai4snow-story-home-"), AI4SNOW_INSTANCE: PROFILE.name, CI: "true" };
+  writeInstance(env, PROFILE.name, { host: PROFILE.host, user: PROFILE.user, dataClass: PROFILE.class, role: PROFILE.role });
   // The CLI's own records go below the data folder (B-907); the approval key's folder is the one CliDeps.approvalKeyDir names.
   const dataDir = path.join(env.AI4SNOW_HOME, "data");
+  /** Where the harness itself reads the journal: named here apart from the CLI, so a wrong context shows as an empty journal. */
+  const place = { dataDir, instanceKey: instanceKey(PROFILE.host) };
   const keyDir = tempDir("ai4snow-story-key-");
   writeFileSync(path.join(keyDir, KEY_FILE), keyFile, { mode: 0o600 });
   const record = [];
@@ -134,7 +140,7 @@ export async function createHarness() {
   };
   let inFlight = null;
   let fetches = 0;
-  const journalLength = async (story) => (story === null ? 0 : (await journal.read(story)).length);
+  const journalLength = async (story) => (story === null ? 0 : (await journal.read(place, story)).length);
 
   const transport = {
     async post(request) {
@@ -208,6 +214,7 @@ export async function createHarness() {
     cwd,
     env,
     dataDir,
+    place,
     keyDir,
     runtime,
     facts,
@@ -275,7 +282,7 @@ export async function createHarness() {
       } catch {
         output = { v: 1, command: verb, ok: false, unparsed: out.join("") };
       }
-      const head = inFlight.story === null ? null : await journal.head(inFlight.story);
+      const head = inFlight.story === null ? null : await journal.head(place, inFlight.story);
       record.push({ what: "answer", ...inFlight, exit, output, head, stderr: err.join("") });
       inFlight = null;
       clock.t += 1000;
@@ -303,7 +310,7 @@ export async function createHarness() {
       const from = record.length;
       const flow = await runFlow(story, facts, harness.driver({ seam: withSeam }), { instance: PROFILE.name, ...flowOptions });
       const fakes = Object.entries(PORTS).map(([name, { item }]) => ({ module: name, item }));
-      return { story: story.story, flow, fakes, record: structuredClone(record.slice(from)), journal: await journal.read(story.story), publicKey: spki };
+      return { story: story.story, flow, fakes, record: structuredClone(record.slice(from)), journal: await journal.read(place, story.story), publicKey: spki };
     },
   };
   useHarness(harness);

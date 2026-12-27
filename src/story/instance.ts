@@ -1,9 +1,10 @@
-// The instance a story verb works on (FIX-081), resolved as every command resolves it, from the verb's `-i` and the
-// CLI's environment that its context carries. The verb calls it itself, so a stub still refuses `not-built` first. It
-// names no process: the environment comes in through the context (B-903).
+// The instance a story verb works on (FIX-081) and where its stories live (FIX-235). The instance is resolved as every
+// command resolves it, from the verb's `-i` and the CLI's environment that its context carries. The verb calls it itself,
+// so a stub still refuses `not-built` first. It names no process: the environment comes in through the context (B-903).
 
+import path from "node:path";
 import { resolveInstanceName } from "../config.js";
-import type { StoryContext } from "./types.js";
+import type { StoryContext, StoryId, StoryPlace } from "./types.js";
 
 /**
  * The verb's `-i`, else `AI4SNOW_INSTANCE` or the `use` default in the context's environment, through config's
@@ -19,4 +20,24 @@ import type { StoryContext } from "./types.js";
 export function storyInstance(ctx: Pick<StoryContext, "instance" | "env">): string {
   if (typeof ctx.env !== "object" || ctx.env === null) throw new TypeError("a story verb's context carries no environment: its instance is not resolved");
   return resolveInstanceName(ctx.instance, ctx.env);
+}
+
+/**
+ * Where the stories of `instance` live, from what the CLI resolved. `instance` is the name `storyInstance` gave for the
+ * verb's own strict parse, never the context's early read of `-i`.
+ */
+export function storyPlace(ctx: Pick<StoryContext, "dataDir" | "instanceKey">, instance: string): StoryPlace {
+  return { dataDir: ctx.dataDir, instanceKey: ctx.instanceKey(instance) };
+}
+
+/** An instance key and a story id as src/keys.ts takes them: never a separator, `.` or `..`. */
+const KEY_NAME = /^[a-z0-9_][a-z0-9_-]{0,63}$/;
+const STORY_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** A story's folder, `<dataDir>/stories/<instanceKey>/<storyId>`: its journal, cards, approvals and frame revisions (B-907). Makes nothing. */
+export function storyFolder(place: StoryPlace, story: StoryId): string {
+  if (!path.isAbsolute(place.dataDir)) throw new TypeError("a story's data folder is an absolute path");
+  if (!KEY_NAME.test(place.instanceKey)) throw new TypeError(`"${place.instanceKey}" is not an instance key`);
+  if (!STORY_ID.test(story)) throw new TypeError(`"${story}" is not a story id`);
+  return path.join(place.dataDir, "stories", place.instanceKey, story);
 }

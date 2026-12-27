@@ -17,6 +17,7 @@ import { instanceKey } from "../../build/identity.js";
 import { NEVER_LIST } from "../../build/never/index.js";
 import { checkFrame, frameId, horizon } from "../../build/story/frame.js";
 import { planFields } from "../../build/story/flow.js";
+import { storyFolder, storyInstance, storyPlace } from "../../build/story/instance.js";
 import { productionInFrame } from "../../build/story/production.js";
 import { SIGNATURE_LABEL } from "../../build/story/labels.js";
 import { APPROVAL_LIFE_MS, BUDGET_V1, FRAME_LIFE_MS, KIND_NAMES, ROW_DECISIONS, STEP_DECISIONS } from "../../build/story/types.js";
@@ -54,15 +55,20 @@ const need = () => {
 const draftDir = (cwd, story) => path.join(cwd, ".ai4snow", "stories", story);
 /** card.v1's pattern of a step's name (StepName, FIX-236): its change set's file is `changes/<step>.json` in the story's folder. */
 const STEP_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const storeDir = async (cwd, story) => (await port("story/store")).storyDir(cwd, story);
+/**
+ * Where the verb's stories live, from its context alone (FIX-235). These stand-ins take the context's early read of `-i`,
+ * as the flow's arguments are well formed; a real verb passes the `-i` of its own strict parse (`storyInstance`).
+ */
+const placeOf = (ctx) => storyPlace(ctx, storyInstance(ctx));
+const storeDir = async (place, story) => (await port("story/store")).storyDir(place, story);
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 function writeJson(file, doc) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
 }
 /** The story's latest frame revision, `frame.r<rev>.json` (B-915 item 3), or null. */
-async function frameOf(cwd, story) {
-  const dir = await storeDir(cwd, story);
+async function frameOf(place, story) {
+  const dir = await storeDir(place, story);
   const revisions = readdirSync(dir)
     .map((name) => /^frame\.r(\d+)\.json$/.exec(name)?.[1])
     .filter((rev) => rev !== undefined)
@@ -100,45 +106,46 @@ const valueOf = (args, flag) => {
 // ---------------------------------------------------------------------------------------------
 // The journal and the store (B-907): append-only, chained; ids, counts, lengths, field names and hashes only
 
+/** Each story's lines, by its folder: another data folder or instance is another journal. */
 const journals = new Map();
 const lineHash = (line) => H("journal-line", line);
 
 const journal = {
-  async append(story, body, nowMs) {
-    const lines = journals.get(story) ?? [];
+  async append(place, story, body, nowMs) {
+    const at = storyFolder(place, story);
+    const lines = journals.get(at) ?? [];
     const line = { v: 1, seq: lines.length + 1, at: iso(nowMs), epoch: 1, ...body, prev: lines.at(-1)?.h ?? ZERO };
     const event = { ...line, h: lineHash(line) };
-    journals.set(story, [...lines, event]);
+    journals.set(at, [...lines, event]);
     return structuredClone(event);
   },
-  async read(story) {
-    const lines = journals.get(story) ?? [];
+  async read(place, story) {
+    const lines = journals.get(storyFolder(place, story)) ?? [];
     lines.forEach(({ h, ...line }, index) => {
       const prev = index === 0 ? ZERO : lines[index - 1].h;
       if (line.seq !== index + 1 || line.prev !== prev || h !== lineHash(line)) throw new Error(`the journal of ${story} is broken at line ${index + 1}`);
     });
     return structuredClone(lines);
   },
-  async head(story) {
-    const last = (journals.get(story) ?? []).at(-1);
+  async head(place, story) {
+    const last = (journals.get(storyFolder(place, story)) ?? []).at(-1);
     return last === undefined ? { seq: 0, h: ZERO } : { seq: last.seq, h: last.h };
   },
 };
 
-/** B-907 item 6's story folder, `<data>/stories/<instanceKey>/<storyId>/`, outside `.ai4snow/`; the folder and key are the harness's (FIX-NEW-journal-folder). */
-const storeRoot = () => path.join(need().dataDir, "stories", instanceKey(need().profile.host));
-
+/** B-907 item 6's story folder, outside `.ai4snow/`, below the place the verb's context gives. */
 const store = {
-  storyDir(_cwd, story) {
-    const dir = path.join(storeRoot(), story);
+  storyDir(place, story) {
+    const dir = storyFolder(place, story);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return dir;
   },
-  async list() {
-    return existsSync(storeRoot()) ? readdirSync(storeRoot()) : [];
+  async list(place) {
+    const root = path.join(place.dataDir, "stories", place.instanceKey);
+    return existsSync(root) ? readdirSync(root) : [];
   },
-  async exists(_cwd, story) {
-    return existsSync(path.join(storeRoot(), story));
+  async exists(place, story) {
+    return existsSync(storyFolder(place, story));
   },
 };
 
@@ -337,11 +344,11 @@ async function post(ctx, kind, script, params) {
 }
 
 /** The story's ops with ids: an insert at `insertId`, a `{ref}` at the story's insert of that ref (journaled or in this set). */
-async function resolveOps(story, storyUid, changeSet) {
+async function resolveOps(place, story, storyUid, changeSet) {
   const { insertId } = await port("story/changeset");
   const { read } = await port("story/journal");
   const known = new Map();
-  for (const event of await read(story))
+  for (const event of await read(place, story))
     if (event.type === "ledger") for (const entry of event.entries) if (entry.op === "insert") known.set(entry.ref, entry.sysId);
   for (const op of changeSet.ops) if (op.op === "insert") known.set(op.ref, insertId(storyUid, op.table, op.ref));
   const idOf = (target) => ("sysId" in target ? target.sysId : known.get(target.ref));
@@ -366,7 +373,7 @@ function voidCards(events) {
 }
 
 /** The steps whose inserts a change set references by `{ref}`, from the story's stored change sets. */
-async function dependsOnOf(cwd, story, changeSet) {
+async function dependsOnOf(place, story, changeSet) {
   const own = new Set(changeSet.ops.filter((op) => op.op === "insert").map((op) => op.ref));
   const refs = new Set();
   for (const op of changeSet.ops) {
@@ -375,9 +382,9 @@ async function dependsOnOf(cwd, story, changeSet) {
   }
   if (refs.size === 0) return [];
   const { read } = await port("story/journal");
-  const dir = path.join(await storeDir(cwd, story), "cards");
+  const dir = path.join(await storeDir(place, story), "cards");
   const steps = new Set();
-  for (const event of await read(story)) {
+  for (const event of await read(place, story)) {
     if (event.type !== "card") continue;
     const earlier = readJson(path.join(dir, `${event.cardHash}.changes.json`));
     if (earlier.ops.some((op) => op.op === "insert" && refs.has(op.ref))) steps.add(event.step);
@@ -386,11 +393,11 @@ async function dependsOnOf(cwd, story, changeSet) {
 }
 
 /** The step's stored card and change set, from its latest `card` line. */
-async function stepCard(cwd, story, step) {
+async function stepCard(place, story, step) {
   const { read } = await port("story/journal");
-  const line = (await read(story)).filter((event) => event.type === "card" && event.step === step).at(-1);
+  const line = (await read(place, story)).filter((event) => event.type === "card" && event.step === step).at(-1);
   if (line === undefined) throw new UsageError(`step ${step} has no card`);
-  const dir = path.join(await storeDir(cwd, story), "cards");
+  const dir = path.join(await storeDir(place, story), "cards");
   return {
     cardHash: line.cardHash,
     doc: readJson(path.join(dir, `${line.cardHash}.json`)),
@@ -400,8 +407,8 @@ async function stepCard(cwd, story, step) {
 
 const previewEngine = {
   async run(ctx, changeSet) {
-    const frame = await frameOf(ctx.cwd, ctx.storyId);
-    const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
+    const frame = await frameOf(placeOf(ctx), ctx.storyId);
+    const ops = await resolveOps(placeOf(ctx), ctx.storyId, frame.storyUid, changeSet);
     const targets = ops.map(({ op, table, sysId }, index) => ({ op, table, sysId, fields: Object.keys(changeSet.ops[index].values ?? {}) }));
     const { doc, historyId } = await post(ctx, "read", PREVIEW_SCRIPT, { targets: JSON.stringify(targets) });
     if (doc.taken > 0)
@@ -438,9 +445,9 @@ const previewEngine = {
 
 const applyEngine = {
   async run(ctx, step) {
-    const frame = await frameOf(ctx.cwd, ctx.storyId);
-    const { changeSet } = await stepCard(ctx.cwd, ctx.storyId, step);
-    const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
+    const frame = await frameOf(placeOf(ctx), ctx.storyId);
+    const { changeSet } = await stepCard(placeOf(ctx), ctx.storyId, step);
+    const ops = await resolveOps(placeOf(ctx), ctx.storyId, frame.storyUid, changeSet);
     const { doc, historyId } = await post(ctx, "write", APPLY_SCRIPT, {
       ops: JSON.stringify(ops.map(({ op, table, sysId, values }) => ({ op, table, sysId, values }))),
     });
@@ -460,9 +467,9 @@ const ledger = {
 
 const checkEngine = {
   async run(ctx, step) {
-    const frame = await frameOf(ctx.cwd, ctx.storyId);
-    const { changeSet } = await stepCard(ctx.cwd, ctx.storyId, step);
-    const ops = await resolveOps(ctx.storyId, frame.storyUid, changeSet);
+    const frame = await frameOf(placeOf(ctx), ctx.storyId);
+    const { changeSet } = await stepCard(placeOf(ctx), ctx.storyId, step);
+    const ops = await resolveOps(placeOf(ctx), ctx.storyId, frame.storyUid, changeSet);
     const { doc } = await post(ctx, "read", CHECK_SCRIPT, {
       checks: JSON.stringify(ops.map(({ op, table, sysId, values }) => ({ op, table, sysId, values }))),
     });
@@ -604,7 +611,7 @@ const lease = { acquire: async (_cwd, story) => ({ story, release: async () => u
 
 const stop = {
   async stop(_cwd, story, by, nowMs) {
-    await (await port("story/journal")).append(story, { type: "stop", by }, nowMs);
+    await (await port("story/journal")).append(need().place, story, { type: "stop", by }, nowMs);
   },
 };
 
@@ -620,7 +627,7 @@ export const LABELS = {
 
 const report = {
   async report(_cwd, story) {
-    const events = await (await port("story/journal")).read(story);
+    const events = await (await port("story/journal")).read(need().place, story);
     const steps = events
       .filter((event) => event.type === "card")
       .map(({ step, cardHash, kind, operations }) => {
@@ -650,17 +657,17 @@ const report = {
 // ---------------------------------------------------------------------------------------------
 // The stand-in verbs (B-906, B-911, B-914, B-915, B-916, B-918, B-920, B-955): each composes the ports as its item will
 
-async function stateOf(story) {
+async function stateOf(place, story) {
   const { read } = await port("story/journal");
   const { fold } = await port("story/machine");
-  const events = await read(story);
+  const events = await read(place, story);
   return { events, state: { ...fold(events, need().clock.now()), story } };
 }
 
 /** The frame admits `purpose` now, by B-908's own check with the harness's context; else the refusal. */
 const frameRefusal = (frame, purpose, events) => checkFrame(frame, need().frameContext(purpose, frame, events), need().clock.now());
 
-const append = async (story, body) => (await port("story/journal")).append(story, body, need().clock.now());
+const append = async (place, story, body) => (await port("story/journal")).append(place, story, body, need().clock.now());
 
 const newVerb = {
   async run(ctx) {
@@ -684,7 +691,7 @@ const newVerb = {
 
 async function frameVerbOpen(ctx, id) {
   const command = "story frame";
-  const { events, state } = await stateOf(id);
+  const { events, state } = await stateOf(placeOf(ctx), id);
   const refusal = (await port("story/machine")).guard(state, "frame open");
   if (refusal) return refused(command, id, refusal, "a frame is open or the story is stopped");
   const h = need();
@@ -705,7 +712,7 @@ async function frameVerbOpen(ctx, id) {
   };
   const unsigned = await (await port("story/engine/frame-open")).open(ctx, request);
   // The pinned key (B-913): the frame is signed only with the key the instance's policy names.
-  const pinned = await (await port("approval/key")).load(h.keyDir);
+  const pinned = await (await port("approval/key")).load(ctx.approvalKeyDir);
   if (pinned === null || pinned.keyFp !== unsigned.keyFp)
     return refused(command, id, { kind: "frame", reason: "wrong-key" }, "the approval key is not the pinned one");
   const summary = [
@@ -719,9 +726,9 @@ async function frameVerbOpen(ctx, id) {
   const frame = { ...unsigned, signature: await ctx.deps.signer.sign("frame", unsigned) };
   const check = frameRefusal(frame, "write", events);
   if (check) return refused(command, id, check, "the frame does not hold");
-  writeJson(path.join(await storeDir(ctx.cwd, id), `frame.r${frame.revision}.json`), frame);
+  writeJson(path.join(await storeDir(placeOf(ctx), id), `frame.r${frame.revision}.json`), frame);
   const fid = frameId(frame);
-  await append(id, {
+  await append(placeOf(ctx), id, {
     type: "frame",
     frameId: fid,
     revision: frame.revision,
@@ -742,19 +749,19 @@ async function frameVerbOpen(ctx, id) {
 /** The person's resume and close: the matrix exceptions that read after a stop (B-906), each signed. */
 async function frameVerbEvent(ctx, id, event) {
   const command = "story frame";
-  const { events, state } = await stateOf(id);
+  const { events, state } = await stateOf(placeOf(ctx), id);
   const refusal = (await port("story/machine")).guard(state, `frame ${event}`);
   if (refusal) return refused(command, id, refusal, `nothing to ${event}`);
-  const frame = await frameOf(ctx.cwd, id);
+  const frame = await frameOf(placeOf(ctx), id);
   const check = frameRefusal(frame, "reconcile", events);
   if (check) return refused(command, id, check, "the frame does not hold");
   const fid = frameId(frame);
-  await post(ctx, "read", PREVIEW_SCRIPT, { targets: JSON.stringify(await sweepTargets(ctx.cwd, id, frame, events)) });
+  await post(ctx, "read", PREVIEW_SCRIPT, { targets: JSON.stringify(await sweepTargets(placeOf(ctx), id, frame, events)) });
   if (!(await consent(ctx, `${event === "resume" ? "Resume" : "Close"} story ${id}, frame ${fid.slice(0, 12)}`, "yes")))
     return refused(command, id, { kind: "frame", reason: "unsigned" }, `the person did not sign the ${event}`);
   const keyFp = await ctx.deps.signer.fingerprint();
   await ctx.deps.signer.sign("frame-event", { story: id, frameId: fid, event, at: iso(need().clock.now()) });
-  await append(id, event === "resume" ? { type: "resume", frameId: fid, keyFp } : { type: "close", frameId: fid });
+  await append(placeOf(ctx), id, event === "resume" ? { type: "resume", frameId: fid, keyFp } : { type: "close", frameId: fid });
   return event === "resume"
     ? answer(
         command,
@@ -767,11 +774,11 @@ async function frameVerbEvent(ctx, id, event) {
 }
 
 /** The reconciliation read's targets: every record the story's applies touched, by its ledger lines and stored change sets. */
-async function sweepTargets(cwd, id, frame, events) {
+async function sweepTargets(place, id, frame, events) {
   const targets = [];
   for (const line of events.filter((event) => event.type === "ledger")) {
-    const changeSet = readJson(path.join(await storeDir(cwd, id), "cards", `${line.cardHash}.changes.json`));
-    const ops = await resolveOps(id, frame.storyUid, changeSet);
+    const changeSet = readJson(path.join(await storeDir(place, id), "cards", `${line.cardHash}.changes.json`));
+    const ops = await resolveOps(place, id, frame.storyUid, changeSet);
     for (const { op, table, sysId } of ops.slice(0, line.entries.length)) targets.push({ op, table, sysId });
   }
   return targets;
@@ -797,7 +804,7 @@ const previewVerb = {
     const step = path.basename(full, ".json");
     if (path.dirname(full) !== path.join(draftDir(ctx.cwd, id), "changes") || path.extname(full) !== ".json" || !STEP_NAME.test(step))
       throw new UsageError(`the change set is the file changes/<step>.json in the story's folder, <step> matching ${STEP_NAME.source}`);
-    const { events, state } = await stateOf(id);
+    const { events, state } = await stateOf(placeOf(ctx), id);
     const refusal = (await port("story/machine")).guard(state, "preview");
     if (refusal) return refused(command, id, refusal, "the story does not take a preview now");
     // FIX-236: a name carries its cards one after another and takes a new card while none of its cards posted (a
@@ -814,7 +821,7 @@ const previewVerb = {
     );
     const changeSet = (await port("story/changeset")).parse(readFileSync(full, "utf8"));
     if (changeSet.story !== id) throw new UsageError("the change set names another story");
-    const frame = await frameOf(ctx.cwd, id);
+    const frame = await frameOf(placeOf(ctx), id);
     const cardApi = await port("story/card");
     // kinds.v1 by the frame's own map (B-949 is not built); a table it does not name is the guard's to refuse.
     cardApi.check(changeSet, (table) => ({
@@ -833,7 +840,14 @@ const previewVerb = {
     if (spent) return refused(command, id, spent, "the frame's budget is spent");
     const preview = await (await port("story/engine/preview")).run(ctx, changeSet);
     // The POST is journaled before the card is built: a card over its limits refuses after the read, never unjournaled.
-    await append(id, { type: "preview", step, runId: preview.runId, operations: preview.operations, records: preview.records, tables: preview.tables });
+    await append(placeOf(ctx), id, {
+      type: "preview",
+      step,
+      runId: preview.runId,
+      operations: preview.operations,
+      records: preview.records,
+      tables: preview.tables,
+    });
     const doc = cardApi.build({
       story: id,
       step,
@@ -844,13 +858,13 @@ const previewVerb = {
       verdict: preview.verdict,
       key: { fp: await ctx.deps.signer.fingerprint(), createdAt: Date.parse(need().key.record.createdAt) },
       now: need().clock.now(),
-      dependsOn: await dependsOnOf(ctx.cwd, id, changeSet),
+      dependsOn: await dependsOnOf(placeOf(ctx), id, changeSet),
       parameters: {},
       versions: { cli: packageVersion(), kinds: 1 },
       knowledgeCoverage: null,
     });
     const hash = cardApi.cardHash(doc);
-    const cards = path.join(await storeDir(ctx.cwd, id), "cards");
+    const cards = path.join(await storeDir(placeOf(ctx), id), "cards");
     // Write-once (B-912 item 6): a card's files are never rewritten; the same hash is the same card.
     if (!existsSync(path.join(cards, `${hash}.json`))) {
       writeJson(path.join(cards, `${hash}.json`), doc);
@@ -858,8 +872,8 @@ const previewVerb = {
     }
     writeJson(path.join(cards, `${hash}.changes.json`), changeSet);
     earlier.delete(hash);
-    for (const cardHash of earlier) await append(id, { type: "void", step, cardHash, why: "plan" });
-    await append(id, { type: "card", step, cardHash: hash, kind: doc.kind, operations: doc.operations, dependsOn: doc.dependsOn });
+    for (const cardHash of earlier) await append(placeOf(ctx), id, { type: "void", step, cardHash, why: "plan" });
+    await append(placeOf(ctx), id, { type: "card", step, cardHash: hash, kind: doc.kind, operations: doc.operations, dependsOn: doc.dependsOn });
     return answer(
       command,
       id,
@@ -877,7 +891,7 @@ async function decideVerb(ctx, id, args) {
   const reason = valueOf(args, "--reason") ?? "";
   if (step === undefined || ![...STEP_DECISIONS, ...ROW_DECISIONS].includes(as) || reason.trim() === "")
     throw new UsageError('--decide <step> --as <decision> --reason "…"');
-  const { events, state } = await stateOf(id);
+  const { events, state } = await stateOf(placeOf(ctx), id);
   // FIX-236: a step decision names a step by the name its card's line carries; a name no step of the story has is refused.
   if (STEP_DECISIONS.includes(as) && !events.some((event) => event.type === "card" && event.step === step))
     throw new UsageError(`--decide ${step}: story ${id} has no step of that name`, `ai-4-snow story status ${id}`);
@@ -888,7 +902,7 @@ async function decideVerb(ctx, id, args) {
   const keyFp = await ctx.deps.signer.fingerprint();
   const reasonHash = H("reason", reason);
   await ctx.deps.signer.sign("decision", { story: id, step, as, reasonHash });
-  await append(id, { type: "decide", step, as, keyFp, reasonLength: reason.length, reasonHash });
+  await append(placeOf(ctx), id, { type: "decide", step, as, keyFp, reasonLength: reason.length, reasonHash });
   return answer(command, id, { step, decided: as }, cli(`status ${id}`), awaiting("agent", cli(`status ${id}`), "the person signed the decision"));
 }
 
@@ -900,12 +914,12 @@ const approveVerb = {
     if (args.includes("--decide")) return decideVerb(ctx, id, args);
     const hash = valueOf(args, "--card");
     if (hash === undefined || !HEX64.test(hash)) throw new UsageError("--card <hash>: the card's 64-hex hash");
-    const { events, state } = await stateOf(id);
+    const { events, state } = await stateOf(placeOf(ctx), id);
     const refusal = (await port("story/machine")).guard(state, "approve");
     if (refusal) return refused(command, id, refusal, "no card waits for a signature");
     // FIX-236: a void card is never signed; a fresh preview of it is a new card line.
     if (voidCards(events).has(hash)) return refused(command, id, { kind: "precondition", reason: "approval" }, "the card is void");
-    const dir = await storeDir(ctx.cwd, id);
+    const dir = await storeDir(placeOf(ctx), id);
     const file = path.join(dir, "cards", `${hash}.json`);
     if (!existsSync(file)) return refused(command, id, { kind: "precondition", reason: "approval" }, "no such card");
     const doc = readJson(file);
@@ -913,7 +927,7 @@ const approveVerb = {
       return refused(command, id, { kind: "precondition", reason: "approval", detail: "drift" }, "the stored card changed");
     const approval = await (await port("approval/approve")).approve(ctx, doc);
     writeJson(path.join(dir, "approvals", `${hash}.json`), approval);
-    await append(id, { type: "approval", step: doc.step, line: approval.line });
+    await append(placeOf(ctx), id, { type: "approval", step: doc.step, line: approval.line });
     return answer(
       command,
       id,
@@ -930,12 +944,12 @@ const applyVerb = {
     const id = ctx.storyId;
     const hash = valueOf(args, "--card");
     if (id === null || hash === undefined || !HEX64.test(hash)) throw new UsageError("story apply <id> --card <hash>");
-    const { events, state } = await stateOf(id);
+    const { events, state } = await stateOf(placeOf(ctx), id);
     const refusal = (await port("story/machine")).guard(state, "apply");
     if (refusal) return refused(command, id, refusal, "no signed card waits for its apply");
     // FIX-236: a void card is never applied, whatever signature it has.
     if (voidCards(events).has(hash)) return refused(command, id, { kind: "precondition", reason: "approval" }, "the card is void");
-    const dir = await storeDir(ctx.cwd, id);
+    const dir = await storeDir(placeOf(ctx), id);
     const cardFile = path.join(dir, "cards", `${hash}.json`);
     const approvalFile = path.join(dir, "approvals", `${hash}.json`);
     if (!existsSync(cardFile) || !existsSync(approvalFile)) return refused(command, id, { kind: "precondition", reason: "approval" }, "the card is not signed");
@@ -944,7 +958,7 @@ const applyVerb = {
     const spent = events.some((event) => event.type === "posting" && event.cardHash === hash);
     if (spent || !(await port("approval/approve")).valid(approval, doc, need().clock.now()))
       return refused(command, id, { kind: "precondition", reason: "approval", detail: spent ? "spent" : "expired" }, "the signature does not hold");
-    const frame = await frameOf(ctx.cwd, id);
+    const frame = await frameOf(placeOf(ctx), id);
     const check = frameRefusal(frame, "write", events);
     if (check) return refused(command, id, check, "the frame does not hold");
     const changeSet = readJson(path.join(dir, "cards", `${hash}.changes.json`));
@@ -957,14 +971,14 @@ const applyVerb = {
     try {
       const { step } = doc;
       const runId = nonce().slice(0, 16);
-      await append(id, { type: "intent", step, cardHash: hash });
-      await append(id, {
+      await append(placeOf(ctx), id, { type: "intent", step, cardHash: hash });
+      await append(placeOf(ctx), id, {
         type: "posting",
         step,
         cardHash: hash,
         runId,
         nonceTag: approval.line.nonce.slice(0, 8),
-        jhBefore: (await (await port("story/journal")).head(id)).h,
+        jhBefore: (await (await port("story/journal")).head(placeOf(ctx), id)).h,
       });
       const result = await (await port("story/engine/apply")).run(ctx, step);
       const outcome = {
@@ -977,10 +991,12 @@ const applyVerb = {
         applied: result.applied,
         spent: true,
       };
-      await append(id, result.historyId === undefined ? outcome : { ...outcome, historyId: result.historyId });
-      const entries = (await resolveOps(id, frame.storyUid, changeSet)).slice(0, result.applied).map(({ ref, op, sysId }) => ({ ref, op, sysId }));
+      await append(placeOf(ctx), id, result.historyId === undefined ? outcome : { ...outcome, historyId: result.historyId });
+      const entries = (await resolveOps(placeOf(ctx), id, frame.storyUid, changeSet))
+        .slice(0, result.applied)
+        .map(({ ref, op, sysId }) => ({ ref, op, sysId }));
       await (await port("story/ledger")).record(id, step, hash, entries);
-      await append(id, { type: "ledger", step, cardHash: hash, entries });
+      await append(placeOf(ctx), id, { type: "ledger", step, cardHash: hash, entries });
       if (result.result !== "applied") return refused(command, id, { kind: "failure", reason: "io" }, "the apply stopped at its first failure");
       return answer(
         command,
@@ -1000,18 +1016,25 @@ const verifyVerb = {
     const command = "story verify";
     const id = ctx.storyId;
     if (id === null) throw new UsageError("story verify <id>");
-    const { events, state } = await stateOf(id);
+    const { events, state } = await stateOf(placeOf(ctx), id);
     const refusal = (await port("story/machine")).guard(state, "verify");
     if (refusal) return refused(command, id, refusal, "no applied step waits for its CHECK");
     const step = state.steps.filter(({ state: value }) => value === "applied").at(-1).step;
-    const frame = await frameOf(ctx.cwd, id);
+    const frame = await frameOf(placeOf(ctx), id);
     // The CHECK is the CLI's reconciliation read: it runs on a stopped, paused or expired frame too (B-906 item 4).
     const check = frameRefusal(frame, "reconcile", events);
     if (check) return refused(command, id, check, "the frame does not hold");
     const report = await (await port("story/verify")).verify(ctx, step);
-    await append(id, { type: "verify", step, result: report.result, criteria: report.criteria, capture: report.capture, historyRows: report.historyRows });
+    await append(placeOf(ctx), id, {
+      type: "verify",
+      step,
+      result: report.result,
+      criteria: report.criteria,
+      capture: report.capture,
+      historyRows: report.historyRows,
+    });
     // `next` and `await` come from the story's state (OD-55 I4-Q18): after a stop, the person's resume.
-    const { state: after } = await stateOf(id);
+    const { state: after } = await stateOf(placeOf(ctx), id);
     const said = (await port("story/next")).next(after);
     return answer(command, id, { step, result: report.result }, said.next, said.await);
   },
@@ -1036,7 +1059,7 @@ const statusVerb = {
   async run(ctx) {
     const id = ctx.storyId;
     if (id === null) throw new UsageError("story status <id>");
-    const { state } = await stateOf(id);
+    const { state } = await stateOf(placeOf(ctx), id);
     const said = (await port("story/next")).next(state);
     return answer("story status", id, { frame: state.frame, steps: state.steps }, said.next, said.await);
   },
@@ -1048,7 +1071,7 @@ const reportVerb = {
     if (id === null) throw new UsageError("story report <id>");
     const doc = await (await port("story/report")).report(ctx.cwd, id);
     if (!args.includes("--rollback")) return doc;
-    const { events } = await stateOf(id);
+    const { events } = await stateOf(placeOf(ctx), id);
     const rollback = events
       .filter((event) => event.type === "outcome" && event.result === "applied")
       .reverse()

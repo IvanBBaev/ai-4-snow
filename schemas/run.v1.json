@@ -537,11 +537,11 @@
     "inputHash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "B-017, run --dry-run: H(\"input\", input.v0) of the run (src/input-hash.ts): the posted text (wrapped: the wrapper with its schema checks, read-only form, result cap and --file parameters, in write mode the never list's copy and the literal write targets (B-034), and the trailer), the script as sent, every --file by name, length and SHA-256 of its bytes, the flags that change what is sent or may happen (--write, --allow, --force, --allow-heavy, --allow-protected, rollback, --raw, --timeout, --max-result, --scope, --reason, --ticket), the instance (host, account, instance_id when known, protection) and the posted scope, the CLI and analysis engine versions; never the profile's name, presentation or output flags, --dry-run, --es, --no-history, --retry-auth, --no-discover or the analyzer's rules (the run judges the script again). The run's started history line keeps the same value. It binds content, not a person; approveHash binds it for run --write --approve (B-931), and check --write prints the same value. Absent from the dry run of a script the never list blocks (B-019, B-931): no flag and no approval unlocks it, so no output hands out the part an approval is computed from."
+      "description": "B-017, run --dry-run: H(\"input\", input.v0) of the run (src/input-hash.ts): the posted text (wrapped: the wrapper with its schema checks, read-only form, result cap and --file parameters, in write mode the never list's copy and the literal write targets (B-034), and the trailer), the script as sent, every --file by name, length and SHA-256 of its bytes, the flags that change what is sent or may happen (--write, --allow, --force, --allow-heavy, --allow-protected, rollback, --raw, --timeout, --max-result, --scope, --reason, --ticket), the instance (host, account, instance_id when known, protection) and the posted scope, the CLI and analysis engine versions; never the profile's name, presentation or output flags, --dry-run, --es, --no-history, --retry-auth, --no-discover or the analyzer's rules (the run judges the script again). The run's started history line keeps the same value. It binds content, not a person; approveHash binds it for run --write --approve (B-931), and check --write prints the same value. Absent from the dry run of a script the never list blocks (B-019, B-931) or a story frame refuses (FRAME-READ-STRICT, B-967): no flag and no approval unlocks it, so no output hands out the part an approval is computed from."
     },
     "wrapped": {
       "type": "string",
-      "description": "run --dry-run with --show-wrapped or --verbose (B-931; never without one): the text the run would post, byte for byte, but for its nonce (zeros), the run id of its trailer (<run id>) and the trailer's n=, the tag of that nonce (B-020): the posted form inputHash binds (B-017). For a script the never list blocks it is shown too, though no hash binds it and no flag sends it (B-019)."
+      "description": "run --dry-run with --show-wrapped or --verbose (B-931; never without one): the text the run would post, byte for byte, but for its nonce (zeros), the run id of its trailer (<run id>) and the trailer's n=, the tag of that nonce (B-020): the posted form inputHash binds (B-017). For a script the never list blocks or a story frame refuses it is shown too, though no hash binds it and no flag sends it (B-019, B-967)."
     },
     "next": {
       "type": "string",
@@ -660,7 +660,7 @@
     "approveHash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "B-931: H(\"approve\", {input, selection, code}) (src/approve-hash.ts), where input is the run's inputHash and selection and code are null until B-932 and B-285 bind those parts. run --write --dry-run prints it for a write it would send (none while --kb names a build that is not the current one, and never for a script the never list blocks, B-019), and a write refused for a missing --approve carries it. run --write --approve <approveHash> sends only when the hash of what it is about to send, from the one read of the script and of every --file, is that hash; any other value is refused before any request. A script the never list blocks is refused as that block (failure blocked) whatever hash is given, one issued before the list blocked it included: the run judges the script again. An accident guard that binds the content the user saw, not proof that a person approved: an agent can pass the flag."
+      "description": "B-931: H(\"approve\", {input, selection, code}) (src/approve-hash.ts), where input is the run's inputHash and selection and code are null until B-932 and B-285 bind those parts. run --write --dry-run prints it for a write it would send (none while --kb names a build that is not the current one, and never for a script the never list blocks, B-019, or a story frame refuses, B-967), and a write refused for a missing --approve carries it. run --write --approve <approveHash> sends only when the hash of what it is about to send, from the one read of the script and of every --file, is that hash; any other value is refused before any request. A script the never list blocks is refused as that block (failure blocked) whatever hash is given, one issued before the list blocked it included: the run judges the script again. An accident guard that binds the content the user saw, not proof that a person approved: an agent can pass the flag."
     }
   },
   "required": [
@@ -870,8 +870,22 @@
                 "type": "array",
                 "contains": {
                   "type": "object",
-                  "required": [
-                    "never"
+                  "anyOf": [
+                    {
+                      "required": [
+                        "never"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "FRAME-READ-STRICT"
+                        }
+                      }
+                    }
                   ]
                 }
               }

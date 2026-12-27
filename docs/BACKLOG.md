@@ -5968,6 +5968,10 @@ R-xx resolutions.
   6. In a frame the flag is refused (B-948 lists it); B-937 (B-937) retires it. `next` quotes
      OD-43's R-14 text; `capture` is documented as the session's set and application at the
      start (what it captured is B-284's).
+  7. The flag joins B-017's input (`flags`, `v: 1`; `src/input-hash.ts`, `src/flags/approve.ts`'s
+     `checkInput`), so `approveHash` binds it: it moves into `BOUND` of FIX-179's option-table test
+     in `test/cli/approve-hash.test.js`, which fails until then, with a case in that file's AC 1
+     test: another set after the dry run is refused with zero requests.
 - **Acceptance criteria:**
   1. Fake runtime: an insert whose session application or set differs from the expected set's,
      and an update of a record whose application's current set differs, write nothing
@@ -14166,7 +14170,14 @@ IDs from B-901.
      line `agent-run{runId, nonceTag, account}` before the POST, `account` being the run user as
      the run journal keeps it (a line that cannot be written gives `failure: "io"`, exit 2,
      `ran: "no"`, no POST), with the outcome `{t0, t1}` journaled after it; no values. B-918's
-     CHECK reconciles each such run by its account, window and tag.
+     CHECK reconciles each such run by its account, window and tag. The guard replaces
+     `CliDeps.frameContext`, FIX-179's test seam. A run the frame refuses (`verdict.frameBlocked`)
+     gets no `approveHash`, and its dry run prints no `inputHash`: `src/flags/approve.ts` and run.v1
+     do that already, and FIX-179's case in `test/cli/approve-hash.test.js` then opens a real frame.
+     What still names only the never list takes the frame's block too: `attemptNext`
+     (`src/commands/run.ts`), which keeps `next` after a STOP only for `neverBlocked`, the `consent`
+     of `src/commands/check.ts` where it judges in a frame, and README.md's and SECURITY.md's
+     sentences on when no hash is printed.
   5. Without a frame on the guard key and without `writes=story-only` nothing changes; OD-47's
      transition stays where no frame is active.
   6. It switches on B-271's `add --writes` in `src/flags/add.ts`, which refuses `not-built` until

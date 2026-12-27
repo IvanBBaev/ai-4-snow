@@ -1,5 +1,6 @@
 // What every command module gets: the types of the CLI's seams, the context dispatch builds, and the two ways to print.
 // `kb` loads this module, so it imports no http, session or runner module but for types (test/import-boundary.test.js).
+import type { PolicyContext } from "../analyzer/policy/prerun.js";
 import type { Env, InstanceProfile } from "../config.js";
 import { classOf } from "../flags/add.js";
 import type { ApproveInput } from "../flags/approve.js";
@@ -43,6 +44,12 @@ export interface CliDeps {
    * refuses the risky ones (OD-30). Absent: none, so a test runner's own flags never count.
    */
   execArgv?: readonly string[];
+  /**
+   * The frame context `run` hands the analyzer (B-967's policy context): a test seam until B-948's guard sets it from an
+   * open frame. A frame judges by its own list: it refuses every write, and a read it lists may pass that EXEC-UNMODELED
+   * blocks elsewhere. No variable or option reaches it.
+   */
+  frameContext?: NonNullable<PolicyContext["frame"]>;
   /** The story seam (B-919; OD-51 I4-Q4): set only by tests and the eval harness; no variable, flag or file reaches it. */
   story?: StoryDeps;
   /**

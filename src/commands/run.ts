@@ -558,7 +558,8 @@ function runTarget(
  * What `run --dry-run` prints: the target, the mode, the verdict, the script's hash, the run's input hash and
  * `wrapped`, the posted form that hash binds: the POST's text with a fixed nonce and run id (B-017). B-931's
  * approveFields, spread after it, adds approveHash and drops `wrapped` unless --show-wrapped or --verbose asks for it;
- * for a script the never list blocks it drops the input hash and adds no approveHash (B-019: no approval unlocks it).
+ * for a script the never list or a story frame blocks it drops the input hash and adds no approveHash (B-019, B-967: no
+ * approval unlocks it).
  * B-275: printRun prints it, so the whole document (B-249's file fingerprints too, once they join it) counts toward the
  * stdout budget and spills with it; `refusal` is the run's refusal of this verdict, whose code is the dry run's exit.
  */
@@ -686,6 +687,8 @@ export const handler: Handler = async (ctx) => {
         protected: profile.protected,
         ...(profile.protected && values["dry-run"] ? { confirmationLater: true } : {}),
         ...(kbClass(ctx, profile.name).dataClass === "confidential" ? { confidential: true } : {}),
+        // Tests only, until B-948's guard reads the open frame (FIX-179); any value but undefined is a frame, as the policy has it.
+        ...(ctx.deps.frameContext !== undefined ? { frame: ctx.deps.frameContext } : {}),
       },
       ...(schemaKnowledge ? { knowledge: schemaKnowledge } : {}),
       ...(profile.perfAllow ? { perfAllow: profile.perfAllow } : {}),

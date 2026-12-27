@@ -76,9 +76,10 @@ export interface ApproveInput {
   script: string;
   /**
    * The analyzer's verdict: its mode tells a write that `--write` did not name; a script it refuses is not sendable;
-   * `neverBlocked` (B-019): the never list blocks it, which no flag and no approval unlocks.
+   * `neverBlocked` (B-019): the never list blocks it, which no flag and no approval unlocks; `frameBlocked` (B-967):
+   * the story frame it runs in refuses it, held the same way (FIX-179).
    */
-  verdict: { decision: string; mode?: string; writeRefused?: boolean; neverBlocked?: boolean };
+  verdict: { decision: string; mode?: string; writeRefused?: boolean; neverBlocked?: boolean; frameBlocked?: boolean };
   /** The profile a run is sent to, by its name and protection only, never its credentials; check may have none. */
   profile?: { name: string; protected: boolean };
   /**
@@ -108,7 +109,7 @@ export interface ApproveFields {
   approveHash?: string;
   /**
    * check --write: B-017's input hash of the run it judges, the binding's input part. The dry run of a script the
-   * never list blocks: undefined, which drops B-017's inputHash from its document (undefined is not printed).
+   * never list or a story frame blocks: undefined, which drops B-017's inputHash from its document (undefined is not printed).
    */
   inputHash?: string;
   /** check --write of a write with a selection or code part: the parts only the dry run binds (no approveHash then). */
@@ -126,12 +127,18 @@ function writes(input: ApproveInput): boolean {
   return Boolean(input.values.write) || input.verdict.mode === "write";
 }
 
+/** What blocks the script for good, if anything: the never list (B-019) or its story frame (B-967). No flag and no approval unlocks either. */
+function heldBy(verdict: ApproveInput["verdict"]): "the never list" | "the story frame" | undefined {
+  if (verdict.neverBlocked) return "the never list";
+  return verdict.frameBlocked ? "the story frame" : undefined;
+}
+
 /**
  * A verdict `run` would send: no block, no refusal on a protected instance, no confirmation it waits for, and none the
- * never list blocks, whatever its decision says.
+ * never list or a story frame blocks, whatever its decision says.
  */
 function sendable(verdict: ApproveInput["verdict"]): boolean {
-  return (verdict.decision === "pass" || verdict.decision === "warn") && !verdict.writeRefused && !verdict.neverBlocked;
+  return (verdict.decision === "pass" || verdict.decision === "warn") && !verdict.writeRefused && !heldBy(verdict);
 }
 
 /** The parts the write has: a part handed in with anything but null. */
@@ -177,17 +184,18 @@ function refusal(
  * 3, `needsUserConfirmation: true` and no new hash; with a `--kb` build that is not the current one, whatever
  * `--approve` says: exit 3, `needsUserConfirmation: false`. A dry run, `check`, and a script the analyzer or a
  * protected instance refuses (their refusals follow this call) pass; `--approve` on a run that writes nothing exits 64.
- * A script the never list blocks passes first, before `--approve` is read: its refusal is the run's never block,
- * whatever hash is given (B-019; OD-52 I4-F2, OD-42 D6).
+ * A script the never list or its story frame blocks passes first, before `--approve` is read: its refusal is the run's
+ * block, whatever hash is given (B-019; OD-52 I4-F2, OD-42 D6; a frame's: FIX-179).
  */
 export function approveGate(input: ApproveInput): void {
   if (input.command !== "run" || input.values["dry-run"]) return;
-  if (input.verdict.neverBlocked) {
-    // The never block follows this call only for decision `block`, which B-019 gives every never block; any other
+  const held = heldBy(input.verdict);
+  if (held) {
+    // The block follows this call only for decision `block`, which the policy gives every never and frame block; any other
     // decision would let the run go on to the POST, so that bug is refused here, fail closed.
     if (input.verdict.decision !== "block") {
       throw new CliError(
-        `approve: the never list blocks this script, but the verdict's decision is "${input.verdict.decision}", which is a bug; no approval unlocks a never block, so nothing was sent`,
+        `approve: ${held} blocks this script, but the verdict's decision is "${input.verdict.decision}", which is a bug; no approval unlocks its block, so nothing was sent`,
         EXIT.internal,
         "internal",
       );
@@ -243,10 +251,10 @@ export function approveGate(input: ApproveInput): void {
  * The fields B-931 adds, from the object approveGate was given. The dry run: `approveHash` for a write it would send
  * (none while its `--kb` build is not the current one, which the run refuses), `kb` for `--kb`, and B-017's `wrapped`
  * only with `--show-wrapped` or `--verbose` (else `wrapped: undefined`, which the spread drops); for a script the never
- * list blocks, no approveHash and `inputHash: undefined`, which drops B-017's: no output hands out what an approval of
+ * list or a story frame blocks, no approveHash and `inputHash: undefined`, which drops B-017's: no output hands out what an approval of
  * it is computed from. `check --write`, which stays offline: B-017's `inputHash` and the dry run's `approveHash` for
  * the same input, or, for a write with a selection or code part, `dryRunBinds` instead: only the dry run binds those
- * parts; and the `--file` warnings. Neither for a script it refuses, the never list's included.
+ * parts; and the `--file` warnings. Neither for a script it refuses, the never list's and a frame's included.
  */
 export function approveFields(input: ApproveInput): ApproveFields {
   const write = writes(input) && sendable(input.verdict);
@@ -259,7 +267,7 @@ export function approveFields(input: ApproveInput): ApproveFields {
   }
   const shown = Boolean(input.values["show-wrapped"] || input.values.verbose);
   return {
-    ...(input.verdict.neverBlocked ? { inputHash: undefined } : {}),
+    ...(heldBy(input.verdict) ? { inputHash: undefined } : {}),
     ...(input.kb ? { kb: { checked: input.kb.checked, current: input.kb.current } } : {}),
     ...(write && (!input.kb || input.kb.current) ? { approveHash: approveHash(bindingOf(input)) } : {}),
     ...(shown ? {} : { wrapped: undefined }),

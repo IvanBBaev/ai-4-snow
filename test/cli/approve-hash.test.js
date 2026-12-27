@@ -13,9 +13,12 @@ import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { APPROVE_PARTS, approveBinding, approveHash, approves, boundParts, partHash } from "../../build/approve-hash.js";
+import { COMMON_OPTIONS } from "../../build/cli/options.js";
+import { COMMANDS } from "../../build/commands/index.js";
 import { toEnvelope } from "../../build/errors.js";
 import { approveFields, approveGate, refuseApprove } from "../../build/flags/approve.js";
 import { readHistory } from "../../build/history.js";
+import { inputRecord } from "../../build/input-hash.js";
 import { LIVE_FILE } from "../../build/knowledge/identity.js";
 import { knowledgeDir, writeKnowledge } from "../../build/knowledge/store.js";
 import { asDryRun, dataDir, runCli, testEnv, writeInstance } from "../support/cli.mjs";
@@ -308,6 +311,112 @@ test("B-019: no approval for a never block: no approveHash or inputHash in the d
       );
     }
   }
+});
+
+test("FIX-179: a story frame's block is held as the never list's: no hash in the dry run or check --write, and the gate reads no --approve", () => {
+  const FRAMED = { decision: "block", mode: "write", frameBlocked: true };
+  const dry = (overrides = {}) => run({ ...overrides, values: { "dry-run": true, ...overrides.values } });
+  for (const decision of ["block", "warn", "pass"]) {
+    const verdict = { ...FRAMED, decision };
+    assert.deepEqual(approveFields(dry({ verdict })), { inputHash: undefined, wrapped: undefined }, decision);
+    assert.deepEqual(approveFields({ ...run({ verdict }), command: "check" }), {}, decision);
+  }
+  for (const values of [{}, { approve: approveHash(approveBinding(INPUT)) }]) {
+    assert.equal(approveGate(run({ values, verdict: FRAMED })), undefined, "the frame's block follows");
+    for (const decision of ["pass", "warn"]) {
+      assert.throws(
+        () => approveGate(run({ values, verdict: { ...FRAMED, decision } })),
+        (error) => error.exit === 70 && error.failure === "internal" && /^approve: the story frame blocks this script/.test(error.message),
+        decision,
+      );
+    }
+  }
+});
+
+// FIX-179: every option of run and check, by the path of input.v0 that binds it, or with the reason none does. An
+// option in neither list fails: a new flag that changes what is sent must join the input before an approval covers it.
+const BOUND = {
+  instance: "instance.host",
+  scope: "flags.scope",
+  rollback: "flags.rollback",
+  "no-rollback": "flags.rollback",
+  raw: "flags.raw",
+  file: "files",
+  timeout: "flags.timeoutMs",
+  write: "flags.write",
+  reason: "flags.reason",
+  ticket: "flags.ticket",
+  allow: "flags.allow",
+  "allow-heavy": "flags.allowHeavy",
+  force: "flags.force",
+  "allow-protected": "flags.allowProtected",
+  "max-result": "flags.maxResult",
+};
+const UNBOUND = {
+  "dry-run": "sends nothing",
+  approve: "carries the hash itself",
+  kb: "the gate refuses a build that is not the current one, and the checks it adds are in the posted text",
+  es: "the analyzer's level: the run judges the script again",
+  "retry-auth": "the sign-in, not the script",
+  "no-history": "the local journal; refused with --write",
+  "no-discover": "the local knowledge, not the script",
+  out: "output",
+  "max-stdout": "output",
+  "show-wrapped": "output",
+  all: "output (check)",
+  pretty: "output",
+  verbose: "output",
+  ascii: "output",
+  quiet: "output",
+  help: "output",
+};
+/** Every option the parser takes for a command's row: its own flags (`ownOptions`) too. */
+const optionsIn = (command) => [...command.options, ...Object.keys(command.ownOptions ?? {}), ...COMMON_OPTIONS];
+const rowOf = (name) => COMMANDS.find((command) => command.name === name);
+const optionsOf = (name) => optionsIn(rowOf(name));
+const unlisted = (options) => options.filter((option) => !Object.hasOwn(BOUND, option) && !Object.hasOwn(UNBOUND, option));
+
+test("FIX-179: every option of run and check is bound by the input's record or on the list of unbound flags; a planted one fails", () => {
+  for (const name of ["run", "check"])
+    assert.deepEqual(unlisted(optionsOf(name)), [], `${name}: bind the option in src/input-hash.ts, or say in UNBOUND why no approval needs it`);
+  const row = rowOf("run");
+  for (const planted of [
+    { ...row, options: [...row.options, "expect-update-set"] },
+    { ...row, ownOptions: { ...row.ownOptions, "expect-update-set": { type: "string", help: ["", ""] } } },
+  ]) {
+    assert.deepEqual(unlisted(optionsIn(planted)), ["expect-update-set"], "a planted option");
+  }
+  // Neither list outlives its options, none is on both, and every bound path is in the record.
+  const known = new Set([...optionsOf("run"), ...optionsOf("check")]);
+  assert.deepEqual(
+    [...Object.keys(BOUND), ...Object.keys(UNBOUND)].filter((option) => !known.has(option)),
+    [],
+  );
+  assert.deepEqual(
+    Object.keys(BOUND).filter((option) => Object.hasOwn(UNBOUND, option)),
+    [],
+  );
+  const record = inputRecord({
+    script: "return 1;",
+    posted: "return 1;",
+    files: [],
+    flags: { write: true, allow: [], force: false, allowProtected: false, rollback: true, raw: false, timeoutMs: 1000, maxResult: 100, scope: "global" },
+    instance: { host: "dev1.service-now.com", user: "admin", protected: false },
+    sysScope: "global",
+    versions: { cli: "0.0.0", analyzer: "0" },
+  });
+  const paths = new Set(Object.values(BOUND));
+  for (const at of paths)
+    assert.notEqual(
+      at.split(".").reduce((value, key) => value?.[key], record),
+      undefined,
+      at,
+    );
+  // And every flag the record holds comes from an option listed here.
+  assert.deepEqual(
+    Object.keys(record.flags).filter((flag) => !paths.has(`flags.${flag}`)),
+    [],
+  );
 });
 
 // Through the CLI. A write and the note it passes as a --file; dev and another profile with another host.
@@ -799,4 +908,43 @@ test("B-019: a stale approval, the hash a CLI issued before the never list block
   assert.match(out.json.next, /No flag unlocks this\./);
   assert.equal("precondition" in out.json, false);
   assert.deepEqual(instance.calls, []);
+});
+
+test("FIX-179: in a story frame a refused script's dry run carries neither hash and validates; no --approve sends it", async () => {
+  const setup = writeSetup();
+  const { env, put } = setup;
+  const seams = { frameContext: { id: "f".repeat(64), neverVersion: 1 } };
+  const { approveHash: issued } = await dryRun(env, writeArgv(setup));
+  // The write, and a write with each rule a frame refuses in its own words (B-947): FRAME-READ-STRICT reports them all.
+  const inLoop = (line) => WRITE.replace("  gr.update();", `  ${line}\n  gr.update();`);
+  const scripts = {
+    "the write": setup.script,
+    "WRITE-NO-WORKFLOW": put("nw.js", inLoop("gr.setWorkflow(false);")),
+    "WRITE-LOG-INSERT": put("log.js", "var gr = new GlideRecord('syslog');\ngr.initialize();\ngr.insert();\nreturn 1;\n"),
+    "CORR-UM-LIMIT": put(
+      "um.js",
+      "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.setLimit(5);\ngr.setValue('state', 7);\ngr.updateMultiple();\nreturn 1;\n",
+    ),
+  };
+  for (const [what, script] of Object.entries(scripts)) {
+    const argv = writeArgv({ ...setup, script });
+    const out = await runCli([...argv, "--dry-run"], { env, seams, fetchImpl: fakeFetch({}).fetchImpl });
+    assert.deepEqual([out.exit, out.json.failure, out.json.dryRun], [3, "blocked", true], `${what}: ${out.stdout}`);
+    assert.deepEqual([out.json.inputHash, out.json.approveHash], [undefined, undefined], what);
+    const rules = out.json.analysis.findings.map((finding) => finding.rule);
+    assert.ok(rules.includes("FRAME-READ-STRICT"), `${what}: ${rules}`);
+    if (/^[A-Z-]+$/.test(what)) assert.ok(rules.includes(what), `${what}: ${rules}`);
+    assert.ok(!out.json.analysis.findings.some((finding) => finding.never), `${what}: the frame's block, not the never list's`);
+    assertSchema(out.json, out.exit);
+    // run.v1 refuses either hash in that document.
+    for (const key of ["inputHash", "approveHash"]) assert.throws(() => assertSchema({ ...out.json, [key]: ZERO }, out.exit), undefined, `${what}: ${key}`);
+  }
+  // The hash issued outside the frame sends nothing in it: the frame's block, zero requests.
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const held = await runCli([...writeArgv(setup), "--approve", issued], { env, seams, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([held.exit, held.json.failure, held.json.approveHash, instance.calls], [3, "blocked", undefined, []], held.stdout);
+  // A read the frame allows keeps its input hash.
+  const read = await runCli(["run", put("r.js", "return 1;\n"), "-i", "dev", "--dry-run"], { env, seams, fetchImpl: fakeFetch({}).fetchImpl });
+  assert.equal(read.exit, 0, read.stdout);
+  assert.match(read.json.inputHash, /^[0-9a-f]{64}$/);
 });

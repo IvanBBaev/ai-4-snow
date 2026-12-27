@@ -425,14 +425,23 @@ test("release.yml publishes only a pushed tag, in the release environment, and o
       '          if [ "$GITHUB_EVENT_NAME" = push ]; then [ "$GITHUB_REF_NAME" = "v$version" ]; fi',
     ].join("\n"),
   );
-  // The job that holds the token and the OIDC identity runs these three steps and no other.
-  assert.deepEqual(
-    stepsOf(jobs.get("publish")).map((text) => text.split("\n")[0].replace(/@[0-9a-f]{40}.*$/, "")),
-    ["      - uses: actions/download-artifact", "      - uses: actions/setup-node", "      - name: Publish"],
-  );
+  // The job that holds the token and the OIDC identity, in full: its steps, their inputs and nothing after them. Only an
+  // action's SHA and version are free (every action is pinned by SHA, above).
+  const publish = jobs.get("publish");
   assert.equal(
-    step("publish", "Publish").trimEnd(),
+    publish
+      .slice(publish.indexOf("    steps:\n"))
+      .replace(/@[0-9a-f]{40} # v[\d.]+$/gm, "")
+      .trimEnd(),
     [
+      "    steps:",
+      "      - uses: actions/download-artifact",
+      "        with:",
+      "          name: release-dist",
+      "          path: dist",
+      "      - uses: actions/setup-node",
+      "        with:",
+      "          node-version: 24.x",
       "      - name: Publish",
       "        env:",
       "          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}",
@@ -444,4 +453,6 @@ test("release.yml publishes only a pushed tag, in the release environment, and o
       '          npm publish ./*.tgz --provenance --access public --tag "$tag"',
     ].join("\n"),
   );
+  // No other job, however its key is written: workflowJobs folds one it does not recognise into the job before it.
+  assert.deepEqual(release.slice(release.indexOf("\njobs:\n") + 7).match(/^ {0,3}\S.*$/gm), ["  build:", "  publish:", "  github-release:"]);
 });

@@ -425,6 +425,11 @@ test("release.yml publishes only a pushed tag, in the release environment, and o
       '          if [ "$GITHUB_EVENT_NAME" = push ]; then [ "$GITHUB_REF_NAME" = "v$version" ]; fi',
     ].join("\n"),
   );
+  // The job that holds the token and the OIDC identity runs these three steps and no other.
+  assert.deepEqual(
+    stepsOf(jobs.get("publish")).map((text) => text.split("\n")[0].replace(/@[0-9a-f]{40}.*$/, "")),
+    ["      - uses: actions/download-artifact", "      - uses: actions/setup-node", "      - name: Publish"],
+  );
   assert.equal(
     step("publish", "Publish").trimEnd(),
     [

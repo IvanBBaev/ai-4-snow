@@ -1,9 +1,10 @@
 # Releasing ai-4-snow
 
 **Every publish, every tag and every shared tarball needs the owner's explicit go**, given for
-that version. Nobody else, and no agent, runs `npm version`, pushes a `v*` tag, approves the
-`release` environment, runs `npm publish`, moves an npm dist-tag or hands a tarball to someone
-outside the project.
+that version. Nobody else, and no agent, creates or pushes a `v*` tag, approves the `release`
+environment, runs `npm publish`, moves an npm dist-tag or hands a tarball to someone outside the
+project. After the go, a contributor may set the version on a work branch, without a tag
+([Cutting a release](#cutting-a-release), step 2).
 
 ## Where things stand
 

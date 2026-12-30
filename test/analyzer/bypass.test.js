@@ -7647,6 +7647,7 @@ test("FIX-275: on the text scan a method called or taken by a key joined from li
     ["gs?.['execute' + 'Now']?.(j);", "gs?.executeNow?.(j);"],
     ["var k = 'execute' + 'Now'; gs[k](j);", "gs.executeNow(j);"],
     ["gs['execute' + 'Now'].call(gs, j);", "gs.executeNow.call(gs, j);"],
+    ["gs['execute' + 'Now']`x`;", "gs.executeNow`x`;"],
     ["var f = gs['execute' + 'Now']; f(j);", "var f = gs.executeNow; f(j);"],
     ["[j].forEach(gs['execute' + 'Now']);", "[j].forEach(gs.executeNow);"],
   ]) {
@@ -7658,6 +7659,23 @@ test("FIX-275: on the text scan a method called or taken by a key joined from li
     const allow = ["EXEC-ASYNC-JOB"];
     assert.equal(verdict(run(joined), allow).decision, "warn", joined);
     assert.deepEqual(verdict(run(joined), allow), verdict(run(direct), allow), joined);
+  }
+  // A key of a pattern takes the method too, beside the rule of a computed key.
+  const taken = verdict(run("var { ['execute' + 'Now']: f } = gs; f(j);"), ["EXEC-UNMODELED"]);
+  assert.deepEqual([taken.decision, taken.rules.includes("EXEC-ASYNC-JOB")], ["block", true]);
+  // Every other method has its own tier, called in place, through .call or .apply, or as a tag.
+  for (const [joined, direct, rule] of [
+    ["gs[j ? 'execute' + 'Now' : 'in' + 'fo'](j);", "gs.executeNow(j);", "EXEC-ASYNC-JOB"],
+    ["gs['cache' + 'Flush']();", "gs.cacheFlush();", "SEC-CACHE-FLUSH"],
+    ["gs['cache' + 'Flush'].call(gs);", "gs.cacheFlush.call(gs);", "SEC-CACHE-FLUSH"],
+    ["gs['cache' + 'Flush'].apply(gs, []);", "gs.cacheFlush.apply(gs, []);", "SEC-CACHE-FLUSH"],
+    ["gs['cache' + 'Flush']`x`;", "gs.cacheFlush`x`;", "SEC-CACHE-FLUSH"],
+    ["new GlideRecord('incident')['ins' + 'ert'].call(j);", "new GlideRecord('incident').insert.call(j);", "WRITE-UNRESOLVED-TABLE"],
+  ]) {
+    for (const script of [joined, direct]) {
+      const { decision, rules } = verdict(run(script));
+      assert.deepEqual([decision, rules.includes(rule)], ["block", true], script);
+    }
   }
   // A key that is only assigned runs nothing, and a joined name of an ordinary method gets no tier.
   for (const script of ["gs['execute' + 'Now'] = 1;", "var o = {}; o['to' + 'String']();"])

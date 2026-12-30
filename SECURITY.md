@@ -393,17 +393,18 @@ These hold today, on `main`:
     template the scan opens after either may hide code that runs. A decrement compared with `>`
     (`while (n-->0)`) reads the same for both and passes. The same in a `javascript:` value's
     script.
-  - A `javascript:` value's script the never list reads, in a script whose string literal holds a
-    line continuation (a backslash before a line break): the engine may keep that line break in the
-    string's value, as older versions of its language did, where the analyzer drops it, so a line
-    comment in the value's script may end there and the code after it run. Not observed on an
-    instance, so it is blocked until Q-017's observation; a decision may relax it then. Any string
-    literal of the script counts, as the analyzer does not follow which one a value's script came
-    from; an allow-listed call is not blocked, as a line break inside one makes the same call, one
-    that fails, or a call by its name's tail. With FIX-156 this also covers the text the never list
-    reads by name at a condition with text built at run time, and the known parts of a value's
-    script after such text, which may be part of a `javascript:` value's script; META-HIDDEN-CHAR
-    reads that text too.
+  - A string literal with a line continuation (a backslash before a line break): the engine may keep
+    that line break in the string's value, as older versions of its language did, where the analyzer
+    drops it, so a filter, a query's window, a name or a value broken by one may read otherwise than
+    it shows, and a line comment in a `javascript:` value's script may end there and the code after
+    it run. Not observed on an instance, so it is blocked until Q-017's observation; a decision may
+    relax it then. Every string literal of the script counts, whatever it is used for, and those of a
+    `javascript:` value's script too; write the line break as `\n`, or join the string's lines. The
+    text of a `--file` parameter is data and is not judged. A `javascript:` value's script the never
+    list reads in such a script gets the refusal at the value as well, and so do the text the never
+    list reads by name at a condition with text built at run time and the known parts of a value's
+    script after such text, which may be part of a `javascript:` value's script (FIX-156);
+    META-HIDDEN-CHAR reads that text too.
 
 - **Session hygiene.** Every session ends with a sign-out, also after a timeout or an interrupt
   (SIGINT, SIGTERM, SIGHUP); a hanging sign-out is abandoned after 10 s, or 2 s after an

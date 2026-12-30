@@ -13,7 +13,7 @@ import { dangerousRule } from "./rules/dangerous.js";
 import { dataRule } from "./rules/data.js";
 import { esRule, unparsedFindings } from "./rules/es.js";
 import { frameRule, frameUnparsedFinding } from "./rules/frame.js";
-import { HIDDEN_CHAR_RULE, commentSplitFindings, hiddenCharFindings } from "./rules/hidden.js";
+import { HIDDEN_CHAR_RULE, commentSplitFindings, hiddenCharFindings, lineContinuationFindings } from "./rules/hidden.js";
 import { kbRule, type KbSink } from "./rules/kb.js";
 import { NO_DATA_TRUST, neverRecordKeysOverFinding, neverRule } from "./rules/never.js";
 import { NEVER_RECORD_KEYS_MAX } from "../never/index.js";
@@ -197,6 +197,9 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
   const lines = new Set(hidden.map((f) => f.line));
   if (lines.size) analysis.findings = analysis.findings.filter((f) => f.rule !== HIDDEN_CHAR_RULE || !lines.has(f.line));
   for (const finding of hidden) analysis.findings.push(finding);
+  // FIX-262: a string literal with a line continuation, at the literal, where its line has no META-HIDDEN-CHAR finding yet.
+  const taken = new Set(analysis.findings.filter((f) => f.rule === HIDDEN_CHAR_RULE).map((f) => f.line));
+  for (const finding of lineContinuationFindings(source, parsed)) if (!taken.has(finding.line)) analysis.findings.push(finding);
   for (const finding of trailerFindings(source, parsed)) analysis.findings.push(finding);
   return { analysis, comments, source };
 }

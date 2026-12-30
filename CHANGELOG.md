@@ -24,6 +24,9 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
   `WRITE-UNRESOLVED-TABLE`, a write on it that nothing loads is `CORR-UPDATE-UNLOADED`, and a `sys_created_on` window
   the scan ties to its queries keeps `PERF-HUGE-TABLE` away, as for `A4S.table(…)`. Before, such a write got only
   `WRITE-UNRESOLVED-TABLE`, and a windowed scan of a huge table through it was refused (FIX-224).
+- In a script that does not parse, a method called by a key in brackets that string literals joined by `+` spell has the
+  tier of its direct call: a scheduled job's run (`gs.executeNow`) so called, or taken by such a key, needs
+  `--allow EXEC-ASYNC-JOB`. Before, `--write --force` alone sent it (FIX-275).
 - A string literal with a line continuation (a backslash before a line break) is refused as `META-HIDDEN-CHAR`, in every
   script and on every profile, and no flag or comment lowers it: the instance's engine may keep the line break, so a
   filter, a window, a name or a value broken by one may read otherwise than it shows. Write the break as `\n`, or join

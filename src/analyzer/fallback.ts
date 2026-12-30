@@ -5973,8 +5973,19 @@ export function fallbackFindings(
     receiverRun(offset, name, receiver, paren, method === undefined ? undefined : decodeEscapes(method));
   }
 
-  /** A call of `method` at `offset`, read from its receiver by the `.` or `[` at `dot`; `paren` is its `(` when the arguments can be read. */
-  function methodCall(offset: number, method: string, receiver: string | undefined, paren: number | undefined, dot: number): void {
+  /**
+   * A call of `method` at `offset`, read from its receiver by the `.` or `[` at `dot`; `paren` is its `(`
+   * when the arguments can be read. `onGiven`: whether it runs through `.call` or `.apply`, on the object
+   * given there.
+   */
+  function methodCall(
+    offset: number,
+    method: string,
+    receiver: string | undefined,
+    paren: number | undefined,
+    dot: number,
+    onGiven = paren === undefined && m[skip(offset + method.length)] === ".",
+  ): void {
     for (const r of receiversOf(receiver)) {
       let entries = r.name ? lookupMethod(r.name, method) : [];
       // An open class (TableUtils, B-035) may be any object: a method it does not list is matched by name.
@@ -6011,8 +6022,7 @@ export function fallbackFindings(
         if (entry.dml) {
           writes.push({ offset, what: `${method}()`, ops: neverMethodOps(entry.method) });
           // Through `.call` or `.apply` the record is the one given there.
-          const through = paren === undefined && m[skip(offset + method.length)] === ".";
-          const tables = through ? undefined : entry.class !== "A4S" ? receiverTables(dot) : receiver === "A4S" ? argumentTables(paren) : undefined;
+          const tables = onGiven ? undefined : entry.class !== "A4S" ? receiverTables(dot) : receiver === "A4S" ? argumentTables(paren) : undefined;
           tableWrite(offset, `${method}()`, neverMethodOps(entry.method), tables);
         }
         if (entry.dml && r.table === null) untypedAt.add(offset);
@@ -7151,10 +7161,17 @@ export function fallbackFindings(
           unspelledMembers.push(key);
           bracketsOf.set(key, [at, close]);
         }
+        // A method by a name joined in brackets has the tier it has written out, called or taken (FIX-275).
+        const call = paren === undefined ? callAfter(close + 1) : { paren };
+        const onGiven = call?.paren === undefined && m[skip(close + 1)] === ".";
+        for (const name of read ? new Set(names ?? []) : []) {
+          if (call === undefined) jobNamed(key, name);
+          else methodCall(key, name, receiver, call.paren, at, onGiven);
+        }
         // FIX-273 review round 2: a key method by a name joined in brackets, whose call's arguments the scan does not read.
         const keyName = names?.find((name) => SCAN_KEY_METHODS.has(name));
         if (keyName !== undefined) keyMethodsUnread.push({ offset: key, how: `the ${keyName} it names in brackets` });
-      }
+      } else for (const name of new Set(names ?? [])) jobNamed(key, name);
       if (names === undefined) {
         if (read && !options.raw) internal(key, (where, snippet) => computedMemberFinding(where, snippet, "scanned"));
         continue;

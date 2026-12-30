@@ -453,14 +453,16 @@ function splitRuntimeTexts(program: AnyNode): void {
       return out;
     }
     if (node.type === "Identifier" && key === "key" && parent["shorthand"] !== true && String(node["name"]).includes(RUNTIME_NAME)) parent["computed"] = true;
-    if (node.type === "TemplateLiteral" && parent.type !== "TaggedTemplateExpression") {
+    // A tagged template's too (`String.raw`), whose tag reads the text as written: `raw` keeps it.
+    if (node.type === "TemplateLiteral") {
       const quasis: Raw[] = [];
       const expressions: unknown[] = [];
       (node["quasis"] as Raw[]).forEach((quasi, i) => {
-        const cooked = String((quasi["value"] as { cooked?: string | null }).cooked ?? "");
-        cooked.split(RUNTIME_NAMES).forEach((part, k) => {
+        const text = quasi["value"] as { raw: string; cooked?: string | null };
+        const raw = text.raw.split(RUNTIME_NAMES);
+        (text.cooked ?? text.raw).split(RUNTIME_NAMES).forEach((part, k) => {
           if (k % 2 === 1) expressions.push(name(quasi, part));
-          else quasis.push({ ...at(quasi), type: "TemplateElement", tail: false, value: { raw: part, cooked: part } });
+          else quasis.push({ ...at(quasi), type: "TemplateElement", tail: false, value: { raw: raw[k] ?? part, cooked: part } });
         });
         const next = (node["expressions"] as unknown[])[i];
         if (next !== undefined) expressions.push(next);

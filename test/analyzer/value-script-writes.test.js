@@ -177,6 +177,32 @@ test("text built at run time in a template of a value's script leaves the table 
   assert.ok(!findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"));
 });
 
+test("text built at run time in a template that is itself a value may complete its javascript: keyword, a tagged template too", () => {
+  const before = "var t = gs.getProperty('x_acme.p'); ";
+  const built = '" + t + "';
+  const writes = "var g = new GlideRecord('x_acme_t'); g.deleteMultiple();";
+  for (const tag of ["", "String.raw"]) {
+    for (const keyword of ["#script:", "java#script:", "javascript#:"]) {
+      for (const [call, field] of [
+        ["addEncodedQuery(", "a="],
+        ["addQuery('caller_id', ", ""],
+      ]) {
+        const body = `var h = new GlideRecord('incident'); h.${call}${tag}\`${field}${keyword.replace("#", () => built)}${writes}\`); h.query();`;
+        for (const tail of Object.values(PATHS)) {
+          const script = query(`"javascript:${body}"`, before) + tail;
+          assert.ok(blocking(judge(script, queryAllowed(script))).has("WRITE-BULK"), script);
+        }
+      }
+    }
+  }
+  // The template's own expressions stay: the table is the one they give.
+  const own = query(
+    `"javascript:var a = 't', g = new GlideRecord(\`x_acme_${"${a}"}\`); g.addQuery('a', 1); g.deleteMultiple(); gs.info('${built}');"`,
+    before,
+  );
+  assert.match(judge(own, queryAllowed(own)).findings.find((f) => f.rule === "WRITE-BULK")?.message ?? "", / in x_acme_t\.$/);
+});
+
 /** Calls whose name the text does not hold as one word. */
 const SPELLED = [
   "g['delete' + 'Multiple']()",

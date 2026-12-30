@@ -81,7 +81,7 @@ import {
   type Folded,
 } from "../text-fold.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
-import { aroundText, holdsLineContinuation, queryBodyJudge, type QueryBodyJudge, type QuerySite } from "../query-body.js";
+import { aroundText, bodyFindingKey, holdsLineContinuation, queryBodyJudge, type NestedReading, type QueryBodyJudge, type QuerySite } from "../query-body.js";
 import { everyWriteIs, type Binding, type Definition, type NameTest } from "../scope.js";
 import type { AnalyzeOptions, Finding, Position } from "../types.js";
 import { aliasedGlobalName, globalName, likely, mayBeOther, type ValueSet } from "../values.js";
@@ -800,7 +800,7 @@ function stringMethodCall(call: CallExpression, ctx: FoldContext, budget: FoldBu
   return result === undefined ? undefined : { name, text: result.text };
 }
 
-export interface QueryScriptOptions extends Pick<AnalyzeOptions, "files" | "frame" | "knowledge" | "raw"> {
+export interface QueryScriptOptions extends Pick<AnalyzeOptions, "files" | "frame" | "knowledge" | "raw" | "rollback" | "unread"> {
   /** Where the literal write targets of the `javascript:` values' scripts go, for `before()` (FIX-113). */
   targets?: TargetsSink;
   /** What the script lets the never rule trust (FIX-110), which its values' scripts trust no further (FIX-113). */
@@ -817,6 +817,8 @@ export interface QueryScriptOptions extends Pick<AnalyzeOptions, "files" | "fram
    * read the script for its own forms.
    */
   growth?: QueryGrowth;
+  /** Set where the script is a `javascript:` value's own (../query-body.ts): its strings' values are judged as the script's are, within one bound (FIX-266). */
+  nested?: NestedReading;
 }
 
 /** FIX-156's step 6, run after EXEC-UNMODELED's finish (queryGrowthRule). */
@@ -2445,11 +2447,13 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
           : [];
         let words: Set<string> | undefined;
         return (judge = queryBodyJudge({
+          rules: { values: queryScriptRule, growth: queryGrowthRule },
+          ...(config.nested ? { nested: config.nested } : {}),
           ...(source ? { script: aroundText(source.text, spans) } : {}),
           // The words of the whole script count as each value's script's own: what it spells, comments too. Read for the
           // first value's script the judge reads, as most scripts have none (FIX-317).
           get words() {
-            return (words ??= new Set([...programWords(ctx), ...(source ? textWords(source.text) : [])]));
+            return (words ??= new Set([...(config.nested?.words ?? []), ...programWords(ctx), ...(source ? textWords(source.text) : [])]));
           },
           // Refused whatever its line: none known is line 1.
           ...(continued ? { continued: source?.positionAt(continued.start).line ?? continued.loc?.start.line ?? 1 } : {}),
@@ -2458,12 +2462,14 @@ export function queryScriptRule(config: QueryScriptOptions = {}): WalkRule {
           ...(config.raw ? { raw: true } : {}),
           ...(config.trust ? { trust: config.trust } : {}),
           ...(config.knowledge ? { knowledge: config.knowledge } : {}),
+          ...(config.rollback ? { rollback: true } : {}),
+          ...(config.unread ? { unread: config.unread } : {}),
         }));
       };
       const neverReported = new Set<string>();
-      // One finding of a rule on a line; the refusals of a script the never list cannot read once for each fix, which `next` reads.
+      // One finding of a rule on a line, a write's once for each table (../query-body.ts `bodyFindingKey`).
       const reportOnce = (finding: Finding): void => {
-        const key = `${finding.rule}@${finding.line}${finding.rule === "ANALYZER-INTERNAL" ? `@${finding.fix}` : ""}`;
+        const key = bodyFindingKey(finding);
         if (neverReported.has(key)) return;
         neverReported.add(key);
         ctx.report(finding);

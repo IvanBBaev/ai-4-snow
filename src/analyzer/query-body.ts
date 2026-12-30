@@ -26,6 +26,11 @@
 //     following past its depth (review rounds 1 and 2; their own fix and `next`, round 3), a
 //     failure of the parser other than a syntax error, or of the walk, on one (review round 1),
 //     and, on the text scan, a `javascript:` outside a string literal it reads (rounds 2 and 3).
+//   - what else it does takes the tier and the needs of the same code in the script (FIX-266): the write rules, the
+//     tier X rules of rules/dangerous.ts and, for a bulk write's filter, the knowledge's unknown fields. B-018's
+//     `--allow` lifts only that the query runs a script. A value's script inside a value's script is found
+//     by the rules that find the script's own (QueryBodyOptions.rules) and judged so too, to a depth and a
+//     count; past them it is refused.
 // One allow-listed helper call is not read. Each finding stands at the string in the script, with
 // the value's script shown. FIX-208: META-HIDDEN-CHAR reads every such script, a blank one too, its
 // string's escapes decoded, with the script's own rules (rules/hidden.ts `valueScriptFinding`): a
@@ -62,10 +67,13 @@ import {
 } from "../never/index.js";
 import { countAround, lookupGlobal, methodsNamed } from "./api.js";
 import { keywordMatches, queryScriptVerdict, MAX_QUERY_SCRIPTS, type QueryBody, type QueryPiece } from "./encoded-query.js";
+import type { QueryGrowth, QueryScriptOptions } from "./rules/query-script.js";
 import { PARSE_ECMA_VERSION } from "./parse.js";
 import { neverTextHits, type NeverTextHit } from "./never-text.js";
-import { lineContinuationFinding, valueScriptFinding } from "./rules/hidden.js";
-import type { AnalyzerKnowledge } from "./rules/kb.js";
+import type { PolicyFinding } from "./policy/prerun.js";
+import { DANGEROUS_RULES, dangerousRule } from "./rules/dangerous.js";
+import { HIDDEN_CHAR_RULE, lineContinuationFinding, valueScriptFinding } from "./rules/hidden.js";
+import { kbRule, type AnalyzerKnowledge } from "./rules/kb.js";
 import {
   DATA_OWNERS,
   DATA_ROOT_NAMES,
@@ -79,14 +87,42 @@ import {
 } from "./rules/never.js";
 import { runsCode } from "./params-trust.js";
 import { mergeTargets, targetsRule, type TargetsSink } from "./rules/targets.js";
+import { knowledgeHooks, type KnowledgeHooks } from "./rules/records.js";
 import { UNRESOLVED_TABLE_RULE, unresolvedTableRules } from "./rules/unresolved-table.js";
-import { unmodeledRule } from "./rules/unmodeled.js";
+import { unmodeledRule, type UnmodeledReader } from "./rules/unmodeled.js";
+import { WRITE_TIER_RULES, writeRule } from "./rules/write.js";
 import { createSource } from "./source.js";
-import type { Confidence, Finding, Position, WriteTargets } from "./types.js";
-import { walk } from "./walk.js";
+import type { AnalyzeOptions, Confidence, Finding, Position, WriteTargets } from "./types.js";
+import { readsLikely, walk, type WalkRule } from "./walk.js";
 
 /** The rule of a script the never list cannot read (fallback.ts's ANALYZER_INTERNAL; that module imports this one). */
 const ANALYZER_INTERNAL = "ANALYZER-INTERNAL";
+
+/**
+ * The rules of tier W and X a value's script is judged by as the script itself is (FIX-266), and the
+ * warning that its writes record no rollback: `--allow EXEC-QUERY-SCRIPT` lifts only that the query
+ * runs a script. CALL-SCRIPT-INCLUDE (tier R) stays out: B-018's finding already names the call.
+ */
+const OWN_NEEDS: ReadonlySet<string> = new Set([...WRITE_TIER_RULES.map((r) => r.id), ...DANGEROUS_RULES.filter((r) => r.tier === "X").map((r) => r.id)]);
+
+/** What counts whatever its tier: an unresolved write, and a script in the value's script's own strings that cannot be read. */
+const KEPT_RULES: ReadonlySet<string> = new Set([UNRESOLVED_TABLE_RULE, ANALYZER_INTERNAL, HIDDEN_CHAR_RULE]);
+
+/** The findings of an unknown field that make a bulk write on the same record WRITE-UNVERIFIED-FILTER (policy/prerun.ts). */
+const UNKNOWN_FIELD_RULES: ReadonlySet<string> = new Set(["KB-UNKNOWN-FIELD", "KB-FIELD-ON-CHILD"]);
+const BULK_RULES: ReadonlySet<string> = new Set(["WRITE-BULK", "WRITE-UNFILTERED-BULK"]);
+
+/**
+ * What tells two findings of values' scripts apart: one of a rule on a line, for a refusal of a
+ * script the never list cannot read once for each fix (`next` reads it), and for a write once for
+ * each table and record, as each table needs its own approval (FIX-266).
+ */
+export function bodyFindingKey(finding: Finding): string {
+  const { rule, line, fix, never, table, tables, binding } = finding as PolicyFinding;
+  if (rule === ANALYZER_INTERNAL) return `${rule}@${line}@${fix}`;
+  if (never || (table === undefined && tables === undefined && binding === undefined)) return `${rule}@${line}`;
+  return `${rule}@${line}@${JSON.stringify([table ?? null, tables ?? null, binding ?? null])}`;
+}
 
 /** The most scripts of `javascript:` values the never list reads in one script; past it the script is refused. */
 export const MAX_QUERY_BODIES = 64;
@@ -175,13 +211,14 @@ function mayWrite(program: AnyNode): boolean {
   return false;
 }
 
+/** The name a value's script read whole holds in place of each text built at run time (round 13b), with the text's number and a `_`: one it does not declare. */
+const RUNTIME_NAME = "__a4sRunTimeText";
+const RUNTIME_NAMES = new RegExp(`(${RUNTIME_NAME}\\d+_)`);
+
 /**
  * The fix of a value's script with text built at run time whose known text can name a never-list
  * target (FIX-156); `next` knows the finding by it.
  */
-/** The name a value's script read whole holds in place of each text built at run time (round 13b): one it does not declare. */
-const RUNTIME_NAME = "__a4sRunTimeText";
-
 export const QUERY_RUNTIME_FIX =
   "Build the javascript: value's script from literals alone, or compute the value in the script, so the never list can read the script whole.";
 
@@ -375,6 +412,96 @@ const MAX_VALUE_SCRIPT_DEPTH = 4;
 const REPLACES_ALL: ValueScriptWrites = Object.freeze({ replaced: true, recordClassWritten: true });
 
 /**
+ * The ways a value's script is read whole with a name for each text built at run time (FIX-266), the first
+ * that parses counts: the name as the text stands, so that it is part of the name or the string it
+ * continues; a digit where it continues a number; the name set apart; and the name on its own line, so
+ * that a statement may end before it. Where no known text opens the script (`split`, see loneNames), its texts
+ * may not be one script, and only the first two are read.
+ */
+function wholeReadings(pieces: readonly QueryPiece[], split: boolean): string[] {
+  const join = (put: (name: string, i: number) => string): string =>
+    pieces.map((piece, i) => ("text" in piece ? piece.text : put(`${RUNTIME_NAME}${i}_`, i))).join("");
+  const continuesNumber = (i: number): boolean => {
+    const before = pieces[i - 1];
+    return before !== undefined && "text" in before && /(?:^|[^\w$.])\d[\w.]*$/.test(before.text.slice(-SHOWN));
+  };
+  const apart = split ? [] : [join((name) => ` ${name} `), join((name) => `\n${name}\n`)];
+  return [...new Set([join((name) => name), join((name, i) => (continuesNumber(i) ? "1" : name)), ...apart])];
+}
+
+/**
+ * Makes each string of a program that holds text built at run time (RUNTIME_NAME) the join it is: its known
+ * texts and the names (FIX-266), so that a table, a key, a member's name or a nested value it gives is
+ * not read as known. A key it names is a computed one.
+ */
+function splitRuntimeTexts(program: AnyNode): void {
+  type Raw = Record<string, unknown> & { type: string };
+  const isNode = (value: unknown): value is Raw => typeof value === "object" && value !== null && typeof (value as Raw).type === "string";
+  const at = (node: Raw): Pick<Raw, string> => ({ start: node["start"], end: node["end"], loc: node["loc"] });
+  const literal = (node: Raw, value: string): Raw => ({ ...at(node), type: "Literal", value, raw: JSON.stringify(value) });
+  const name = (node: Raw, value: string): Raw => ({ ...at(node), type: "Identifier", name: value });
+  const replaced = (node: Raw, parent: Raw, key: string): Raw => {
+    if (node.type === "Literal" && typeof node["value"] === "string" && node["value"].includes(RUNTIME_NAME)) {
+      if (typeof parent["directive"] === "string") return node;
+      if (key === "key") parent["computed"] = true;
+      // Texts and names by turns; the first text stays, empty too, so that the join is one of strings.
+      const [first = "", ...rest] = node["value"].split(RUNTIME_NAMES);
+      let out = literal(node, first);
+      rest.forEach((part, i) => {
+        if (part !== "") out = { ...at(node), type: "BinaryExpression", operator: "+", left: out, right: i % 2 === 0 ? name(node, part) : literal(node, part) };
+      });
+      return out;
+    }
+    if (node.type === "Identifier" && key === "key" && parent["shorthand"] !== true && String(node["name"]).includes(RUNTIME_NAME)) parent["computed"] = true;
+    if (node.type === "TemplateLiteral" && parent.type !== "TaggedTemplateExpression") {
+      const quasis: Raw[] = [];
+      const expressions: unknown[] = [];
+      (node["quasis"] as Raw[]).forEach((quasi, i) => {
+        const cooked = String((quasi["value"] as { cooked?: string | null }).cooked ?? "");
+        cooked.split(RUNTIME_NAMES).forEach((part, k) => {
+          if (k % 2 === 1) expressions.push(name(quasi, part));
+          else quasis.push({ ...at(quasi), type: "TemplateElement", tail: false, value: { raw: part, cooked: part } });
+        });
+        const next = (node["expressions"] as unknown[])[i];
+        if (next !== undefined) expressions.push(next);
+      });
+      quasis.at(-1)!["tail"] = true;
+      return { ...node, quasis, expressions };
+    }
+    return node;
+  };
+  const stack: Raw[] = [program as unknown as Raw];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    for (const [key, value] of Object.entries(node)) {
+      if (Array.isArray(value)) {
+        value.forEach((item: unknown, i) => {
+          if (isNode(item)) stack.push((value[i] = replaced(item, node, key)));
+        });
+      } else if (isNode(value)) stack.push((node[key] = replaced(value, node, key)) as Raw);
+    }
+  }
+}
+
+/** A name whose call needs a flag (OWN_NEEDS), or that may write (FIX-266). */
+const needsFlag = (name: string): boolean =>
+  isWriteName(name) || name === "Packages" || [...methodsNamed(name), ...lookupGlobal(name)].some((entry) => OWN_NEEDS.has(entry.rule ?? ""));
+
+/**
+ * Whether the known text of a value's script that does not parse whole may write, or run what needs a flag
+ * (FIX-266): it names such a call, or a member whose name text built at run time is part of. A call of a
+ * computed member, of `constructor`, or a name written with an escape may be any such call.
+ */
+const mayNeedFlag = (pieces: readonly QueryPiece[]): boolean =>
+  pieces.some(
+    (piece, i) =>
+      "text" in piece &&
+      ((piece.text.match(WORD) ?? []).some((word) => word === "constructor" || needsFlag(word)) ||
+        /\]\s*\(|\\[ux0-7]/.test(piece.text) ||
+        (pieces[i + 1] !== undefined && /\.\s*[\w$]*$/.test(piece.text.slice(-SHOWN)))),
+  );
+
+/**
  * What the scripts of `javascript:` values (`bodies`, the texts after the keyword) may replace
  * (FIX-156): each is parsed as the never list reads it and walked by the never rule, which reads
  * what it writes as it reads a script's own (never.ts `trustOf`: a data function or root, a data
@@ -417,7 +544,32 @@ export function valueScriptsReplace(bodies: readonly string[], depth = 0): Value
   return { replaced, recordClassWritten };
 }
 
+/** What a value's script tells the rule and the judge that read its own strings (FIX-266). */
+export interface NestedReading {
+  /** How deep the scripts its strings hold are: 1 for those in a value's script of the script. */
+  readonly depth: number;
+  /** The text around the value's script, and the words of the whole script: a script inside it may name them too. */
+  readonly script?: string;
+  readonly words?: ReadonlySet<string>;
+  /** The text test's hits of that text, worked out once. */
+  readonly hits: () => readonly NeverTextHit[];
+  /** What the whole script may still read of such scripts, at any depth: each reading counts. */
+  readonly budget: { reads: number; text: number };
+  /** What those scripts may do, which the value's script does by running their query (FIX-265). */
+  readonly effects: { writes: boolean; changesGlobals: boolean };
+}
+
+/** The rules that read a script's strings for `javascript:` values (rules/query-script.ts, which imports this module). */
+export interface ValueRules {
+  readonly values: (config: QueryScriptOptions) => WalkRule;
+  readonly growth: (growth: QueryGrowth, reader: UnmodeledReader) => WalkRule;
+}
+
 export interface QueryBodyOptions {
+  /** How a value's script's own strings are read: as the script's are (FIX-266). */
+  rules: ValueRules;
+  /** Set where the values are a value's script's own. */
+  nested?: NestedReading;
   /** The text of the script around the strings (see {@link aroundText}): its names count as each value's script's own strings. */
   script?: string;
   /** The words the whole script spells (`api.ts` `textWords`, `programWords`): each value's script names them too (FIX-111's GlideUser, FIX-063's classes). */
@@ -428,6 +580,10 @@ export interface QueryBodyOptions {
   frame?: boolean;
   /** The run is `--raw`'s: no wrapper's `before()` reads the sys_ids a value's script holds (FIX-273), which the never list then refuses. */
   raw?: boolean;
+  /** The run records a rollback: WRITE-NO-ROLLBACK does not warn of a value's script either (FIX-266). */
+  rollback?: boolean;
+  /** Why the knowledge could not be read, as in the script's own code tables (B-259). */
+  unread?: AnalyzeOptions["unread"];
   /** The confidence of every finding: `medium` on the text scan, which cannot see the text around a string. */
   confidence?: Confidence;
   /** The run's knowledge: the instance's table hierarchy, for the MFA row's tables (FIX-287). */
@@ -455,6 +611,63 @@ export function holdsLineContinuation(raw: string): boolean {
     if (next === 0x0a || next === 0x0d || next === 0x2028 || next === 0x2029) return true;
   }
   return false;
+}
+
+/**
+ * A value's script's findings that count: the never list's, WRITE-UNRESOLVED-TABLE's, those of tier W
+ * and X with what they need, and the refusals of a script in its own strings that cannot be read
+ * (FIX-266). A record's key is kept only where a bulk write on it
+ * has a field the knowledge cannot verify, which the policy joins by it, and names the script
+ * (`script`), as the keys of two scripts, and of the script around them, may be the same.
+ */
+function ownFindings(found: readonly Finding[], script: number, lone: ReadonlySet<string>): Finding[] {
+  const all = (found as readonly PolicyFinding[]).filter((f) => f.rule !== "EXEC-JAVA" || !lone.has(`${f.line}:${f.column}`));
+  const bulk = new Set(all.filter((f) => BULK_RULES.has(f.rule)).map((f) => f.binding));
+  const unverified = new Set(all.filter((f) => UNKNOWN_FIELD_RULES.has(f.rule) && f.binding !== undefined && bulk.has(f.binding)).map((f) => f.binding));
+  const out: PolicyFinding[] = [];
+  for (const { binding, ...finding } of all) {
+    const joined = binding !== undefined && unverified.has(binding);
+    if (finding.never === true || KEPT_RULES.has(finding.rule) || OWN_NEEDS.has(finding.rule) || (joined && UNKNOWN_FIELD_RULES.has(finding.rule)))
+      out.push(joined ? { ...finding, binding: `value${script}:${binding}` } : finding);
+  }
+  return out;
+}
+
+/**
+ * Where the script's last statement is a name alone: it runs nothing, and nothing in the script comes
+ * after it. `java` there is most often a word of a text the script joins (`java` before `script:`),
+ * not a use of a Java class. `split`: the script may start in the middle of such a text, so the name may
+ * follow a query's field too (`sys_id=java` before `script:`).
+ */
+function loneNames(program: { body: readonly AnyNode[] }, split: boolean): Set<string> {
+  let last: AnyNode | undefined = program.body.at(-1);
+  while (last?.type === "LabeledStatement") last = last.body;
+  let value = last?.type === "ExpressionStatement" ? last.expression : undefined;
+  if (split && value?.type === "AssignmentExpression") value = value.right;
+  return new Set(value?.type === "Identifier" && value.name === "java" ? [`${value.loc!.start.line}:${value.loc!.start.column + 1}`] : []);
+}
+
+/** A member of a value's script whose name text built at run time is, or is part of (FIX-266): it may be any method, as `gr[m]()` in the script. */
+function runtimeMemberRule(): WalkRule {
+  return {
+    name: "runtime-member",
+    enter: {
+      MemberExpression(node, ctx) {
+        if (node.computed || node.property.type !== "Identifier" || !node.property.name.includes(RUNTIME_NAME)) return;
+        ctx.report({
+          rule: "EXEC-DYNAMIC-MEMBER",
+          action: "block",
+          resolve: "approve",
+          line: node.loc!.start.line,
+          column: node.loc!.start.column + 1,
+          snippet: "",
+          message: "it reads a member whose name is built at run time, so the analyzer cannot tell which method it calls.",
+          unlock: "--allow EXEC-DYNAMIC-MEMBER",
+          confidence: "medium",
+        });
+      },
+    },
+  };
 }
 
 /** Where a string stands in the script. */
@@ -516,7 +729,7 @@ export interface QueryBodyJudge {
   readonly targets: WriteTargets | undefined;
 }
 
-export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
+export function queryBodyJudge(options: QueryBodyOptions): QueryBodyJudge {
   const judged = new Map<string, Judged>();
   let text = 0;
   const sink: TargetsSink = {};
@@ -605,10 +818,13 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
   /** What the never list has read by name, and the known parts it has read as code, each once (review round 4). */
   const groupsRead = new WeakSet<readonly string[]>();
   const namesRead = new Set<string>();
-  const partsRead = new Set<string>();
-  /** The known parts read as code, and their characters, against the never list's bound; whether it stopped there (finding 3). */
-  let partsJudged = 0;
-  let partText = 0;
+  const partsRead = new Map<string, boolean>();
+  /**
+   * The known parts read as code, and their characters, against the never list's bound; the values' scripts read whole, against
+   * one of the same size (FIX-266), so that a value's whole reading takes none of its parts'; whether either stopped (finding 3).
+   */
+  const partsJudged = { reads: 0, text: 0 };
+  const wholesJudged = { reads: 0, text: 0 };
   let partsCut = false;
   /**
    * FIX-208 beside FIX-156: each text the never list reads by name or as a value's known part gets
@@ -689,10 +905,37 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
    */
   let aroundHitsRead: readonly NeverTextHit[] | undefined;
   const aroundHits = (): readonly NeverTextHit[] =>
-    (aroundHitsRead ??= neverTextHits([...Object.values(options.files ?? {}), ...(options.script !== undefined ? [options.script] : [])]));
+    (aroundHitsRead ??= options.nested
+      ? [...options.nested.hits(), ...neverTextHits(options.script !== undefined ? [options.script] : [])]
+      : neverTextHits([...Object.values(options.files ?? {}), ...(options.script !== undefined ? [options.script] : [])]));
+  /** The text around a value's script: of the script that holds it, and of those around that one. */
+  const around = [options.nested?.script, options.script].filter((part) => part !== undefined).join("\n");
+  const aroundOption = options.script !== undefined || options.nested?.script !== undefined ? { around } : {};
 
-  /** `bound`: where a script that parses is read only while it holds (the known parts of `runtime`); past it, unread and `cut`. */
-  const read = (body: string, bound?: () => boolean): Judged => {
+  const hooks: KnowledgeHooks = {
+    ...(options.knowledge ? knowledgeHooks(options.knowledge) : {}),
+    ...(options.unread ? { hasScriptField: () => options.unread! } : {}),
+  };
+  /** How many scripts were read: it tells the records of one from another's. */
+  let reads = 0;
+  /** What the scripts inside the values' scripts may read in all (FIX-266): one count for the whole script. */
+  const budget = options.nested?.budget ?? { reads: 0, text: 0 };
+  /** Whether one more script inside a value's script is within the bound; it counts then. */
+  const withinBudget = (length: number): boolean => {
+    if (options.nested!.depth > MAX_VALUE_SCRIPT_DEPTH || budget.reads >= MAX_QUERY_BODIES || budget.text + length > MAX_QUERY_BODY_TEXT) return false;
+    budget.reads++;
+    budget.text += length;
+    return true;
+  };
+  /** What a script inside a value's script does, that value's script does (FIX-265). */
+  const passOn = (result: Extract<Judged, { findings: Finding[] }>): void => {
+    if (!options.nested) return;
+    options.nested.effects.writes ||= result.writes;
+    options.nested.effects.changesGlobals ||= result.changesGlobals;
+  };
+
+  /** `bound`: where a script that parses is read only while it holds (the known parts of `runtime`); past it, unread and `cut`. `split`: see loneNames. */
+  const read = (body: string, bound?: () => boolean, split = false): Judged => {
     // The script as the analyzer reads a script's text (a leading U+FEFF and CRLF normalized), so that the positions
     // of its program are those META-HIDDEN-CHAR reads (FIX-208).
     const source = createSource(body);
@@ -712,24 +955,58 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
     if (bound && !bound()) return { unread: "past the never list's bound", failed: true, cut: true };
     const hidden = hiddenOf(body, program, comments);
     try {
+      if (body.includes(RUNTIME_NAME)) splitRuntimeTexts(program);
       const own: TargetsSink = {};
+      const nested: NestedReading = {
+        depth: (options.nested?.depth ?? 0) + 1,
+        ...(aroundOption.around !== undefined ? { script: aroundOption.around } : {}),
+        ...(options.words ? { words: options.words } : {}),
+        hits: aroundHits,
+        budget,
+        effects: { writes: false, changesGlobals: false },
+      };
+      /** The rules that read the script's own strings, as the script's are read (FIX-266): what they trust, and what they leave. */
+      const valueRules = (
+        trusted: () => DataTrust,
+        targets: TargetsSink,
+        runtime?: { values?: true },
+      ): { values: WalkRule; reader: UnmodeledReader; growth: WalkRule } => {
+        const growth: QueryGrowth = {};
+        const reader: UnmodeledReader = {};
+        const values = options.rules.values({
+          ...(options.files ? { files: options.files } : {}),
+          ...(options.frame ? { frame: true } : {}),
+          ...(options.knowledge ? { knowledge: options.knowledge } : {}),
+          ...(options.raw ? { raw: true } : {}),
+          ...(options.rollback ? { rollback: true } : {}),
+          ...(options.unread ? { unread: options.unread } : {}),
+          ...(runtime ? { runtime } : {}),
+          targets,
+          trust: trusted,
+          growth,
+          nested,
+        });
+        return { values, reader, growth: options.rules.growth(growth, reader) };
+      };
+      const inner: TargetsSink = {};
+      const runtime: { values?: true } = {};
+      const strings = valueRules(() => own.dataTrust?.() ?? NO_DATA_TRUST, inner, runtime);
+      const neverOptions = {
+        ...(options.files ? { files: options.files } : {}),
+        ...aroundOption,
+        ...(options.knowledge ? { knowledge: options.knowledge } : {}),
+        ...(options.frame ? { frame: true } : {}),
+        raw: true,
+        // It runs inside the run, after the wrapper's before() when there is one (FIX-273).
+        before: options.raw !== true,
+        trust,
+        valueScripts: (bodies: readonly string[]) => valueScriptsReplace(bodies, 1),
+      };
       const rules = [
         // No wrapper's function is around the value's script: its top-level names are the global object's, as with --raw.
         // The never rule leaves in `own` the fields it counts as set, which targetsRule, after it, reads (FIX-062).
-        neverRule(
-          {
-            ...(options.files ? { files: options.files } : {}),
-            ...(options.script !== undefined ? { around: options.script } : {}),
-            ...(options.knowledge ? { knowledge: options.knowledge } : {}),
-            ...(options.frame ? { frame: true } : {}),
-            raw: true,
-            // It runs inside the run, after the wrapper's before() when there is one (FIX-273).
-            before: options.raw !== true,
-            trust,
-            valueScripts: (inner) => valueScriptsReplace(inner, 1),
-          },
-          own,
-        ),
+        neverRule(neverOptions, own),
+        strings.values,
         targetsRule(own, options.knowledge),
         // A write or a drop on a table the value's script computes is FIX-159's, refused whatever the flags: `--allow
         // EXEC-QUERY-SCRIPT` lifts B-018's finding only (FIX-154). With no wrapper around it, no `A4S.params` names one.
@@ -738,16 +1015,45 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         unmodeledRule({
           raw: true,
           ...(options.files ? { files: options.files } : {}),
-          ...(options.script !== undefined ? { around: options.script } : {}),
+          ...aroundOption,
           aroundHits,
+          reader: strings.reader,
         }),
+        strings.growth,
+        // Its writes need what the same writes in the script need, whatever lets the query run it (FIX-266).
+        writeRule({ ...(options.rollback ? { rollback: true } : {}), ...hooks }),
+        dangerousRule(hooks.hasScriptField ? { hasScriptField: hooks.hasScriptField } : {}),
+        ...(options.knowledge ? [readsLikely(kbRule(options.knowledge, { raw: true, write: true }))] : []),
+        ...(body.includes(RUNTIME_NAME) ? [runtimeMemberRule()] : []),
       ];
-      const findings = walk(program, rules, { source, raw: true }).findings.filter((f) => f.never === true || f.rule === UNRESOLVED_TABLE_RULE);
+      const findings = ownFindings(walk(program, rules, { source, raw: true }).findings, reads++, loneNames(program, split));
+      let targets = mergeTargets(own.targets, inner.targets);
+      // Text built at run time in one of its own values may replace any of its code (index.ts reads the script again so).
+      if (runtime.values) {
+        const again: TargetsSink = {};
+        const distrusted = valueRules(() => NO_DATA_TRUST, again);
+        const more = walk(
+          program,
+          [
+            neverRule({ ...neverOptions, distrust: true }),
+            distrusted.values,
+            unmodeledRule({ raw: true, ...(options.files ? { files: options.files } : {}), reader: distrusted.reader, readerOnly: true }),
+            distrusted.growth,
+          ],
+          { source, raw: true },
+        ).findings;
+        findings.push(...more.filter((f) => f.never === true).map(({ ...finding }: PolicyFinding) => (delete finding.binding, finding)));
+        targets = mergeTargets(targets, again.targets);
+      }
       // FIX-265: what the script may write, and whether it may itself change the global object, which another such script reads.
       const valueTrust = own.dataTrust?.() ?? NO_DATA_TRUST;
-      const changesGlobals = trust().globals && !valueTrust.globals;
-      const facts = { writes: mayWrite(program), changesGlobals, ...(changesGlobals && valueTrust.globalsAt ? { changesAt: valueTrust.globalsAt } : {}) };
-      return own.targets ? { findings, targets: own.targets, ...facts, ...hidden } : { findings, ...facts, ...hidden };
+      const changesGlobals = (trust().globals && !valueTrust.globals) || nested.effects.changesGlobals;
+      const facts = {
+        writes: mayWrite(program) || nested.effects.writes,
+        changesGlobals,
+        ...(changesGlobals && valueTrust.globalsAt ? { changesAt: valueTrust.globalsAt } : {}),
+      };
+      return targets ? { findings, targets, ...facts, ...hidden } : { findings, ...facts, ...hidden };
     } catch (error) {
       return { unread: `the never list failed on it (${errorMessage(error)}; a bug in ai-4-snow)`, failed: true, ...hidden };
     }
@@ -764,6 +1070,14 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
     fix,
     ...(options.confidence ? { confidence: options.confidence } : {}),
   });
+
+  /** The refusal of a script inside a value's script past the bound (FIX-266). */
+  const nestedRefusal = (site: QuerySite, body: string): Finding =>
+    refusal(
+      site,
+      `The script of the javascript: value ${shown(body)} inside a javascript: value's script is past what the never list reads of such scripts ` +
+        `(${MAX_QUERY_BODIES} readings of ${MAX_QUERY_BODY_TEXT} characters in all, ${MAX_VALUE_SCRIPT_DEPTH} deep), so it cannot tell what it writes, and no flag sends the script.`,
+    );
 
   return {
     judge(bodies, site) {
@@ -791,7 +1105,11 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         if (options.continued !== undefined && runs) out.push(atSite(lineContinuationFinding(options.continued)));
         let result = judged.get(body);
         if (!result) {
-          if (judged.size >= MAX_QUERY_BODIES || text + body.length > MAX_QUERY_BODY_TEXT) {
+          if (options.nested ? !withinBudget(body.length) : judged.size >= MAX_QUERY_BODIES || text + body.length > MAX_QUERY_BODY_TEXT) {
+            if (options.nested) {
+              out.push(nestedRefusal(site, body));
+              break;
+            }
             out.push(
               refusal(
                 site,
@@ -830,24 +1148,25 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
           }
           continue;
         }
+        passOn(result);
         const held: Finding[] = [];
         // FIX-265: where the script, or another value's script of it, may have changed the global object first, named
         // by its line. What the value's own script does to it stays its own walk's, as a script's own does (FIX-154).
-        const around = trust();
-        const changer = around.globals ? another(changing, body) : undefined;
+        const trusted = trust();
+        const changer = trusted.globals ? another(changing, body) : undefined;
         const writer = another(writing, body);
         const ownChange = result.changesAt ? excerpt(result.changesAt.snippet) : shown(body);
-        if (result.writes && (!around.globals || changer)) {
+        if (result.writes && (!trusted.globals || changer)) {
           // Who changes it first, and where: the script around it (its line and excerpt), or another value's script (its string's line).
           const [who, where] = changer
             ? [
                 `the javascript: value's script at line ${changer.line} (${changer.excerpt})`,
                 `the javascript: value's script at line ${changer.line} changes them: ${changer.excerpt}`,
               ]
-            : around.globalsAt
+            : trusted.globalsAt
               ? [
-                  `the script around it, at line ${around.globalsAt.line} (${excerpt(around.globalsAt.snippet)}),`,
-                  `the script changes them first at line ${around.globalsAt.line}: ${excerpt(around.globalsAt.snippet)}`,
+                  `the script around it, at line ${trusted.globalsAt.line} (${excerpt(trusted.globalsAt.snippet)}),`,
+                  `the script changes them first at line ${trusted.globalsAt.line}: ${excerpt(trusted.globalsAt.snippet)}`,
                 ]
               : ["the script around it, which the analyzer did not read,", "the analyzer did not read the script around it"];
           if (changer) heldPairs.add(`${firstOther(changing, body)}\0${body}`);
@@ -869,8 +1188,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
         }
         if (result.changesGlobals && !changing.has(body)) changing.set(body, { line: site.line, excerpt: ownChange });
         if (result.writes && !writing.has(body)) writing.set(body, site.line);
-        for (const f of [...result.findings, ...held]) {
-          const { binding: _binding, ...finding } = f as Finding & { binding?: unknown };
+        for (const finding of [...result.findings, ...held]) {
           out.push({
             ...finding,
             line: site.line,
@@ -899,6 +1217,8 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
     },
     runtime(pieces, site, spelled) {
       const out: Finding[] = [];
+      // No known text opens the script: the strings only may join to a `javascript:`, so their texts may stand before it (loneNames).
+      const mayStartWithin = !spelled || (pieces[0] !== undefined && !("text" in pieces[0]));
       const groups = pieces.map((piece) => ("text" in piece ? [piece.text] : (piece.texts ?? [])));
       hiddenIn(groups, site, out);
       const texts = unread(groups);
@@ -906,18 +1226,29 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
       const shownBody = (): string => shown((body ??= pieces.map((piece) => ("text" in piece ? piece.text : "…")).join("")));
       // The known parts after text built at run time, read as code where they parse, each once, within the never list's
       // bound of the scripts it reads: past it the script is refused unread (FIX-156 review round 12's finding 3).
-      const readPart = (text: string, where: () => string): void => {
-        if (partsRead.has(text) || partsCut) return;
-        partsRead.add(text);
-        if (text.trim() === "") return;
-        const result = read(text, () => {
-          if (partsJudged >= MAX_QUERY_BODIES || partText + text.length > MAX_QUERY_BODY_TEXT) return false;
-          partsJudged++;
-          partText += text.length;
-          return true;
-        });
+      // Gives whether it was read: false where it does not parse.
+      const readPart = (text: string, where: () => string, judgedSoFar = partsJudged): boolean => {
+        if (partsRead.has(text)) return partsRead.get(text)!;
+        if (partsCut) return true;
+        partsRead.set(text, true);
+        if (text.trim() === "") return true;
+        const result = read(
+          text,
+          () => {
+            if (options.nested) return withinBudget(text.length);
+            if (judgedSoFar.reads >= MAX_QUERY_BODIES || judgedSoFar.text + text.length > MAX_QUERY_BODY_TEXT) return false;
+            judgedSoFar.reads++;
+            judgedSoFar.text += text.length;
+            return true;
+          },
+          mayStartWithin,
+        );
         if ("cut" in result) {
           partsCut = true;
+          if (options.nested) {
+            out.push(nestedRefusal(site, text));
+            return true;
+          }
           out.push(
             refusal(
               site,
@@ -926,7 +1257,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
               QUERY_UNFOLLOWED_FIX,
             ),
           );
-          return;
+          return true;
         }
         // FIX-208: what META-HIDDEN-CHAR finds in the part as parsed, where the wider reading found nothing.
         if (result.hidden && !hiddenFound.has(text)) out.push({ ...result.hidden, line: site.line, column: site.column, snippet: site.snippet });
@@ -939,11 +1270,12 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
               ),
             );
           }
-          return;
+          partsRead.set(text, result.failed);
+          return result.failed;
         }
+        passOn(result);
         if (result.targets) sink.targets = mergeTargets(sink.targets, result.targets);
-        for (const f of result.findings) {
-          const { binding: _binding, ...finding } = f as Finding & { binding?: unknown };
+        for (const finding of result.findings) {
           out.push({
             ...finding,
             line: site.line,
@@ -953,6 +1285,7 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
             ...(options.confidence ? { confidence: options.confidence } : {}),
           });
         }
+        return true;
       };
       pieces.forEach((piece, i) => {
         if (!("text" in piece) || i === 0) return;
@@ -964,15 +1297,23 @@ export function queryBodyJudge(options: QueryBodyOptions = {}): QueryBodyJudge {
       // FIX-273 beside FIX-156 (round 13b, the lane lead's call of 11:16, 2026-12-18): the value's script is read whole too,
       // each text built at run time in it as one name the script does not declare, by the never rule as it reads a script's
       // own code, so what the known parts alone hide where they do not parse counts: a record a filter chooses by a part of
-      // a key, a sys_id `before()` reads, a write of a table the script computes (FIX-159). Within the parts' bound; its
+      // a key, a sys_id `before()` reads, a write of a table the script computes (FIX-159). Within a bound of its own; its
       // findings come after the targets the known text names, which give the fix of a value built at run time.
       const wholeFrom = out.length;
       if (pieces.some((piece) => !("text" in piece))) {
-        const whole = pieces.map((piece, i) => ("text" in piece ? piece.text : ` ${RUNTIME_NAME}${i} `)).join("");
-        readPart(
-          whole,
-          () => `In the script of the javascript: value ${shownBody()}, read whole with each text built at run time in it as a name it does not declare`,
-        );
+        const where = (): string =>
+          `In the script of the javascript: value ${shownBody()}, read whole with each text built at run time in it as a name it does not declare`;
+        // FIX-266: where no reading parses, the text built at run time may complete a script whose known text writes.
+        if (!wholeReadings(pieces, mayStartWithin).some((whole) => readPart(whole, where, wholesJudged)) && !mayStartWithin && mayNeedFlag(pieces)) {
+          out.push(
+            refusal(
+              site,
+              `The script of the javascript: value ${shownBody()} holds text built at run time and does not parse without it, and its known text may write or run code, ` +
+                "so the analyzer cannot tell what it does when a query runs it, and no flag sends the script.",
+              QUERY_RUNTIME_FIX,
+            ),
+          );
+        }
       }
       const wholeFindings = out.splice(wholeFrom);
       // And the sys_ids its known text holds, by one of which that text may complete a write that chooses a control's named

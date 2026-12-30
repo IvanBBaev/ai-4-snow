@@ -100,16 +100,25 @@ test("the policy: X off a protected instance needs --allow EXEC-QUERY-SCRIPT:<ta
   assert.equal(blocked.mode, "write");
   assert.equal(
     blocked.next,
-    'This script writes data or calls out. Show it to the user; only if they approve, rerun with --allow EXEC-QUERY-SCRIPT:x_acme_ticket --reason "<why>".',
+    'This script writes data or calls out. Show it to the user; only if they approve, rerun with --write --allow EXEC-QUERY-SCRIPT:x_acme_ticket --allow WRITE-UNFILTERED-BULK:x_acme_ticket --reason "<why>".',
   );
   assert.equal(judge(IIFE, { write: true, reason: "x" }).decision, "block");
   assert.equal(judge(IIFE, { force: true }).decision, "block");
   const comment = `// ai4snow-disable-file ${RULE} -- the user said so\n${IIFE}`;
   assert.equal(judge(comment).decision, "block");
-  assert.equal(judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], reason: "the user approved" }).decision, "pass");
-  for (const entry of [RULE, `${RULE}:x_acme_other`]) assert.equal(judge(IIFE, { allow: [entry], reason: "the user approved" }).decision, "block", entry);
+  // FIX-266: the query's script is allowed by its own rule, the write in it by --write and the write's own --allow.
+  const BULK = "WRITE-UNFILTERED-BULK:x_acme_ticket";
+  const reason = "the user approved";
+  assert.notEqual(judge(IIFE, { write: true, allow: [`${RULE}:x_acme_ticket`, BULK], reason }).decision, "block");
+  assert.equal(judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], reason }).decision, "block");
+  assert.equal(judge(IIFE, { allow: [`${RULE}:x_acme_ticket`, BULK], reason }).decision, "block");
+  assert.equal(judge(IIFE, { write: true, allow: [`${RULE}:x_acme_ticket`], reason }).decision, "block");
+  for (const entry of [RULE, `${RULE}:x_acme_other`]) assert.equal(judge(IIFE, { write: true, allow: [entry, BULK], reason }).decision, "block", entry);
   const refused = judge(IIFE, { allow: [`${RULE}:x_acme_ticket`], allowProtected: true, reason: "x" }, true);
-  assert.deepEqual([refused.decision, refused.refused, refused.writeRefused], ["protected", [RULE], true]);
+  assert.deepEqual(
+    [refused.decision, [...refused.refused].sort(), refused.writeRefused],
+    ["protected", [RULE, "WRITE-BULK", "WRITE-UNFILTERED-BULK", "WRITE-UPDATESET"], true],
+  );
   const finding = refused.findings.find((f) => f.rule === RULE);
   assert.deepEqual([finding.resolve, finding.unlock, finding.table], ["none", undefined, "x_acme_ticket"]);
   // A read with an allow-listed helper is a read on both.

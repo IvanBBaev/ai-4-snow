@@ -212,7 +212,7 @@ import {
   type NameSource,
   type UnseenName,
 } from "./rules/never.js";
-import { aroundText, holdsLineContinuation, parseStop, queryBodyJudge, valueScriptsReplace, type QueryBodyJudge } from "./query-body.js";
+import { aroundText, bodyFindingKey, holdsLineContinuation, parseStop, queryBodyJudge, valueScriptsReplace, type QueryBodyJudge } from "./query-body.js";
 import {
   argumentRole,
   CONDITION_CLASS_GLOBALS,
@@ -228,6 +228,8 @@ import {
   QUERY_RUNTIME_RULE,
   QUERY_SCRIPT_RULE,
   QUERY_SCRIPT_WHY,
+  queryGrowthRule,
+  queryScriptRule,
   reachesDefiner,
   RECORD_GETTERS,
   RUNTIME_FIX,
@@ -937,7 +939,7 @@ interface Hit {
 /** The safety findings of an unparseable script, in source order. */
 export function fallbackFindings(
   source: Source,
-  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> & { distrust?: boolean } = {},
+  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge" | "rollback" | "unread"> & { distrust?: boolean } = {},
   /** Where the scan leaves the sys_ids `before()` reads (FIX-273). */
   sink: { recordKeys?: string[] } = {},
 ): Finding[] {
@@ -7844,6 +7846,7 @@ export function fallbackFindings(
     // FIX-208: the first string literal that holds a line continuation, which the engine may keep as a line break.
     const continued = strings.find((s) => holdsLineContinuation(source.text.slice(s.start, s.end)));
     return (judge = queryBodyJudge({
+      rules: { values: queryScriptRule, growth: queryGrowthRule },
       script: aroundText(source.text, keywordSpans),
       words: textWords(source.text),
       ...(continued ? { continued: source.positionAt(continued.start).line } : {}),
@@ -7851,15 +7854,17 @@ export function fallbackFindings(
       ...(options.frame ? { frame: true } : {}),
       ...(options.knowledge ? { knowledge: options.knowledge } : {}),
       ...(options.raw ? { raw: true } : {}),
+      ...(options.rollback ? { rollback: true } : {}),
+      ...(options.unread ? { unread: options.unread } : {}),
       confidence: "medium",
       // What the script lets the scan trust (FIX-110), which a value's script trusts no further.
       trust: trustOfScan,
     }));
   };
   const bodyFindings = new Map<string, Finding>();
-  /** One finding of a rule on a line; the refusals of a script the never list cannot read once for each fix, which `next` reads. */
+  /** One finding of a rule on a line, a write's once for each table (query-body.ts `bodyFindingKey`). */
   const keepBody = (finding: Finding): void => {
-    const key = `${finding.rule}@${finding.line}${finding.rule === ANALYZER_INTERNAL ? `@${finding.fix}` : ""}`;
+    const key = bodyFindingKey(finding);
     if (!bodyFindings.has(key)) bodyFindings.set(key, finding);
   };
   for (const s of strings) {
@@ -9904,7 +9909,7 @@ const SCAN_MULTIPLE_WRITES: ReadonlySet<string> = new Set(["GlideMultipleUpdate"
 /** The text scan's findings; when the scan itself fails, an ANALYZER-INTERNAL that no flag lowers in their place (B-259 review round 7). */
 export function scanOrRefuse(
   source: Source,
-  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge"> = {},
+  options: Pick<AnalyzeOptions, "raw" | "files" | "frame" | "knowledge" | "rollback" | "unread"> = {},
 ): { findings: Finding[]; targets?: WriteTargets; error?: unknown } {
   try {
     // The sys_ids before() reads (FIX-273): the scan's only write targets.
@@ -9934,7 +9939,14 @@ export function analyzeFailClosed(source: Source, options: AnalyzeOptions, analy
   try {
     return analyze();
   } catch (error) {
-    const scan = scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame, knowledge: options.knowledge });
+    const scan = scanOrRefuse(source, {
+      raw: options.raw,
+      files: options.files,
+      frame: options.frame,
+      knowledge: options.knowledge,
+      rollback: options.rollback,
+      unread: options.unread,
+    });
     return {
       engine: ENGINE_VERSION,
       target: { es: options.es ?? DEFAULT_ES_LEVEL },

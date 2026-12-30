@@ -12,6 +12,12 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Security
 
+- A write in the script of a `javascript:` value in a query takes the tier and the needs of the same write in the
+  script itself: `--write` with a reason, an `--allow` for each rule and table that asks for one, and the warning that
+  no rollback is recorded. `--allow EXEC-QUERY-SCRIPT` lifts only that the query runs a script; before, it sent such a
+  write alone. The same holds for a call of tier X in it (a role granted, a job run, code from a string; not `EXEC-UNMODELED`), and
+  for the script of a `javascript:` value inside it. A script that relied on that approval alone is now refused, and `next` names the
+  flags it needs (FIX-266).
 - In a script that does not parse, where the wrapper's helper may be any name, a record the helper makes through an
   alias (`api.table(…)`), a destructuring (`var { table } = A4S`) or a key in brackets (`A4S['table'](…)`) is read as
   one of its table: a write of it gets that table's rules (a role table's `WRITE-SECURITY-TABLE`) beside

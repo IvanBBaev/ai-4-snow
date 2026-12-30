@@ -85,7 +85,7 @@ then right-click the breadcrumb, "Copy query").
 - An unknown field is dropped silently and the query matches **every** record. Check names
   with `kb` and test the filter with a count before using it for anything else.
 - `javascript:` runs on the instance: one allow-listed read-only date or user helper call with literal arguments
-  passes (`javascript:gs.daysAgoStart(7)`, `gs.getUserID()`); else `EXEC-QUERY-SCRIPT` (X), refused on protected.
+  passes (`javascript:gs.daysAgoStart(7)`, `gs.getUserID()`); else `EXEC-QUERY-SCRIPT` (X), refused on protected; its writes need their flags too.
 
 ## GlideDateTime
 

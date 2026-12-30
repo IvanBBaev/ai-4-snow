@@ -979,7 +979,9 @@ do not stop the run; they come back in `analysis`.
   parts of a query the script joins (variables, parameters, `join`, `concat`), or in any other
   string of the script, is `EXEC-QUERY-SCRIPT` (X, with the query's `table`):
   `--allow EXEC-QUERY-SCRIPT:<table>` sends it (the bare rule for a finding without a table; a script
-  can need both), never on a protected instance. The never list judges such a
+  can need both), never on a protected instance. That approval covers only the running of the value's script: a
+  write in it needs what the same write in the script needs, `--write` with a reason and each `--allow` its
+  rules ask for (FIX-266). The never list judges such a
   value's script as code of the script, its known text after text built at run time too, by name
   the known texts of a call's receiver and arguments where it goes on into what the call gives, and,
   where it runs to its string's end (or strings may spell `javascript:` together, across any number

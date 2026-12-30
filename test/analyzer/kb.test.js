@@ -644,6 +644,20 @@ test("KB-REFERENCE-LITERAL: a list value left unchecked (empty, NULL, javascript
   );
 });
 
+test("a value's script's bulk write on an unknown field is WRITE-UNVERIFIED-FILTER too, never joined to another script's record (FIX-266)", () => {
+  const purge = (field) => `var gr = new GlideRecord('incident'); gr.addQuery('${field}', 1); gr.deleteMultiple();`;
+  const inValue = (body) =>
+    `var q = new GlideRecord('incident'); q.addQuery('caller_id', ${JSON.stringify(`javascript:${body}`)}); q.setLimit(1); q.query(); q.next();`;
+  const unverified = (script) =>
+    judge(script, { flags: { write: true, reason: "r", allow: ["EXEC-QUERY-SCRIPT:incident"] } }).findings.filter((f) => f.rule === "WRITE-UNVERIFIED-FILTER");
+  assert.equal(unverified(inValue(purge("u_typo"))).length, 1);
+  assert.equal(unverified(inValue(purge("active"))).length, 0);
+  // The two scripts' records may have the same key: one's unknown field says nothing of the other's write.
+  const reads = "var gr = new GlideRecord('incident'); gr.addQuery('u_typo', 1); gr.setLimit(1); gr.query(); gr.next();";
+  assert.equal(unverified(`${inValue(purge("active"))}\n${reads}`).length, 0);
+  assert.equal(unverified(`${inValue(reads)}\n${purge("active")}`).length, 0);
+});
+
 test("an unknown filter field on a bulk write's binding adds WRITE-UNVERIFIED-FILTER", () => {
   for (const filter of ["gr.addQuery('u_typo', 1);", "gr.addEncodedQuery('category=software');"]) {
     const table = filter.includes("category") ? "task" : "incident";

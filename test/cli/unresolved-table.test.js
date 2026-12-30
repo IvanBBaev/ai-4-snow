@@ -160,7 +160,7 @@ test("the same loop over a literal table keeps its verdict: --write and the appr
 
 // FIX-154, the lead's call of 06:49: the script of a `javascript:` value in a query, which the instance runs when the
 // query runs, is held as the script's own write where it writes or drops a table it computes: `--allow
-// EXEC-QUERY-SCRIPT` lifts B-018's finding only. On a literal table that allow sends it, as before.
+// EXEC-QUERY-SCRIPT` lifts B-018's finding only. On a literal table the write's own allow sends it too (FIX-266).
 const valueQuery = (body) => `var gr = new GlideRecord('incident');\ngr.addEncodedQuery("sys_id=javascript:${body} ''");\ngr.query();\nreturn 1;`;
 
 test("FIX-154: a javascript: value's script that writes or drops a table it computes is refused whatever the flags, --allow EXEC-QUERY-SCRIPT and its own allow too, on both profiles; nothing is sent", async () => {
@@ -184,7 +184,10 @@ test("FIX-154: a javascript: value's script that writes or drops a table it comp
     }
   }
   const literal = valueQuery("var g = new GlideRecord('x_acme_request'); g.deleteMultiple();");
-  const sent = await cli(["run", ...WRITE, "--allow", "EXEC-QUERY-SCRIPT:incident"], literal, { approve: true, files: false });
+  const queryOnly = await cli(["run", ...WRITE, "--allow", "EXEC-QUERY-SCRIPT:incident"], literal, { files: false });
+  assert.deepEqual([queryOnly.exit, queryOnly.json.failure, queryOnly.instance.calls], [3, "blocked", []], queryOnly.stdout);
+  const allows = ["--allow", "EXEC-QUERY-SCRIPT:incident", "--allow", "WRITE-UNFILTERED-BULK:x_acme_request"];
+  const sent = await cli(["run", ...WRITE, ...allows], literal, { approve: true, files: false });
   assert.equal(sent.exit, 0, sent.stdout);
   assert.ok(sent.instance.calls.length > 0);
 });

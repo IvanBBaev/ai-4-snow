@@ -989,6 +989,23 @@ test("FIX-156's step 6 fails closed past the never list's bound of the known par
   }
 });
 
+// FIX-266: a value's script read whole counts against a bound of its own, not against the known parts'.
+test("FIX-266: the scripts read whole with a name for text built at run time have a bound of the same size; past it the script is refused whatever the flags, on both paths", () => {
+  // The keyword is split and no known part parses alone, so only the whole readings count.
+  const script = (n) =>
+    Array.from({ length: n }, (_, i) => `${pre}x_kg.addQuery('x_kg_a', 'javasc' + 'ript:kgfixRun${i}(' + gs.getProperty('x_kg.v') + ')');${post}`).join("\n");
+  const unread = (verdict) =>
+    verdict.findings.some((f) => f.rule === "ANALYZER-INTERNAL" && f.action === "block" && f.resolve === "none" && /known parts/.test(f.message));
+  const all = { write: true, force: true, allow: [RULE], ...REASON };
+  for (const path of ["", RHINO]) {
+    const within = judge(path + script(MAX_QUERY_BODIES), all);
+    assert.ok(!unread(within), `${path ? "scan: " : ""}${rules(within)}`);
+    const past = judge(path + script(MAX_QUERY_BODIES + 1), all);
+    assert.equal(past.decision, "block", `${path ? "scan: " : ""}${rules(past)}`);
+    assert.ok(unread(past), `${path ? "scan: " : ""}${rules(past)}`);
+  }
+});
+
 test("FIX-208 beside FIX-156: META-HIDDEN-CHAR reads a value's known part after text built at run time, and a line continuation in the script's strings refuses the never list's reading by name, on both paths", () => {
   // The part has no javascript: of its own, so only FIX-156's reading reads it; the engine reads U+1200B by its low
   // 16 bits as a format character, and drops it.

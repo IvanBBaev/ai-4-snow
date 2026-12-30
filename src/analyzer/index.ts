@@ -62,7 +62,16 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
     const bodySink: TargetsSink = {};
     // A text scan that fails leaves, beside the parse error, an ANALYZER-INTERNAL that no flag
     // lowers (B-259 review round 7).
-    const scan = parsed.ok ? undefined : scanOrRefuse(source, { raw: options.raw, files: options.files, frame: options.frame, knowledge: options.knowledge });
+    const scan = parsed.ok
+      ? undefined
+      : scanOrRefuse(source, {
+          raw: options.raw,
+          files: options.files,
+          frame: options.frame,
+          knowledge: options.knowledge,
+          rollback: options.rollback,
+          unread,
+        });
     const kb: KbSink = {};
     // Set where a javascript: value's script is one that text built at run time may continue (FIX-156 review rounds 1 and 2).
     const runtime: { values?: true } = {};
@@ -97,6 +106,8 @@ export function analyzeWithComments(script: string, options: AnalyzeOptions = {}
                 ...(options.frame ? { frame: true } : {}),
                 ...(options.knowledge ? { knowledge: options.knowledge } : {}),
                 ...(options.raw ? { raw: true } : {}),
+                ...(options.rollback ? { rollback: true } : {}),
+                ...(unread ? { unread } : {}),
                 targets: bodySink,
                 trust: () => sink.dataTrust?.() ?? NO_DATA_TRUST,
                 runtime,

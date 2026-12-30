@@ -7419,7 +7419,7 @@ test("FIX-273: a control's named record written by its sys_id is refused by befo
   for (const path of ["", RHINO_LINE]) {
     const at = `${path ? "scan: " : ""}${value}`;
     const plain = judgeScript(path + value, { flags: flags(), context: { protected: false }, all: true });
-    const over = path ? everyFlagOf(plain) : { allow: ["EXEC-QUERY-SCRIPT:incident"] };
+    const over = everyFlagOf(plain);
     const verdict = judgeScript(path + value, { flags: flags(over), context: { protected: false }, all: true });
     assert.notEqual(verdict.decision, "block", at);
     assert.equal(inWriteMode(over.write === true, verdict.mode), true, at);

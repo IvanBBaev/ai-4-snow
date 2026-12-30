@@ -153,6 +153,30 @@ test("a method name that text built at run time is part of is EXEC-DYNAMIC-MEMBE
   }
 });
 
+test("text built at run time in a template of a value's script leaves the table or the key it is part of unknown, as in a string", () => {
+  const before = "var t = gs.getProperty('x_acme.p'); ";
+  const built = '" + t + "';
+  const forms = {
+    "WRITE-UNRESOLVED-TABLE": ["`x_acme_#`", "`x_#_acme`", "`#`", "`x_${a}_#`", "`#_${a}`", "String.raw`x_acme_#`"].map(
+      (table) => `var a = 1, g = new GlideRecord(${table}); g.addQuery('a', 1); g.deleteMultiple();`,
+    ),
+    "EXEC-DYNAMIC-MEMBER": ["g[`delete#`]();", "g[`#Multiple`]();"].map((call) => `var g = new GlideRecord('x_acme_t'); g.addQuery('a', 1); ${call}`),
+  };
+  for (const [rule, bodies] of Object.entries(forms)) {
+    for (const body of bodies) {
+      for (const tail of Object.values(PATHS)) {
+        const script = query(`"javascript:${body.replace("#", () => built)}"`, before) + tail;
+        assert.ok(blocking(judge(script, { ...queryAllowed(script), write: true, force: true })).has(rule), script);
+      }
+    }
+  }
+  // A template with no such text in it, beside one that has it, gives the table it names.
+  const known = query(`"javascript:var g = new GlideRecord(\`x_acme_t\`); g.addQuery('a', 1); g.deleteMultiple(); gs.info(\`${built}\`);"`, before);
+  const { findings } = judge(known, queryAllowed(known));
+  assert.match(findings.find((f) => f.rule === "WRITE-BULK")?.message ?? "", / in x_acme_t\.$/);
+  assert.ok(!findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE"));
+});
+
 /** Calls whose name the text does not hold as one word. */
 const SPELLED = [
   "g['delete' + 'Multiple']()",

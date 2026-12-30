@@ -943,7 +943,8 @@ do not stop the run; they come back in `analysis`.
   backtick. So is an HTML-like comment the engine reads otherwise (a `-->` after a comment on its
   line, which it reads as `--` and `>`), and a string literal that holds a line continuation (a
   backslash before a line break), whose line break the engine may keep in the value: write it as
-  `\n`, or join the string's lines (SECURITY.md).
+  `\n`, or join the string's lines; where the script does not parse, every backslash before a line
+  break counts (SECURITY.md).
 - A line that imitates the attribution trailer (B-020) gives a `META-TRAILER-FORGED` block on
   every profile (past 100 such lines, one more finding covers the rest), and no `--force`,
   `--allow`, `--write` or suppression comment lowers it: a comment with a line whose text, past

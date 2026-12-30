@@ -968,7 +968,7 @@ test("FIX-262: joined, a broken filter, window and set value pass with their fla
   }
 });
 
-test("FIX-262: every line break counts, one finding per line a literal starts on; a comment, a regular expression, a template and an escaped backslash hold no line continuation of a string", () => {
+test("FIX-262: every line break counts, one finding per line a literal starts on; in a script that parses, a comment, a regular expression, a template and an escaped backslash hold no line continuation of a string", () => {
   for (const prefix of ["", `${SCAN}\n`]) {
     const at = (lines) => ({ parsed: prefix === "", lines: lines.map((line) => line + (prefix ? 1 : 0)) });
     for (const lineBreak of ["\n", "\r\n", "\r"])
@@ -976,8 +976,33 @@ test("FIX-262: every line break counts, one finding per line a literal starts on
     for (const lineBreak of ["\u2028", "\u2029"])
       assert.deepEqual(hiddenLines(`${prefix}var s = "a\\${lineBreak}b";`), at([1]), `${prefix} ${JSON.stringify(lineBreak)}`);
     assert.deepEqual(hiddenLines(`${prefix}var s = 'a\\\nb', t = 'c\\\nd';\nvar u = 'e\\\n\\\nf';`), at([1, 2, 4]), prefix);
-    for (const none of ["var s = 1; // c:\\dir\\\nvar t = 'a';", "/* a\\\n */ var t = 'a';", "var s = 'a\\\\';\nvar t = 'b';", "var t = `a\\\nb`;"])
+    for (const none of ["var s = 'a\\\\';\nvar t = 'b';", "var r = /['\\\\]\\\\/;\nvar t = 'b';"])
       assert.deepEqual(hiddenLines(`${prefix}${none}`), at([]), `${prefix} ${none}`);
+    // The scan may take a string for one of these, so where the script does not parse the backslash counts.
+    for (const other of ["var s = 1; // c:\\dir\\\nvar t = 'a';", "/* a\\\n */ var t = 'a';", "var t = `a\\\nb`;"])
+      assert.deepEqual(hiddenLines(`${prefix}${other}`), at(prefix ? [1] : []), `${prefix} ${other}`);
+  }
+});
+
+test("FIX-262: where the script does not parse, a line continuation counts whatever the scan takes its string for", () => {
+  const filter = BROKEN["a bulk write's filter"].build("\\\n");
+  for (const [what, before, after] of [
+    ["a regular expression after a statement's head", "if (gs) /'/.test('a');", ""],
+    ["a division after ++", "var i = 1; var n = i++ / 2; var q = '/';", ""],
+    ["an XML literal's text with a quote", "var x = <a>it's</a>;", ""],
+    ["an XML literal's text with a backtick", "var x = <a>`</a>;", "var y = <a>`</a>;"],
+    ["an XML literal's text with a comment's opener", "var x = <a>/*</a>;", "var y = <a>*/</a>;"],
+  ]) {
+    const script = [SCAN, before, ...filter, after].join("\n");
+    const { decision, findings } = judgeScript(script, {
+      flags: { ...NO_FLAGS, write: true, force: true, reason: "x", allow: ["WRITE-UNRESOLVED-TABLE"] },
+      context: { protected: false },
+      all: true,
+    });
+    assert.equal(decision, "block", what);
+    const found = findings.filter((f) => f.rule === RULE && f.line === 4);
+    assert.equal(found.length, 1, what);
+    assert.match(found[0].message, /^Line 4 (starts a string literal with a line continuation|holds a backslash before a line break, which may be) /, what);
   }
 });
 

@@ -399,8 +399,11 @@ These hold today, on `main`:
     it shows, and a line comment in a `javascript:` value's script may end there and the code after
     it run. Not observed on an instance, so it is blocked until Q-017's observation; a decision may
     relax it then. Every string literal of the script counts, whatever it is used for, and those of a
-    `javascript:` value's script too; write the line break as `\n`, or join the string's lines. The
-    text of a `--file` parameter is data and is not judged. A `javascript:` value's script the never
+    `javascript:` value's script too; write the line break as `\n`, or join the string's lines. Where
+    the script does not parse, the text scan may take a string for something else, so there every
+    backslash before a line break counts, one in a comment or a template too. In a script that
+    parses, a template's line continuation is not judged: the language drops it in every version
+    that has templates. The text of a `--file` parameter is data and is not judged. A `javascript:` value's script the never
     list reads in such a script gets the refusal at the value as well, and so do the text the never
     list reads by name at a condition with text built at run time and the known parts of a value's
     script after such text, which may be part of a `javascript:` value's script (FIX-156);

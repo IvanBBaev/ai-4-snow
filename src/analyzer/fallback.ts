@@ -108,6 +108,7 @@ import {
   type QueryRole,
   type QueryScript,
 } from "./encoded-query.js";
+import { A4S_OWN_MEMBERS } from "./helper-alias.js";
 import {
   NEVER_OPS,
   NEVER_PREFERENCE_TABLE,
@@ -767,11 +768,6 @@ const STATEMENT_HEADS: ReadonlySet<string> = new Set(["if", "while", "for", "swi
 const CONTINUES = /[.?:|&+\-*/%^=<>!,(]/;
 /** `new`: what may name the table of a record, as the wrapper's `A4S.table(` may (`helperUses`). */
 const NEW_AT = /(?<![\w$.])new\s+/g;
-/**
- * The members the wrapper defines on `A4S` (protocol.ts, `prelude`; a protected instance's lacks
- * the write helpers): only these, read or called where they are named, hand nothing out (FIX-141).
- */
-const A4S_OWN_MEMBERS: ReadonlySet<string> = new Set(["version", "params", "mustInsert", "mustUpdate", "table", "count", "assertSchema"]);
 /**
  * The wrapper's helpers that make a record, or a count, on the table their first argument names:
  * on `A4S`, read only where called in place; on any receiver or none, their call is read (FIX-141).

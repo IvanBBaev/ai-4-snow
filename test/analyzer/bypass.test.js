@@ -9428,3 +9428,60 @@ for (const [form, before, make] of SCAN_HELPER_FORMS) {
     assert.equal(unloaded.decision, "block");
   });
 }
+
+// FIX-244: a use of `A4S` that runs what the object prototype holds with `A4S` as its `this` puts the helpers in doubt on
+// the parsed path too, as on the text scan: a write on a record a helper makes then has a table the analyzer cannot tell.
+const HELPER_WRITE = "A4S.table('incident').get('x');\nvar g = new GlideRecord('incident');\nif (g.get('x')) A4S.mustUpdate(g);";
+const judgeHelperUse = (prefix, use) =>
+  judgeScript(`${prefix}${use}\n${HELPER_WRITE}`, {
+    flags: flags({ write: true, force: true, reason: "approved write" }),
+    context: { protected: false },
+    all: true,
+  });
+test("FIX-244: a member the wrapper does not define, a join with text and a comparison put the helpers in doubt, on both paths", () => {
+  for (const use of [
+    "A4S.foo();",
+    "var x = A4S.foo;",
+    "A4S?.foo;",
+    "A4S.toString();",
+    "A4S.foo++;",
+    "var a = A4S; a.foo();",
+    "var s = 'a' + A4S;",
+    "var s = A4S + 'a';",
+    "var s = 'a'; s += A4S;",
+    "var b = A4S == 'x';",
+    "var b = 'x' != A4S;",
+    "var b = A4S === null;",
+    "var b = A4S < 1;",
+    "var b = 'x' in A4S;",
+    "var n = +A4S;",
+    "var n = -A4S;",
+    "var n = ~A4S;",
+  ]) {
+    for (const prefix of ["", RHINO_LINE]) {
+      const { decision, findings } = judgeHelperUse(prefix, use);
+      assert.equal(decision, "block", `${prefix}${use}`);
+      assert.ok(
+        findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.action === "block"),
+        `${prefix}${use}`,
+      );
+    }
+  }
+});
+
+test("FIX-244: a member the wrapper defines, read or called where it is named, and a type test keep the helpers, on both paths", () => {
+  for (const use of [
+    "",
+    "var p = A4S.params.x;",
+    "gs.info(A4S.version);",
+    "var r = A4S.table('incident');",
+    "var c = A4S.count('incident');",
+    "A4S.assertSchema('incident', ['number']);",
+    "var t = typeof A4S;",
+    "var A = {}; var x = A.foo + 'a';",
+  ]) {
+    for (const prefix of ["", RHINO_LINE]) assert.equal(judgeHelperUse(prefix, use).decision, "warn", `${prefix}${use}`);
+  }
+  // A primitive written to a member of its own reads nothing: only the text scan, which cannot tell, counts it.
+  assert.equal(judgeHelperUse("", "A4S.foo = 1;").decision, "warn");
+});

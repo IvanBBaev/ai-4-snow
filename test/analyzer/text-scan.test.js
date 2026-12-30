@@ -142,3 +142,140 @@ test("text scan: a comment a regex the masker took for a division opens holds co
     "plain words in a fake comment",
   );
 });
+
+// FIX-224: in a script only the text scan judges, a record the helper makes through an alias, a destructuring or a
+// string key gets its table's own rules, CORR-UPDATE-UNLOADED and the window check, as its `A4S.table(…)` neighbour
+// does where the helper may not be the wrapper's; its write stays one on a table the scan cannot resolve too.
+const HELPER_FORMS = [
+  ["an alias", "var kgfixApi = A4S;\n", (table) => `kgfixApi.table('${table}')`],
+  ["a destructuring", "var { table } = A4S;\n", (table) => `table('${table}')`],
+  ["a string key", "", (table) => `A4S['table']('${table}')`],
+  ["a string key on an alias", "var kgfixApi = A4S;\n", (table) => `kgfixApi["table"]('${table}')`],
+  ["a template key", "", (table) => `A4S[\`table\`]('${table}')`],
+];
+/** The neighbour: `A4S.table(…)` where the script hands `A4S` out as the form does. */
+const neighbourOf = (before) => (before === "" ? "var kgfixHand = A4S;\n" : before);
+const direct = (table) => `A4S.table('${table}')`;
+const HELPER_CASES = [
+  ["a full scan of a huge table", (make) => `var g = ${make("syslog")};\ng.query();\nwhile (g.next()) {}`, ["PERF-HUGE-TABLE"], []],
+  [
+    "a scan of a huge table with a window",
+    (make) => `var g = ${make("syslog")};\ng.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\ng.query();\nwhile (g.next()) {}`,
+    [],
+    ["PERF-HUGE-TABLE"],
+  ],
+  [
+    "an update of a record nothing loads",
+    (make) => `var g = ${make("incident")};\ng.setValue('short_description', 'x');\ng.update();`,
+    ["CORR-UPDATE-UNLOADED"],
+    [],
+  ],
+  ["an update in place of a record nothing loads", (make) => `${make("incident")}.update();`, ["CORR-UPDATE-UNLOADED"], []],
+  ["a bulk delete in place on a role table", (make) => `${make("sys_user_has_role")}.deleteMultiple();`, ["WRITE-SECURITY-TABLE"], []],
+];
+for (const [form, before, make] of HELPER_FORMS) {
+  for (const [what, script, has, lacks] of HELPER_CASES) {
+    test(`text scan: ${what} through the helper by ${form} is judged as through A4S.table (FIX-224)`, () => {
+      const viaForm = rules(before + script(make));
+      const viaDirect = rules(neighbourOf(before) + script(direct));
+      for (const rule of has) {
+        assert.ok(viaDirect.has(rule), `the neighbour lacks ${rule}`);
+        assert.ok(viaForm.has(rule), `${rule} not reported; got ${[...viaForm].join(", ")}`);
+      }
+      for (const rule of lacks) {
+        assert.ok(!viaDirect.has(rule), `the neighbour has ${rule}`);
+        assert.ok(!viaForm.has(rule), `${rule} reported`);
+      }
+    });
+  }
+}
+
+test("text scan: a role table's write on a variable the helper's form gives gets its table's rule beside the unresolved table (FIX-224)", () => {
+  for (const [form, before, make] of HELPER_FORMS) {
+    // A script with a pattern ties no variable (`isPlain`), its neighbour's neither: the destructuring is checked in place above.
+    if (form === "a destructuring") continue;
+    const script = (head, m) => `${head}var g = ${m("sys_user_has_role")};\ng.initialize();\ng.insert();`;
+    const viaForm = rules(script(before, make));
+    assert.ok(rules(script(neighbourOf(before), direct)).has("WRITE-SECURITY-TABLE"), form);
+    assert.ok(viaForm.has("WRITE-SECURITY-TABLE"), `${form}: got ${[...viaForm].join(", ")}`);
+    assert.ok(viaForm.has("WRITE-UNRESOLVED-TABLE"), `${form}: the helper may not be the wrapper's`);
+  }
+});
+
+test("text scan: a form the scan cannot tie, or a member named table where A4S stays in sight, keeps today's refusal (FIX-224)", () => {
+  for (const script of [
+    "var kgfixT = A4S.table;\nvar g = kgfixT('sys_user_has_role');\ng.insert();",
+    "var { table: kgfixT } = A4S;\nkgfixT('sys_user_has_role').deleteMultiple();",
+    "var kgfixOwn = { table: function (n) { return n; } };\nvar g = kgfixOwn.table('sys_user_has_role');\ng.insert();",
+  ]) {
+    const found = rules(script);
+    assert.ok(found.has("WRITE-UNRESOLVED-TABLE"), script);
+    assert.ok(!found.has("WRITE-SECURITY-TABLE"), script);
+  }
+  const windowed = "var kgfixT = A4S.table;\nvar g = kgfixT('syslog');\ng.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\ng.query();";
+  refused(windowed, "PERF-HUGE-TABLE");
+  assert.ok(!rules("var kgfixOwn = { table: function (n) { return n; } };\nkgfixOwn.table('incident').update();").has("CORR-UPDATE-UNLOADED"));
+});
+
+test("text scan: the never rows read a record the helper's form gives as one whose table the scan cannot tell (FIX-224)", () => {
+  // Tied to `incident`, the record would be none of a control's named ones; the form may give any record.
+  for (const [form, before, make] of HELPER_FORMS.filter(([form]) => form !== "a destructuring")) {
+    const script = `${before}var g = ${make("incident")};\ng.get('kgfix');\ng.deleteRecord();\nvar kgfixRole = 'sys_user_has_role';`;
+    assert.ok(rules(script).has("NEVER-CONTROL"), form);
+  }
+});
+
+test("text scan: the helper's forms stay linear (FIX-224)", () => {
+  const sizes = UNDER_COVERAGE ? [3_000, 6_000] : [6_000, 96_000];
+  for (const [what, unit] of [
+    ["alias calls", "var g = kgfixApi.table('incident'); g.update(); "],
+    ["key calls", "A4S['table']('syslog').query(); "],
+    ["destructured calls", "table('x').update(); "],
+  ]) {
+    const repeat = (size) => `${PREFIX}var kgfixApi = A4S;\n${unit.repeat(Math.ceil(size / unit.length))}`;
+    assertLinear((text) => fallbackFindings(createSource(text)), repeat, sizes, 8, what);
+  }
+});
+
+test("text scan: a call by another key in brackets stays untied, and a window on a table function of the script's own keeps PERF-HUGE-TABLE (FIX-224 review rounds 1 to 3)", () => {
+  for (const script of [
+    "var q = new GlideQuery('incident');\nq['where']('active', true).deleteMultiple();",
+    "var kgfixApi = A4S;\nvar q = new GlideQuery('incident');\nq['where']('active', true).updateMultiple({ state: 7 });",
+  ])
+    refused(script, "WRITE-UNRESOLVED-TABLE");
+  const windowed = (make) => `var g = ${make};\ng.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\ng.query();`;
+  for (const own of [
+    "var kgfixApi = A4S;\nvar kgfixOwn = { table: function (n) { var r = new GlideRecord(n); r.query(); return r; } };\n",
+    "var kgfixApi = A4S;\nfunction table(n) { var r = new GlideRecord(n); r.query(); return r; }\n",
+    "var kgfixApi = A4S;\nkgfixApi.table = function (n) { return n; };\n",
+    "var kgfixApi = A4S;\nObject.defineProperty(kgfixOwn, 'table', { value: kgfixScan });\n",
+  ])
+    refused(own + windowed("kgfixOwn.table('syslog')"), "PERF-HUGE-TABLE");
+  // Review round 2: the window check takes only `A4S`, an alias whose every write is `A4S` and the name `var { table } = A4S`
+  // binds, and none where the script may give `table` a value of its own.
+  const scans = "var r = new GlideRecord(n); r.query(); return r;";
+  for (const [head, call] of [
+    [`var kgfixApi = A4S;\nvar kgfixOwn = { [\`table\`]: function (n) { ${scans} } };\n`, "kgfixOwn.table('syslog')"],
+    [`var kgfixApi = A4S;\nkgfixApi['tab' + 'le'] = function (n) { ${scans} };\n`, "kgfixApi.table('syslog')"],
+    [`var kgfixApi = A4S;\nkgfixApi.table ??= function (n) { ${scans} };\n`, "kgfixApi.table('syslog')"],
+    [`var kgfixApi = A4S;\nvar [table] = [function (n) { ${scans} }];\n`, "table('syslog')"],
+    [`var { table } = A4S;\nfunction kgfixRun(table) { return 1; }\n`, "table('syslog')"],
+    [`var { table } = A4S;\ntry { kgfixX(); } catch (table) {}\n`, "table('syslog')"],
+    [`var { table } = A4S;\nfor (var table of kgfixFns) {}\n`, "table('syslog')"],
+    [`var { table } = A4S;\nvar kgfixO = { table(n = String(1)) { ${scans} } };\n`, "table('syslog')"],
+    [`var kgfixApi = A4S;\nkgfixApi = kgfixOther;\n`, "kgfixApi.table('syslog')"],
+    // Review round 3: a pattern whose value is more than `A4S`, and a key a template's hole may spell.
+    [`var kgfixO = { table: function (n) { ${scans} } };\nvar { table } = A4S ? kgfixO : A4S;\n`, "table('syslog')"],
+    [`var kgfixO = { table: function (n) { ${scans} } };\nvar { table } = A4S && kgfixO;\n`, "table('syslog')"],
+    [`var { table } = A4S.kgfixLib;\n`, "table('syslog')"],
+    [`var kgfixApi = A4S;\nvar kgfixO = { [\`\${'ta'}ble\`]: function (n) { ${scans} } };\n`, "kgfixO.table('syslog')"],
+  ])
+    refused(head + windowed(call), "PERF-HUGE-TABLE");
+  for (const [head, call] of [
+    ["var kgfixApi = A4S;\n", "kgfixApi.table('syslog')"],
+    ["var kgfixApi = A4S;\n", "kgfixApi['table']('syslog')"],
+    ["var { table } = A4S;\n", "table('syslog')"],
+    ["var { table } = A4S, kgfixN = 1;\n", "table('syslog')"],
+  ])
+    assert.ok(!rules(head + windowed(call)).has("PERF-HUGE-TABLE"), call);
+});

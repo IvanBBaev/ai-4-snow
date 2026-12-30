@@ -1990,7 +1990,7 @@ export function fallbackFindings(
         if (parsed.length > 0 && parseArgs.length >= 2) noteQuery(parseArgs[1], parsed);
         continue;
       }
-      const typed = receiverTables(dot);
+      const typed = namedTables(dot);
       // A record the scan types to another table is none of them.
       if (typed !== undefined && !typed.some((table) => isNeverRecordTable(table))) continue;
       const tables: Array<string | null> = typed === undefined ? [null] : typed.filter((table) => isNeverRecordTable(table));
@@ -2181,7 +2181,7 @@ export function fallbackFindings(
       const record = variableRecord(decodeEscapes(name));
       return !record || record.query || record.tables.some((table) => isNeverRecordTable(table));
     }
-    const tables = receiverTables(dot);
+    const tables = namedTables(dot);
     return tables === undefined || tables.some((table) => isNeverRecordTable(table));
   }
 
@@ -4065,11 +4065,113 @@ export function fallbackFindings(
     return tables;
   }
 
+  /**
+   * The `(` of a call of the helper at `chain` through a form the scan reads as its call, where the
+   * helper may be any name (FIX-224): a member named `table` of a value other than `A4S` (an alias,
+   * `api.table(…)`), the name alone (a destructuring, `var { table } = A4S`), or a key in brackets
+   * (`A4S['table'](…)`). Its record is the helper's or anything: tied to its table, and in doubt.
+   */
+  function helperFormCall(chain: { name: string; end: number }): number | undefined {
+    if (!helperInDoubt()) return undefined;
+    const name = stripGlobal(chain.name);
+    if (m[chain.end] === "(") return name !== "A4S.table" && (name === "table" || name.endsWith(".table")) ? chain.end : undefined;
+    if (m[chain.end] !== "[") return undefined;
+    const keyAt = skip(chain.end + 1);
+    const template = templateAt.get(keyAt);
+    const key = stringAt.get(keyAt) ?? (template && template.holes.length === 0 ? { value: template.quasis[0] ?? "", end: template.end } : undefined);
+    const close = key === undefined ? -1 : skip(key.end);
+    if (key?.value !== "table" || m[close] !== "]") return undefined;
+    const paren = skip(close + 1);
+    return m[paren] === "(" ? paren : undefined;
+  }
+
+  let windowHelper: ((name: string) => boolean) | undefined;
+  /**
+   * The helper's calls whose record the window check may take, as `A4S.table(…)`'s (FIX-224): an
+   * allow-list, so a value the script gives the name `table` itself, which may scan its table inside,
+   * is never taken for the helper. Only where the helper may be any name, and only through `A4S`
+   * by the key `table` in brackets, an alias whose every write gives it `A4S` (`api.table(…)`,
+   * `api['table'](…)`), or the name of `var { table } = A4S`. Anything that may give a member or a name
+   * `table` another value turns it off for every call: `with`; a member `table` written, or one under a
+   * name the scan cannot read; a writer of members or a prototype; the text `table` in a string or a
+   * template other than as the key of such a call, in literals joined, or a key from a template with a
+   * hole; the pattern's value other than `A4S` alone; and, for the destructured
+   * name, a use of the word other than that pattern and plain calls (a parameter, a loop's or a catch's
+   * variable, a declaration, a function or a method so named).
+   */
+  function windowHelperCall(): (name: string) => boolean {
+    if (windowHelper) return windowHelper;
+    const none = (): boolean => false;
+    boundNames ??= findBoundNames();
+    const keyOfCall = (at: number, end: number): boolean => m[skip(end)] === "]" && m[skip(skip(end) + 1)] === "(" && m[back(at - 1)] === "[";
+    if (
+      !helperInDoubt() ||
+      hasWith ||
+      anyUnnamedWrite ||
+      rewrittenMembers.has("table") ||
+      /(?<![\p{ID_Continue}$])(?:defineProperty|defineProperties|assign|setPrototypeOf|create|fromEntries|__define[GS]etter__|__proto__|prototype|Reflect)(?![\p{ID_Continue}$])/u.test(
+        m,
+      ) ||
+      strings.some((s) => s.value.includes("table") && !(s.value === "table" && keyOfCall(s.start, s.end))) ||
+      templates.some((t) => t.quasis.some((q) => q.includes("table")) && !(t.holes.length === 0 && t.quasis[0] === "table" && keyOfCall(t.start, t.end))) ||
+      // A key whose holes may spell the name (`{ [`${'ta'}ble`]: f }`).
+      templates.some((t) => t.holes.length > 0 && m[back(t.start - 1)] === "[") ||
+      joinedStrings().some((text) => text.includes("table"))
+    )
+      return (windowHelper = none);
+    /** A variable whose every write gives it `A4S`, and that nothing binds otherwise. */
+    const aliasOfHelper = (name: string): boolean => {
+      const sites = assignedAt.get(name);
+      return (
+        name !== "A4S" &&
+        sites !== undefined &&
+        sites.length > 0 &&
+        !boundNames!.has(name) &&
+        !writtenOtherwise.has(name) &&
+        sites.every((at) => wordAt(at) === "A4S" && isValueEnd(at + "A4S".length))
+      );
+    };
+    const PATTERN = /\{\s*table\s*\}\s*=\s*A4S(?![\p{ID_Continue}$])/gu;
+    const matches = [...m.matchAll(PATTERN)];
+    const patterns = matches.map((match) => match.index + match[0].indexOf("table"));
+    // `A4S` alone is the value (`= A4S ? o : A4S` destructures `o`'s too).
+    let destructured = matches.length === 1 && isValueEnd(matches[0]!.index + matches[0]![0].length);
+    for (const match of m.matchAll(WORD)) {
+      if (!destructured) break;
+      if (decodeEscapes(match[0]) !== "table" || match.index === patterns[0]) continue;
+      const before = back(match.index - 1);
+      if (m[before] === "." && m[before - 1] !== ".") continue;
+      const paren = skip(match.index + match[0].length);
+      const close = m[paren] === "(" ? brackets.get(paren) : undefined;
+      const after = close === undefined ? "" : m.slice(skip(close + 1), skip(close + 1) + 2);
+      destructured =
+        close !== undefined &&
+        !after.startsWith("{") &&
+        after !== "=>" &&
+        !/(?<![\p{ID_Continue}$.])(?:function|var|let|const|get|set|async)\s*\*?\s*$/u.test(m.slice(Math.max(0, match.index - 16), match.index));
+    }
+    return (windowHelper = (name) => {
+      const [root, member, ...rest] = name.split(".");
+      if (name === "table") return destructured;
+      return rest.length === 0 && member === "table" && (root === "A4S" || aliasOfHelper(root!));
+    });
+  }
+
   /** The record created at offset `k`, when the scan can spell every name its table may have. */
   function creationAt(k: number): Creation | undefined {
     const isNew = wordAt(k) === "new";
     const chain = chainAt(isNew ? k + "new".length : k);
-    if (!chain || m[chain.end] !== "(") return undefined;
+    if (!chain) return undefined;
+    const form = isNew ? undefined : helperFormCall(chain);
+    if (form !== undefined) {
+      const tables = spelledTables(form);
+      const close = brackets.get(form);
+      if (!tables || close === undefined) return undefined;
+      inDoubt.add(tables);
+      throughForm.add(tables);
+      return { tables, query: false, end: close + 1 };
+    }
+    if (m[chain.end] !== "(") return undefined;
     const name = stripGlobal(chain.name);
     if (!(isNew ? WRITABLE_CLASSES : WRITABLE_CALLS).has(name)) return undefined;
     // `GlideRecord = …`, `global.GlideRecord = …` and `A4S.table = …` give another function.
@@ -4087,6 +4189,8 @@ export function fallbackFindings(
   }
   /** The tables of a record that may also be any other value (FIX-141): a write of it is one on a table the scan cannot resolve too. */
   const inDoubt = new WeakSet<readonly string[]>();
+  /** The tables of a record the helper makes through a form other than `A4S.table(…)` (FIX-224): they type it for no never row's key. */
+  const throughForm = new WeakSet<readonly string[]>();
   /** Where the wrapper's helpers may not be the wrapper's: with `--raw`, or where the script hands `A4S` out (FIX-141). */
   function helperInDoubt(): boolean {
     return options.raw === true || helperUses().handedOut;
@@ -4115,6 +4219,7 @@ export function fallbackFindings(
     const known = whole && created.length > 0 ? (created as Creation[]) : undefined;
     const record = known && { tables: [...new Set(known.flatMap((c) => c.tables))], query: known.every((c) => c.query) };
     if (record && known.some((c) => inDoubt.has(c.tables))) inDoubt.add(record.tables);
+    if (record && known.some((c) => throughForm.has(c.tables))) throughForm.add(record.tables);
     variableRecords.set(name, record);
     return record;
   }
@@ -4231,15 +4336,41 @@ export function fallbackFindings(
     return name === "call" || name === "apply" || name === "bind";
   }
 
+  /**
+   * Where the helper's call by the key `table` in brackets that ends before the `.` or `[` at `dot`
+   * starts (`A4S['table'](t).insert()`, FIX-224), where the helper may be any name; undefined for any
+   * other call by a key, which stays untied.
+   */
+  function keyedCallStart(dot: number): number | undefined {
+    if (!helperInDoubt()) return undefined;
+    const close = back(dot - 1);
+    const paren = m[close] === ")" ? brackets.get(close) : undefined;
+    const bracket = paren === undefined ? -1 : back(paren - 1);
+    const open = m[bracket] === "]" ? brackets.get(bracket) : undefined;
+    const start = open === undefined ? undefined : chainStart(open);
+    const created = start === undefined ? undefined : creationAt(start);
+    return created && throughForm.has(created.tables) ? start : undefined;
+  }
+
   /** The tables of the record whose member the `.` or `[` at `dot` reads; undefined when the scan cannot tie it. */
   function receiverTables(dot: number): string[] | undefined {
-    const start = hasWith ? undefined : chainStart(dot);
+    const start = hasWith ? undefined : (chainStart(dot) ?? keyedCallStart(dot));
     if (start === undefined) return undefined;
     const created = creationAt(start);
     if (created) return created.query || skip(created.end) === dot ? created.tables : undefined;
     const name = wordAt(start);
     const held = name === undefined ? undefined : variableRecord(decodeEscapes(name));
     return held && (held.query || skip(start + name!.length) === dot) ? held.tables : undefined;
+  }
+
+  /**
+   * {@link receiverTables} for the never rows' keys, which take a record typed to tables none of whose
+   * rows names as none of them: not a record the helper makes through another form (FIX-224), which
+   * those rows read as one whose table the scan cannot tell, as before it was tied.
+   */
+  function namedTables(dot: number): string[] | undefined {
+    const tables = receiverTables(dot);
+    return tables && !throughForm.has(tables) ? tables : undefined;
   }
 
   /** The tables of the record a wrapper helper gets (`A4S.mustUpdate(gr)`). */
@@ -9578,10 +9709,12 @@ export function fallbackFindings(
     ...templates.filter((t) => t.holes.length === 0 && t.quasis.length === 1).map((t) => ({ start: t.start, end: t.end, value: t.quasis[0]! })),
   ].sort((a, b) => a.start - b.start);
   const structure = structureOf();
-  const heavy = hugeTableTextFinding(source, literals, () => windowedTables(structure, { raw: options.raw === true, opaque: mayRename }));
+  const heavy = hugeTableTextFinding(source, literals, () =>
+    windowedTables(structure, { raw: options.raw === true, opaque: mayRename, helper: windowHelperCall() }),
+  );
 
   // CORR-UPDATE-UNLOADED (FIX-088): a write on a record no call in the text loads.
-  const unloaded = unloadedWrites(structure).map((write) => {
+  const unloaded = unloadedWrites(structure, { helper: helperInDoubt() }).map((write) => {
     const { line, column } = source.positionAt(write.offset);
     return unloadedScanFinding(write, { line, column }, source.snippet(line, column));
   });

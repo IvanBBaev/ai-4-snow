@@ -2,8 +2,9 @@
 //
 // The CORR rules need the AST, so the text scan (fallback.ts) reports CORR-UPDATE-UNLOADED itself:
 // an update(), updateWithReferences() or deleteRecord() on a variable whose values are all a record
-// made in place (`new GlideRecord(…)`, `A4S.table(…)`) or no record, when no call in the text loads
-// it. It knows no paths: a load anywhere counts, before or after the write, and variables of one
+// made in place (`new GlideRecord(…)`, `A4S.table(…)`; where the helper may be any name, also its call
+// through an alias, a destructuring or a key in brackets, FIX-224) or no record, when no call in the
+// text loads it. It knows no paths: a load anywhere counts, before or after the write, and variables of one
 // name are one variable. A variable given another as its value (`var g = gr`) is that one. A
 // parameter, a loop's or a catch's variable and the names of a pattern hold values the scan does
 // not know.
@@ -19,7 +20,7 @@
 // stop carries `--force` already, since no script that does not parse is sent without it.
 
 import { knownClass, serverGlobal, stripGlobal } from "./api.js";
-import { DECLARES, HEADS, OPERATORS, STARTS, type ScanText, type Word } from "./scan-text.js";
+import { DECLARES, HEADS, literalText, OPERATORS, STARTS, type ScanText, type Word } from "./scan-text.js";
 
 export interface UnloadedWrite {
   /** Offset of the method's name. */
@@ -87,8 +88,12 @@ interface Variable {
   handed: boolean;
 }
 
-/** The writes of a masked script on a variable whose record nothing loads. */
-export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
+/**
+ * The writes of a masked script on a variable whose record nothing loads. `helper`: the wrapper's
+ * helper may be any name (fallback.ts `helperInDoubt`), so a call of a member named `table` on any
+ * receiver or none, or by that key in brackets, makes its record too (FIX-224).
+ */
+export function unloadedWrites(scan: ScanText, options: { helper?: boolean } = {}): UnloadedWrite[] {
   const {
     text: m,
     words,
@@ -107,7 +112,7 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
     starts,
   } = scan;
   const { memberAfter, callEnd } = scan;
-  /** Where a record made in place at the word `new`, `A4S` or `global` ends; undefined for another value. */
+  /** Where a record made in place at the word `new`, `A4S` or `global` ends (with `helper`, at any word); undefined for another value. */
   const madeUntil = (word: Word): number | undefined => {
     let at = word.text === "new" ? skip(word.end) : word.start;
     const names: string[] = [];
@@ -117,21 +122,28 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
       if (m[at] !== ".") break;
       at = skip(at + 1);
     }
+    // `A4S['table'](…)`: the helper by a key in brackets.
+    const key = options.helper === true && word.text !== "new" && m[at] === "[" ? literalAt.get(skip(at + 1)) : undefined;
+    if (key && literalText(key) === "table" && m[skip(key.end)] === "]") {
+      names.push("table");
+      at = skip(skip(key.end) + 1);
+    }
     const name = stripGlobal(names.join("."));
     const close = m[at] === "(" ? closeOf.get(at) : word.text === "new" ? at - 1 : undefined;
-    const made = word.text === "new" ? RECORDS.has(name) : name === "A4S.table";
+    const made = word.text === "new" ? RECORDS.has(name) : name === "A4S.table" || (options.helper === true && (name === "table" || name.endsWith(".table")));
     return made && close !== undefined ? close + 1 : undefined;
   };
+  /** A word that may start a record made in place. */
+  const isMaker = (word: Word): boolean => MAKERS.has(word.text) || (options.helper === true && !KEYWORDS.has(word.text) && !/^\d/.test(word.text));
   /** The value an assignment gives at `k`. */
   const valueAt = (k: number): Value => {
     const literal = literalAt.get(k);
     if (literal) return ends(literal.end) ? "none" : "unknown";
     const word = wordFrom.get(k);
     if (!word) return "unknown";
-    if (MAKERS.has(word.text)) {
-      const end = madeUntil(word);
-      return end !== undefined && ends(end) ? "record" : "unknown";
-    }
+    // With `helper`, another word starts a record only where the helper's call is made there.
+    const end = isMaker(word) ? madeUntil(word) : undefined;
+    if (MAKERS.has(word.text) || end !== undefined) return end !== undefined && ends(end) ? "record" : "unknown";
     // `a = b = new GlideRecord(t)`: the value of `b`, which its own assignment gives.
     const chained = m[skip(word.end)] === "=" && m[skip(word.end) + 1] !== "=" && m[skip(word.end) + 1] !== ">";
     if (!chained && !ends(word.end)) return "unknown";
@@ -203,7 +215,7 @@ export function unloadedWrites(scan: ScanText): UnloadedWrite[] {
       const name = firstArgument(skip(word.end));
       if (name !== undefined) inWith.add(name);
     }
-    if (MAKERS.has(word.text)) {
+    if (isMaker(word)) {
       // `new GlideRecord(t).update()`: a write on a record nothing can have loaded.
       const until = madeUntil(word);
       const write = until === undefined ? undefined : memberAfter(inParentheses(word.start, until).end);

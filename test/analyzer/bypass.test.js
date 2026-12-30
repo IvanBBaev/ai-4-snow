@@ -9395,3 +9395,36 @@ for (const [name, script, expected] of SCAN_SCHEMA_BLOCKED) {
     assert.equal(protectedRun.decision, never ? "block" : "protected", "a protected profile refuses it");
   });
 }
+
+// FIX-224: in a script only the text scan judges, the helper called through an alias, a destructuring or a string key
+// makes a record of its table: a role table's write gets that table's rule beside the refusal of a table the scan
+// cannot resolve, a write on a record nothing loads CORR-UPDATE-UNLOADED, and a window the scan ties to a huge table's
+// queries keeps PERF-HUGE-TABLE away, as through `A4S.table(…)` where the helper may not be the wrapper's.
+const SCAN_HELPER_FORMS = [
+  ["an alias", "var kgfixApi = A4S;\n", (table) => `kgfixApi.table('${table}')`],
+  ["a destructuring", "var { table } = A4S;\n", (table) => `table('${table}')`],
+  ["a string key", "", (table) => `A4S['table']('${table}')`],
+];
+const judgeScan = (script, over) => judgeScript(RHINO_LINE + script, { flags: flags(over), context: { protected: false }, all: true });
+const scanRules = (verdict) => new Set(verdict.findings.map((f) => f.rule));
+for (const [form, before, make] of SCAN_HELPER_FORMS) {
+  test(`text scan: a role table's bulk delete through the helper by ${form} gets its table's rule and stays refused under --force --write (FIX-224)`, () => {
+    const verdict = judgeScan(`${before}${make("sys_user_has_role")}.deleteMultiple();`, { force: true, write: true, reason: "approved write" });
+    const rules = scanRules(verdict);
+    for (const rule of ["WRITE-SECURITY-TABLE", "WRITE-UNRESOLVED-TABLE"]) assert.ok(rules.has(rule), `${rule} not reported; got ${[...rules].join(", ")}`);
+    assert.equal(verdict.decision, "block");
+  });
+  test(`text scan: a record the helper by ${form} makes takes the window check and CORR-UPDATE-UNLOADED (FIX-224)`, () => {
+    const scan = `var g = ${make("syslog")};\ng.query();`;
+    const windowed = `var g = ${make("syslog")};\ng.addQuery('sys_created_on', '>=', gs.hoursAgoStart(1));\ng.query();`;
+    assert.ok(scanRules(judgeScan(before + scan, { force: true })).has("PERF-HUGE-TABLE"));
+    assert.ok(!scanRules(judgeScan(before + windowed, { force: true })).has("PERF-HUGE-TABLE"));
+    const unloaded = judgeScan(`${before}var g = ${make("incident")};\ng.setValue('short_description', 'x');\ng.update();`, {
+      force: true,
+      write: true,
+      reason: "x",
+    });
+    assert.ok(scanRules(unloaded).has("CORR-UPDATE-UNLOADED"));
+    assert.equal(unloaded.decision, "block");
+  });
+}

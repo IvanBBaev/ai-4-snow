@@ -44,6 +44,10 @@ export interface Member {
 
 export type ScanText = ReturnType<typeof scanText>;
 
+/** The text of a string, or of a template with no `${…}`; undefined for a template with one. */
+export const literalText = (literal: StringLiteral | TemplateParts): string | undefined =>
+  "value" in literal ? literal.value : literal.holes.length === 0 ? (literal.quasis[0] ?? "") : undefined;
+
 /** The structure of a masked script; `decode` reads a word's escapes. Linear in the script's length. */
 export function scanText({ text: m, strings, templates }: MaskedSource, decode: (word: string) => string) {
   const n = m.length;

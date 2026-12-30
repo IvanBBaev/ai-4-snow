@@ -10,6 +10,15 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## [Unreleased]
 
+### Security
+
+- In a script that does not parse, where the wrapper's helper may be any name, a record the helper makes through an
+  alias (`api.table(…)`), a destructuring (`var { table } = A4S`) or a key in brackets (`A4S['table'](…)`) is read as
+  one of its table: a write of it gets that table's rules (a role table's `WRITE-SECURITY-TABLE`) beside
+  `WRITE-UNRESOLVED-TABLE`, a write on it that nothing loads is `CORR-UPDATE-UNLOADED`, and a `sys_created_on` window
+  the scan ties to its queries keeps `PERF-HUGE-TABLE` away, as for `A4S.table(…)`. Before, such a write got only
+  `WRITE-UNRESOLVED-TABLE`, and a windowed scan of a huge table through it was refused (FIX-224).
+
 ## [0.1.0-rc.1] - 2026-12-26
 
 The first version published to npm, as a release candidate on the dist-tag `next` (OD-82).

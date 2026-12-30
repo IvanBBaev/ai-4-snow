@@ -6,7 +6,8 @@
 // says no, and the table is reported (fail closed).
 //
 //   - A record made in place (`new GlideRecord('syslog')`, also GlideRecordSecure, GlideAggregate
-//     and `A4S.table(…)`) as the value of a variable that nothing else writes. A window is an
+//     and `A4S.table(…)`; where the helper may be any name, also its call through an alias of `A4S`, a
+//     destructuring or a key in brackets that nothing else may give a value, FIX-224) as the value of a variable that nothing else writes. A window is an
 //     addQuery() or addEncodedQuery() on that variable in a statement of its own, below the record.
 //     Every query of the record, and every use that hands it on, stands below the window, inside the
 //     window's block and in the same function; no other condition may add an alternative to it.
@@ -31,7 +32,7 @@ import { stripGlobal } from "./api.js";
 import type { StringLiteral } from "./fallback.js";
 import { boundsRows, GLIDE_QUERY_READS, mayAddAlternative, namesWindow } from "./rules/perf.js";
 import { UNKNOWN_OPERAND } from "./rules/records.js";
-import { DECLARES, HEADS, OPERATORS, STARTS, type ScanText, type Word } from "./scan-text.js";
+import { DECLARES, HEADS, literalText, OPERATORS, STARTS, type ScanText, type Word } from "./scan-text.js";
 
 const WINDOW_FIELD = "sys_created_on";
 const RECORDS: ReadonlySet<string> = new Set(["GlideRecord", "GlideRecordSecure", "GlideAggregate"]);
@@ -148,7 +149,10 @@ interface Variable {
 }
 
 /** Tells for a literal that is a huge table's name whether each query on the table has a window; `raw`: no function is around the script. */
-export function windowedTables(scan: ScanText, options: { raw?: boolean; opaque: boolean }): (literal: StringLiteral) => boolean {
+export function windowedTables(
+  scan: ScanText,
+  options: { raw?: boolean; opaque: boolean; helper?: (name: string) => boolean },
+): (literal: StringLiteral) => boolean {
   const { text: m, words, wordFrom, wordTo, literalAt, lastChar, skip, closeOf, openOf, around, outer, switches, labels, wordBefore } = scan;
   const n = m.length;
 
@@ -353,6 +357,14 @@ export function windowedTables(scan: ScanText, options: { raw?: boolean; opaque:
     const names: string[] = [];
     let at = lastChar[paren]!;
     let first = paren;
+    // `A4S['table'](…)`: the helper by a key in brackets, where it may be any name (FIX-224).
+    const open = options.helper !== undefined && m[at] === "]" ? openOf.get(at) : undefined;
+    const key = open === undefined ? undefined : literalAt.get(skip(open + 1));
+    if (open !== undefined && key && literalText(key) === "table" && skip(key.end) === at) {
+      names.push("table");
+      at = lastChar[open]!;
+      if (!wordTo.has(at + 1)) return undefined;
+    }
     for (let word = wordTo.get(at + 1); word && names.length < 4; word = wordTo.get(at + 1)) {
       names.unshift(word.text);
       first = word.start;
@@ -495,12 +507,14 @@ export function windowedTables(scan: ScanText, options: { raw?: boolean; opaque:
     return variable.uses.every((use) => use === name || isDeclaration(use) || chainFrom(use.end, false) === "windowed");
   };
 
+  /** A call of the helper through an alias (`api.table`), a key or a destructuring (`table`), which fallback.ts tells (FIX-224). */
+  const helperForm = (name: string): boolean => options.helper?.(name) === true;
   /** The call that takes the name at `span` queries its table only with a window; undefined when it is no call that names a table. */
   const isCallWindowed = (span: Span): boolean | undefined => {
     const call = callOf(span);
     if (!call) return undefined;
     const end = closeOf.get(call.paren)! + 1;
-    if ((call.made && RECORDS.has(call.name)) || call.name === "A4S.table") {
+    if ((call.made && RECORDS.has(call.name)) || call.name === "A4S.table" || (helperForm(call.name) && !call.made)) {
       const name = assignedTo(call.start);
       return name !== undefined && isRecordWindowed(name, end);
     }

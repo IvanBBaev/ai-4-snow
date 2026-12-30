@@ -37,6 +37,15 @@ const WRITES_ANYTHING: ReadonlySet<string> = new Set(["Reflect", "eval", "Functi
 /** The members whose replacement changes what `table` gives: the helper, its method and the class it makes the record with. */
 const REPLACES_TABLE: ReadonlySet<string> = new Set([HELPER, "table", "GlideRecord"]);
 
+/**
+ * The members the wrapper defines on `A4S` (protocol.ts, `prelude`; a protected instance's lacks
+ * the write helpers): only these, read or called where they are named, hand nothing out (FIX-141).
+ */
+export const A4S_OWN_MEMBERS: ReadonlySet<string> = new Set(["version", "params", "mustInsert", "mustUpdate", "table", "count", "assertSchema"]);
+
+/** The unary operators that turn a value into a number, by a method of the value itself. */
+const TO_NUMBER: ReadonlySet<string> = new Set(["+", "-", "~"]);
+
 /** Which of them each variable holds, `A4S` or the global object's name, read once for each; null for none. */
 const held = new WeakMap<ScopeAnalysis, (binding: Binding) => string | null>();
 
@@ -189,7 +198,8 @@ const replacedItself = new WeakMap<ScopeAnalysis, boolean>();
  * written to a member of `A4S` other than those names, which no function can be, does not count,
  * and `A4S` given to a name the script does not declare does where the script calls code the
  * analyzer does not see: that name is a member of the global object, which such code may read,
- * whatever FIX-140's proof shows of the name's own read (FIX-141). Read once.
+ * whatever FIX-140's proof shows of the name's own read (FIX-141). So does a use that gives `A4S`
+ * to a method it inherits (FIX-244). Read once.
  */
 export function mayReplaceHelper(scopes: ScopeAnalysis): boolean {
   let may = replacedItself.get(scopes);
@@ -267,7 +277,34 @@ function findReplaced(scopes: ScopeAnalysis, itself = false): boolean {
   // For `A4S` itself (FIX-141): `A4S` given to a name the script does not declare is a member of the
   // global object, where code the analyzer does not see may read it; so it counts where the script
   // calls such code, whatever FIX-140's proof shows of the name's own read.
-  const heldGlobally = itself && scopes.bindings.some((binding) => binding.kind === "implicit" && heldBy(binding, scopes) === HELPER);
+  const globalNames = new Set(
+    itself ? scopes.bindings.filter((binding) => binding.kind === "implicit" && heldBy(binding, scopes) === HELPER).map((binding) => binding.name) : [],
+  );
+  const heldGlobally = globalNames.size > 0;
+  /** `A4S`, or a name the script gave it without declaring one, read as a member of the global object (`a = A4S; this.a`). */
+  const isHelperValue = (value: AnyNode): boolean => {
+    const node = unwrap(value);
+    if (isHelper(node, scopes)) return true;
+    if (node.type !== "MemberExpression" || !globalNames.has(staticPropertyName(node) ?? "")) return false;
+    const object = unwrap(node.object);
+    return object.type === "ThisExpression" || isNamed(object, objects);
+  };
+  /**
+   * For `A4S` itself (FIX-244): a use of `A4S`, the child `key` of `node`, that may run what the object
+   * prototype holds with `A4S` as its `this`: a member the wrapper does not define, read or called, a
+   * join, an operator that makes it a number, or a comparison or other operator between two values.
+   * Every such operator counts, also one that runs nothing (`A4S === null`), as on the text scan. A
+   * primitive written to such a member is not counted.
+   */
+  const runsInherited = (node: AnyNode, key: string, child: AnyNode, parent: AnyNode | undefined): boolean => {
+    if (!itself || !isHelperValue(child)) return false;
+    if (node.type === "BinaryExpression") return true;
+    if (node.type === "UnaryExpression") return TO_NUMBER.has(node.operator);
+    if (node.type !== "MemberExpression" || key !== "object") return false;
+    const name = staticPropertyName(node);
+    if (name === undefined || A4S_OWN_MEMBERS.has(name)) return false;
+    return !(parent?.type === "AssignmentExpression" && parent.operator === "=" && parent.left === node && isPrimitive(parent.right));
+  };
   /** A call, `new` or tag of code the analyzer does not see: rooted at `this`, at the global object, or at a global the catalogue does not know. */
   const callsUnseen = (node: AnyNode): boolean => {
     const called =
@@ -359,6 +396,7 @@ function findReplaced(scopes: ScopeAnalysis, itself = false): boolean {
     const isCopy = node.type === "CallExpression" && isCopyCallee(node.callee, node, scopes);
     for (const { key, node: child } of childrenOf(node)) {
       if (!isCopy && !staysInSight(node, key, parent, holds) && isKept(child)) return true;
+      if (runsInherited(node, key, child, parent)) return true;
       stack.push({ node: child, parent: node, inFunction });
     }
   }

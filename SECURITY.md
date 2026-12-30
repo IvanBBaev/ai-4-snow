@@ -1018,7 +1018,11 @@ place, which every object inherits from, with `--raw` the global object as a val
 bracket key, and text the scan may misread: a slash after a statement head's `)`, a `}`, `++` or
 `--`, a member named like a keyword, a word that is a keyword only in some places or a number that
 ends in a dot, which it may read otherwise than the engine, and an XML literal. Names and strings
-are read with their escapes decoded; a type test (`typeof`) hands nothing out. There every value
+are read with their escapes decoded; a type test (`typeof`) hands nothing out. In a script that
+parses, a use that may run what the object prototype holds with `A4S` as its `this` counts too
+(FIX-244): a read or call of a member the wrapper does not define, `A4S` joined to text, made a
+number or compared, whatever it is compared with (`A4S != null` too; `if (A4S)` does not count); a
+primitive written to such a member does not. On the text scan every value
 the script spells counts as such a first argument (each argument, list item, member value, value
 assigned, returned or chosen, and each tagged template), and past 4,096 of them every listed table
 does. Each is split between variables, literals and templates

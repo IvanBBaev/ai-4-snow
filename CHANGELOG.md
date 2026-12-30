@@ -37,6 +37,9 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
   (`PERF-HUGE-TABLE`). Past 64 tables the analyzer keeps no more, and an unwindowed read through it counts as one of a
   huge table. With knowledge, a field that none of the kept tables has is `KB-UNKNOWN-FIELD` there too, a block with
   `--write`. Before, such a scan and such a field passed with no flag (FIX-242).
+- In a script that parses, a use of `A4S` that may run what the object prototype holds with `A4S` as its
+  `this` (a member the wrapper does not define, a join with text, any comparison, a conversion to a
+  number) puts the helpers in doubt, as it did where the script does not parse (FIX-244).
 
 ## [0.1.0-rc.1] - 2026-12-26
 

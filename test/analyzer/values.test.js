@@ -65,8 +65,8 @@ test("union types: beside the helper's records in doubt or taken the unknown val
   assert.deepEqual(kept.sort(), [...records("taken", MAX_UNION - 1), "GR{``doubted:GlideRecord,syslog}"].sort());
   // Without such a record the unknown value takes its place, as before.
   assert.deepEqual(valueOfLast(`c ? A4S.table(${choice(MAX_UNION)}) : f()`), ["?"]);
-  // A choice of more records of any other form than a union holds is the unknown value, no record: a known
-  // gap of PERF and the correctness rules (FIX-242).
+  // A choice of more records of any other form than a union holds is the unknown value, no record; that value
+  // keeps the records for the rules that ask for them (FIX-242, record-crowd.test.js).
   const made = Array.from({ length: MAX_UNION + 1 }, (_, i) => `new GlideRecord('x_kg_t${i}')`);
   assert.deepEqual(valueOfLast(made.reduceRight((rest, record, i) => `c${i} ? ${record} : ${rest}`)), ["?"]);
   // A doubted record beside the same record marked only as one that may be another value is that record (review round 2).

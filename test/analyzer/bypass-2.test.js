@@ -2151,7 +2151,7 @@ for (const [name, before, call, tag] of KGFIX_HELPER_FORMS) {
       refusedAsDirect(`${before}var kgfixLogs = ${call(tables)};\n${KGFIX_SCAN}`, `var kgfixLogs = A4S.table(${tables});\n${KGFIX_SCAN}`);
     });
   }
-  for (const n of [15, 16]) {
+  for (const n of [15, 16, 17]) {
     test(`a full scan of syslog made by the last of ${n} calls or tags of the helper ${name} in a choice is refused as the direct form's`, () => {
       for (const make of [(table) => call(`'${table}'`), tag]) {
         const direct = kgfixChoiceOf(n, (table) => `A4S.table('${table}')`);
@@ -2212,8 +2212,8 @@ for (const calls of [5, 6]) {
   }
 }
 // A tag's records where the script may have replaced what a tag runs (FIX-108) are in doubt beside the
-// unknown value, as an alias's are: 16 of them fit. Past 16 the last one's table is not judged, as of any
-// choice of more than 16 records, and the query is judged as one on a table the analyzer cannot tell.
+// unknown value, as an alias's are: 16 of them fit. Past 16 the unknown value keeps the last one's table for
+// the rules of reads (FIX-242), and the query is judged on the tables of all of them.
 for (const [name, before, make] of [
   ["A4S.table", "", (table) => `A4S.table\`${table}\``],
   ["an alias of A4S", "var kgfixApi = A4S;\n", (table) => `kgfixApi.table\`${table}\``],
@@ -2222,7 +2222,7 @@ for (const [name, before, make] of [
     `var kgfixHooks = {};\nkgfixHooks[A4S.params.kgfix_name] = function () {};\n${before}var kgfixLogs = ${kgfixPick(
       Array.from({ length: n }, (_, i) => make(i === n - 1 ? last : `x_kg_t${i}`)),
     )};\n${KGFIX_SCAN}`;
-  for (const n of [15, 16]) {
+  for (const n of [15, 16, 17, 65]) {
     test(`a full scan of syslog by the last of ${n} tags on ${name} in a choice, where the script may have replaced what a tag runs, is refused`, () => {
       refusedAsDirect(scan(n));
     });

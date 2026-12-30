@@ -41,7 +41,7 @@ import { HEAVY_RULE, type PolicyFinding, type RuleDef } from "../policy/prerun.j
 import type { Binding, Definition } from "../scope.js";
 import type { Source } from "../source.js";
 import type { Confidence, Finding, Position } from "../types.js";
-import { aliasedGlobalName, globalName, type AbstractValue, type ImplicitAggregate } from "../values.js";
+import { aliasedGlobalName, globalName, isMany, type AbstractValue, type ImplicitAggregate } from "../values.js";
 import { describeLoop, type FinishContext, type LoopFrame, type WalkContext, type WalkRule } from "../walk.js";
 import {
   composeRules,
@@ -144,8 +144,17 @@ const NESTED_OR_WHERE =
   "Each orWhere counts as an alternative of every condition of its chain, so a lower bound in an earlier where does not cover it: " +
   "put the OR-ed pair in a nested GlideQuery inside where, e.g. where(new GlideQuery().where(…).orWhere(…)), which the analyzer reads as one condition.";
 
+/**
+ * The table of a read whose variable may hold more records or queries than the analyzer keeps
+ * (values.ts `MAX_CROWD`): it counts as a huge one, whose filter the analyzer cannot read (FIX-242).
+ * No table has this name.
+ */
+const ANY_TABLE = "\u0000any";
+const ANY_HUGE_TABLE: HugeTable = { table: ANY_TABLE, verified: false };
+
 /** The huge-table entry for `table`, if a query on it needs a time window. */
 export function hugeTable(table: string): HugeTable | undefined {
+  if (table === ANY_TABLE) return ANY_HUGE_TABLE;
   const name = table.trim();
   return HUGE_TABLES.find((e) => matchesTable(e.table, name));
 }
@@ -711,7 +720,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
   const judgeRead = (record: RecordUse, { query, uses, tables, pooled }: RecordRead, small: boolean, ctx: FinishContext): void => {
     const site: QuerySite = {
       what: `${record.binding.name}.${query.name}()`,
-      table: tables.length === 1 ? tables[0]! : record.table,
+      table: tables.length === 1 && tables[0] !== ANY_TABLE ? tables[0]! : record.table,
       filter: filterOf(record, tracker, ctx, uses),
       position: positionOf(query.member.property),
       aggregate: record.cls === "GlideAggregate",
@@ -758,6 +767,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
     const slice = site.encoded
       ? "sys_created_on>=javascript:gs.daysAgoStart(60)^sys_created_on<javascript:gs.daysAgoStart(30)"
       : "addQuery('sys_created_on', '>=', start) and addQuery('sys_created_on', '<', end)";
+    const any = table === ANY_TABLE;
     const doubt =
       (filter.unknown || filter.cut ? " The analyzer cannot read the whole filter." : "") +
       (filter.cut ? GROUPS_CUT : "") +
@@ -768,12 +778,14 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       rule: HEAVY_RULE,
       action: "block",
       message:
-        `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: ` +
+        (any
+          ? `${site.what} may read more tables than the analyzer keeps for one variable, so it counts as a read of a rotated or huge table, without a sys_created_on window: `
+          : `${site.what} reads ${table}, a rotated or huge table, without a sys_created_on window${keys ? ` or a filter on ${keys}` : ""}: `) +
         `it scans the whole table and can stall a node.${doubt}`,
       position: site.position,
       fix: `Add a time window${example}${keys ? `, or filter on ${keys}` : ""}. Take the window from the question, or ask the user for one: never narrow the question. ${olderRows(slice)}${site.orWhere ? ` ${NESTED_OR_WHERE}` : ""}${filter.cut ? ` ${SPLIT_GROUPS}` : ""} ${FULL_SCAN_CONSENT}`,
       unlock: "--allow-heavy",
-      ...(filter.unknown || filter.cut || site.excluded ? { confidence: "medium" as const } : {}),
+      ...(any || filter.unknown || filter.cut || site.excluded ? { confidence: "medium" as const } : {}),
     });
     return true;
   };
@@ -885,13 +897,14 @@ function oneWriteTables(definition: Definition, args: TableArgs, ctx: FinishCont
   const value = unwrap(definition.value);
   const records = ctx.valueOf(value).filter((v) => v.kind === "GR");
   for (const v of records) if (v.table !== null) tables.add(v.table);
+  if (records.some(isMany)) tables.add(ANY_TABLE);
   if (value.type !== "NewExpression" && value.type !== "CallExpression") return [...tables];
   // The helper's table is its own argument, wherever the call puts it (`A4S.table.call(A4S, t)`), or one
   // `.bind` may have given where the analyzer cannot read what it bound (FIX-142). It is read for every
   // run of the helper, not only beside a record with no table: past what a union holds, the run's
   // records may be fewer than the tables it names (FIX-197).
   const run = ctx.values.helperRun(value);
-  if ((run !== undefined && (run.helpers & TABLE_HELPER) !== 0) || records.some((v) => v.table === null))
+  if ((run !== undefined && (run.helpers & TABLE_HELPER) !== 0) || records.some((v) => v.table === null && !isMany(v)))
     for (const arg of run ? [run.args[0], ...(run.unbound ?? [])] : [value.arguments[0]]) for (const table of args.tables(arg, ctx)) tables.add(table);
   return [...tables];
 }
@@ -1284,7 +1297,11 @@ function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: F
   follow(receiver, [{ name: method, call: node }]);
   if (cut) {
     const tables = new Set(reached);
-    for (const v of ctx.valueOf(receiver)) if (v.kind === "GQ" && v.table !== null && isHuge(v.table)) tables.add(v.table);
+    for (const v of ctx.valueOf(receiver)) {
+      if (v.kind !== "GQ") continue;
+      if (v.table !== null && isHuge(v.table)) tables.add(v.table);
+      if (isMany(v)) tables.add(ANY_TABLE);
+    }
     for (const table of tables) {
       const filter: Filter = { groups: [[]], unknown: true, fragments: [], limit: undefined, limited: false, bounded: false, single: false, ordered: false };
       sites.push({ what: `GlideQuery ${method}()`, table, filter, position: positionOf(member.property), aggregate: false });

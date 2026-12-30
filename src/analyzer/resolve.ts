@@ -43,10 +43,16 @@ export interface ResolverOptions<T> {
   turn(next: T, held: T): T;
   /** The value of a variable that is not known; a union too large to hold is it too. */
   unknown: T;
+  /**
+   * True for a union that was too large to hold, where the unknown value may keep what the union let
+   * go (values.ts); by default a value that is the `unknown` one. With it, a variable of a cycle past
+   * the bound is still read again, for what its next values let go.
+   */
+  collapsed?(value: T): boolean;
   /** What a variable of a cycle holds before any of its definitions is read; `unknown` by default. */
   start?: T;
-  /** `value` with the unknown one: what a variable of a cycle keeps when its next value is too large, or the passes are cut before it is known. */
-  withUnknown(value: T): T;
+  /** `value` with the unknown one: what a variable of a cycle keeps when its next value is too large, or the passes are cut before it is known; `next` is that next value. */
+  withUnknown(value: T, next?: T): T;
   /** The work done so far. */
   work(): number;
 }
@@ -73,6 +79,7 @@ interface Write<T> {
 
 export function createResolver<T>(options: ResolverOptions<T>): (binding: Binding) => T {
   const { read, union, same, unknown } = options;
+  const collapsed = options.collapsed ?? ((value: T): boolean => same(value, unknown));
   const values = new Map<Binding, T>();
   /** While a definition is read for the first time: the variables it names that have no value yet. */
   let asked: Set<Binding> | undefined;
@@ -119,7 +126,7 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
       for (;;) {
         const changed: Binding[] = [];
         for (const binding of due) {
-          if (full.has(binding)) continue;
+          if (full.has(binding) && !options.collapsed) continue;
           const writes = writesOf.get(binding)!;
           unions += writes.length;
           const before = current.get(binding)!;
@@ -127,9 +134,10 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
           const held = limit === undefined ? [] : [before];
           let next = options.turn(union([...held, ...writes.map((write) => write.value)]), before);
           if (same(next, before)) continue;
-          if (same(next, unknown)) {
+          if (full.has(binding) || (collapsed(next) && !collapsed(before))) {
             full.add(binding);
-            next = options.withUnknown(before);
+            next = options.withUnknown(before, next);
+            if (same(next, before)) continue;
           }
           current.set(binding, next);
           changed.push(binding);

@@ -7155,6 +7155,11 @@ export function fallbackFindings(
           unspelledMembers.push(key);
           bracketsOf.set(key, [at, close]);
         }
+        // A method by a name joined in brackets has the tier it has written out, called or taken (FIX-275).
+        for (const name of read ? new Set(names ?? []) : []) {
+          if (paren === undefined) jobNamed(key, name);
+          else methodCall(key, name, receiver, paren, at);
+        }
         // FIX-273 review round 2: a key method by a name joined in brackets, whose call's arguments the scan does not read.
         const keyName = names?.find((name) => SCAN_KEY_METHODS.has(name));
         if (keyName !== undefined) keyMethodsUnread.push({ offset: key, how: `the ${keyName} it names in brackets` });

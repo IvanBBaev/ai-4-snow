@@ -7635,6 +7635,35 @@ test("FIX-154 review round 1: an ordinary job run keeps its tier on the text sca
   }
 });
 
+test("FIX-275: on the text scan a method called or taken by a key joined from literals has the tier it has written out", () => {
+  const consent = { write: true, force: true, reason: "r" };
+  const verdict = (script, allow = []) => {
+    const { decision, findings } = judgeTagged(script, { ...consent, allow });
+    return { decision, rules: [...new Set(findings.map((f) => f.rule))].sort() };
+  };
+  const run = (body) => `${RHINO_LINE}function run(j) { ${body} }\nrun(1);`;
+  for (const [joined, direct] of [
+    ["gs['execute' + 'Now'](j);", "gs.executeNow(j);"],
+    ["gs?.['execute' + 'Now']?.(j);", "gs?.executeNow?.(j);"],
+    ["var k = 'execute' + 'Now'; gs[k](j);", "gs.executeNow(j);"],
+    ["gs['execute' + 'Now'].call(gs, j);", "gs.executeNow.call(gs, j);"],
+    ["var f = gs['execute' + 'Now']; f(j);", "var f = gs.executeNow; f(j);"],
+    ["[j].forEach(gs['execute' + 'Now']);", "[j].forEach(gs.executeNow);"],
+  ]) {
+    for (const script of [joined, direct]) {
+      const refused = verdict(run(script));
+      assert.equal(refused.decision, "block", script);
+      assert.ok(refused.rules.includes("EXEC-ASYNC-JOB"), script);
+    }
+    const allow = ["EXEC-ASYNC-JOB"];
+    assert.equal(verdict(run(joined), allow).decision, "warn", joined);
+    assert.deepEqual(verdict(run(joined), allow), verdict(run(direct), allow), joined);
+  }
+  // A key that is only assigned runs nothing, and a joined name of an ordinary method gets no tier.
+  for (const script of ["gs['execute' + 'Now'] = 1;", "var o = {}; o['to' + 'String']();"])
+    assert.ok(!verdict(run(script)).rules.includes("EXEC-ASYNC-JOB"), script);
+});
+
 // A read of this[k] already switches the relaxation off for the whole script, so each escape of a
 // function is also tried with a fixed name (`this.eval`), which only the escape analysis keeps blocked.
 BLOCKED.push(

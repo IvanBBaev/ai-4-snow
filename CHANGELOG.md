@@ -35,7 +35,8 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 - A variable that may hold more than 16 records, as one choice of 17 calls that each make one, keeps their tables for the
   rules of reads: a full scan of a rotated or huge table through it is refused as the direct one is
   (`PERF-HUGE-TABLE`). Past 64 tables the analyzer keeps no more, and an unwindowed read through it counts as one of a
-  huge table. Before, such a scan passed with no flag (FIX-242).
+  huge table. With knowledge, a field that none of the kept tables has is `KB-UNKNOWN-FIELD` there too, a block with
+  `--write`. Before, such a scan and such a field passed with no flag (FIX-242).
 
 ## [0.1.0-rc.1] - 2026-12-26
 

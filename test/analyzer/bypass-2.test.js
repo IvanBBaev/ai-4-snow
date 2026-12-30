@@ -2469,6 +2469,42 @@ const judgeNegated = (script, { over = {}, stale, context = { protected: false }
     over,
   );
 
+// FIX-242: a choice of more records than a variable keeps is judged by the tables it keeps: the record
+// that stands for the rest says nothing against them. The tables are fictional, each with a field of its own.
+test("the knowledge judges the tables of a choice of any length", () => {
+  const names = Array.from({ length: 80 }, (_, i) => `x_kg_many_${i}`);
+  const { tables, fields } = KB_MINI.datasets;
+  const datasets = {
+    ...KB_MINI.datasets,
+    tables: [...tables, ...names.map((name) => [`t_${name}`, name, name, "", "global", "0"])],
+    fields: [...fields, ...names.map((name) => [name, "x_kg_note", "Note", "string", "", "40", "0", "0", "1", "0", "global"])],
+  };
+  const home = tempDir("ai4snow-many-tables-");
+  const meta = writeKnowledge("mini", "mini.service-now.com", plausible({ ...KB_MINI, datasets }), 1, home);
+  const knowledge = { schema: openSchema("mini", home), build: meta.buildId };
+  closeBeforeCleanup(() => knowledge.schema.close());
+  const unknownFields = (count, make, field, write) => {
+    const choice = names.slice(1, count).map((name, i) => `which == ${i} ? ${make(name)} : `);
+    const script = `var which = A4S.params.which;\nvar g = ${choice.join("")}${make(names[0])};\ng.addQuery('${field}', '1');\ng.setLimit(1);\ng.query();\nif (g.next()) { A4S.out(g.getUniqueValue()); }`;
+    return judgeScript(script, {
+      flags: flags(write ? { write: true, reason: "approved write" } : {}),
+      context: { protected: false },
+      all: true,
+      knowledge,
+    }).findings.filter((f) => f.rule === "KB-UNKNOWN-FIELD");
+  };
+  for (const make of [(name) => `new GlideRecord('${name}')`, (name) => `A4S.table('${name}')`]) {
+    for (const count of [16, 17, 64, 65, 80]) {
+      const at = `${count} of ${make("x")}`;
+      const refused = unknownFields(count, make, "u_no_such_field", true);
+      assert.ok(refused.length > 0 && refused.every((f) => f.action === "block"), at);
+      const warned = unknownFields(count, make, "u_no_such_field", false);
+      assert.ok(warned.length > 0 && warned.every((f) => f.action === "warn"), at);
+      assert.deepEqual(unknownFields(count, make, "x_kg_note", true), [], at);
+    }
+  }
+});
+
 // FIX-089: the KB rules judge the record an aliased A4S.table makes, as that of A4S.table.
 for (const [name, before, api] of A4S_FORMS) {
   test(`the knowledge judges a record of A4S.table: ${name}`, () => {

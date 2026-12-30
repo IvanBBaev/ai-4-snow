@@ -106,6 +106,23 @@ test("variables that hold each other's records settle, with every record kept", 
   refusedAsHuge(`var g, h;\n${writes.join("\n")}\nh = g;\ng = h;\n${READ}`);
 });
 
+// Each variable of a ring may hold the record of every one after it.
+const ring = (n, last, make = (t) => `new GlideRecord('${t}')`, step = "") => {
+  const tables = tablesOf(n, last);
+  return (
+    tables.map((t, i) => `var g${i} = ${make(t)};`).join("\n") +
+    "\n" +
+    tables.map((_, i) => `if (A4S.params.k == ${i}) g${i} = g${(i + 1) % n}${step};`).join("\n") +
+    "\nvar g = g0;\n"
+  );
+};
+
+test("a ring of variables keeps the records it gains, and past its turns that there are more", () => {
+  for (const n of [17, 24, 40, 90]) refusedAsHuge(ring(n, "syslog") + READ);
+  notHuge(ring(20, "x_kg_last") + READ);
+  notHuge(ring(90, "x_kg_last") + WINDOW + READ);
+});
+
 test("keeping the records is linear in the script", () => {
   const ordinary = (n) => tablesOf(n, "x_kg_last");
   const written = ordinary(80)
@@ -120,6 +137,8 @@ test("keeping the records is linear in the script", () => {
       (n) =>
         `var q0;\n${written.replaceAll("g0 = new GlideRecord", "q0 = new GlideQuery")}\n${Array.from({ length: n }, (_, i) => `var q${i + 1} = q${i}.where('f${i}', 1);`).join("\n")}\nq0 = q${n};\nq0.select();`,
     ],
+    ["a ring of records", (n) => ring(n, "x_kg_last") + READ],
+    ["a ring of queries", (n) => ring(n, "x_kg_last", (t) => `new GlideQuery('${t}')`, ".where('active', true)") + "g.select();"],
   ];
   for (const [what, make] of shapes) assertLinear((text) => judge(text), make, [100, 800], 8, what);
 });

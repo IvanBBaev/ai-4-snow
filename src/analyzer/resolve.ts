@@ -25,6 +25,13 @@ import type { Binding } from "./scope.js";
  */
 export const MAX_CYCLE_WORK = 256;
 
+/**
+ * How often a variable of a cycle whose union was too large to hold gains what its next values let
+ * go; past it, it keeps only that there is more. So a cycle's cost does not grow with what such a
+ * value may keep (FIX-242).
+ */
+export const MAX_FULL_TURNS = 8;
+
 export interface ResolverOptions<T> {
   /** The expressions that write the variable, in source order; undefined for a write whose value is not known. */
   definitions(binding: Binding): ReadonlyArray<AnyNode | undefined>;
@@ -51,8 +58,11 @@ export interface ResolverOptions<T> {
   collapsed?(value: T): boolean;
   /** What a variable of a cycle holds before any of its definitions is read; `unknown` by default. */
   start?: T;
-  /** `value` with the unknown one: what a variable of a cycle keeps when its next value is too large, or the passes are cut before it is known; `next` is that next value. */
-  withUnknown(value: T, next?: T): T;
+  /**
+   * `value` with the unknown one: what a variable of a cycle keeps when its next value is too large, or the passes are cut before it is known.
+   * `next` is that next value; with `closed`, only that it holds more than `value` is kept of it.
+   */
+  withUnknown(value: T, next?: T, closed?: boolean): T;
   /** The work done so far. */
   work(): number;
 }
@@ -119,7 +129,8 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
           }
         }
       }
-      const full = new Set<Binding>();
+      /** The variables past the bound, and how often each was read since. */
+      const full = new Map<Binding, number>();
       let unions = 0;
       let limit: number | undefined;
       let due: Iterable<Binding> = members;
@@ -135,8 +146,9 @@ export function createResolver<T>(options: ResolverOptions<T>): (binding: Bindin
           let next = options.turn(union([...held, ...writes.map((write) => write.value)]), before);
           if (same(next, before)) continue;
           if (full.has(binding) || (collapsed(next) && !collapsed(before))) {
-            full.add(binding);
-            next = options.withUnknown(before, next);
+            const turns = full.get(binding) ?? 0;
+            full.set(binding, turns + 1);
+            next = options.withUnknown(before, next, turns >= MAX_FULL_TURNS);
             if (same(next, before)) continue;
           }
           current.set(binding, next);

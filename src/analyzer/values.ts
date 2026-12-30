@@ -275,7 +275,7 @@ const manyOf = (value: AbstractValue): AbstractValue =>
 /**
  * `values` with the records and queries among `dropped`, and those an unknown value among them keeps,
  * on its unknown value (FIX-242). It is still one that may be anything to every rule that trusts a
- * type; the rules that only add findings on a record or a query read them ({@link orAnything}). It keeps
+ * type; the rules that judge a record they do not rely on read them ({@link orAnything}). It keeps
  * {@link MAX_CROWD} of them, and no query of more steps than that, so a value costs the same however long
  * the script's choice or its queries are.
  */
@@ -332,6 +332,12 @@ export function union(...sets: ValueSet[]): ValueSet {
     return crowded(kept, [...crowds, ...values.filter((value) => !held.has(value))]);
   }
   return crowds.length > 0 ? crowded([...seen.values()], crowds) : [...seen.values()];
+}
+
+/** The values that stand for the records and queries of `next` that `held` does not have. */
+function unseen(next: ValueSet, held: ValueSet): AbstractValue[] {
+  const known = new Set([...held, ...held.flatMap(crowdOf)].map(describeValue));
+  return [...next, ...next.flatMap(crowdOf)].filter((v) => (v.kind === "GR" || v.kind === "GQ") && !known.has(describeValue(v))).map(manyOf);
 }
 
 /** The rendering of a set's values, those its unknown value keeps apart from the others. */
@@ -503,13 +509,14 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
     collapsed: (values) => values.length === 1 && values[0]!.kind === "Unknown" && !isDoubt(values[0]!),
     // It still fits a union: one more value would make every alias of the variable unknown. A taken
     // helper's record goes first, as in a union (FIX-142).
-    withUnknown: (set, next = []) => {
+    withUnknown: (set, next = [], closed = false) => {
       const known = set.filter((value) => value.kind !== "Unknown");
       const kept = known.length < MAX_UNION ? [...known, UNKNOWN] : (shed([...known, UNKNOWN], MAX_UNION) ?? [...known.slice(0, MAX_UNION - 1), UNKNOWN]);
       const held = new Set(kept.map(describeValue));
+      const added = closed ? unseen(next, set) : next;
       return crowded(
         kept,
-        [...set, ...next].filter((value) => value.kind === "Unknown" || !held.has(describeValue(value))),
+        [...set, ...added].filter((value) => value.kind === "Unknown" || !held.has(describeValue(value))),
       );
     },
     work: () => work,

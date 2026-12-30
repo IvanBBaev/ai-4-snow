@@ -277,15 +277,27 @@ function findReplaced(scopes: ScopeAnalysis, itself = false): boolean {
   // For `A4S` itself (FIX-141): `A4S` given to a name the script does not declare is a member of the
   // global object, where code the analyzer does not see may read it; so it counts where the script
   // calls such code, whatever FIX-140's proof shows of the name's own read.
-  const heldGlobally = itself && scopes.bindings.some((binding) => binding.kind === "implicit" && heldBy(binding, scopes) === HELPER);
+  const globalNames = new Set(
+    itself ? scopes.bindings.filter((binding) => binding.kind === "implicit" && heldBy(binding, scopes) === HELPER).map((binding) => binding.name) : [],
+  );
+  const heldGlobally = globalNames.size > 0;
+  /** `A4S`, or a name the script gave it without declaring one, read as a member of the global object (`a = A4S; this.a`). */
+  const isHelperValue = (value: AnyNode): boolean => {
+    const node = unwrap(value);
+    if (isHelper(node, scopes)) return true;
+    if (node.type !== "MemberExpression" || !globalNames.has(staticPropertyName(node) ?? "")) return false;
+    const object = unwrap(node.object);
+    return object.type === "ThisExpression" || isNamed(object, objects);
+  };
   /**
-   * For `A4S` itself (FIX-244): a use of `A4S`, the child `key` of `node`, that runs what the object
+   * For `A4S` itself (FIX-244): a use of `A4S`, the child `key` of `node`, that may run what the object
    * prototype holds with `A4S` as its `this`: a member the wrapper does not define, read or called, a
-   * join, a comparison or other operator between two values, or one that makes it a number. A primitive
-   * written to such a member reads nothing.
+   * join, an operator that makes it a number, or a comparison or other operator between two values.
+   * Every such operator counts, also one that runs nothing (`A4S === null`), as on the text scan. A
+   * primitive written to such a member is not counted.
    */
   const runsInherited = (node: AnyNode, key: string, child: AnyNode, parent: AnyNode | undefined): boolean => {
-    if (!itself || !isHelper(child, scopes)) return false;
+    if (!itself || !isHelperValue(child)) return false;
     if (node.type === "BinaryExpression") return true;
     if (node.type === "UnaryExpression") return TO_NUMBER.has(node.operator);
     if (node.type !== "MemberExpression" || key !== "object") return false;

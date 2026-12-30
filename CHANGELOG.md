@@ -29,8 +29,8 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
   filter, a window, a name or a value broken by one may read otherwise than it shows. Write the break as `\n`, or join
   the string's lines. Where the script does not parse, every backslash before a line break counts, in a comment or a
   template too. Before, only a script around a `javascript:` value was refused for one (FIX-262).
-- In a script that parses, a use of `A4S` that runs what the object prototype holds with `A4S` as its
-  `this` (a member the wrapper does not define, a join with text, a comparison, a conversion to a
+- In a script that parses, a use of `A4S` that may run what the object prototype holds with `A4S` as its
+  `this` (a member the wrapper does not define, a join with text, any comparison, a conversion to a
   number) puts the helpers in doubt, as it did where the script does not parse (FIX-244).
 
 ## [0.1.0-rc.1] - 2026-12-26

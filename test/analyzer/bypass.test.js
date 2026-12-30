@@ -9469,6 +9469,31 @@ test("FIX-244: a member the wrapper does not define, a join with text and a comp
   }
 });
 
+const judgeUndeclared = (use) =>
+  judgeScript(`a = A4S;\n${use}\n${HELPER_WRITE}`, {
+    flags: flags({ write: true, force: true, reason: "approved write", allow: ["EXEC-UNMODELED"] }),
+    context: { protected: false },
+    all: true,
+  });
+test("FIX-244: a name the script gives A4S without declaring it counts where it is read off the global object", () => {
+  for (const use of [
+    "a + '';",
+    "var s = '' + this.a;",
+    "this.a.foo;",
+    "var n = +this.a;",
+    "var s = '' + global.a;",
+    "global.a.foo;",
+    "var s = '' + this['a'];",
+  ]) {
+    const { decision, findings } = judgeUndeclared(use);
+    assert.equal(decision, "block", use);
+    assert.ok(
+      findings.some((f) => f.rule === "WRITE-UNRESOLVED-TABLE" && f.action === "block"),
+      use,
+    );
+  }
+});
+
 test("FIX-244: a member the wrapper defines, read or called where it is named, and a type test keep the helpers, on both paths", () => {
   for (const use of [
     "",
@@ -9482,6 +9507,8 @@ test("FIX-244: a member the wrapper defines, read or called where it is named, a
   ]) {
     for (const prefix of ["", RHINO_LINE]) assert.equal(judgeHelperUse(prefix, use).decision, "warn", `${prefix}${use}`);
   }
+  // Read off another object, the name is that object's own.
+  assert.equal(judgeUndeclared("var o = { a: 1 }; var s = '' + o.a;").decision, "warn");
   // A primitive written to a member of its own reads nothing: only the text scan, which cannot tell, counts it.
   assert.equal(judgeHelperUse("", "A4S.foo = 1;").decision, "warn");
 });

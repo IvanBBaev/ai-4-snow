@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { analyzeScopes } from "../../build/analyzer/scope.js";
 import { createValues, describeValue, MAX_CROWD, MAX_UNION, orAnything } from "../../build/analyzer/values.js";
+import { createResolver } from "../../build/analyzer/resolve.js";
 import { judgeScript } from "../../build/analyzer/verdict.js";
 import { assertLinear } from "../support/timing.mjs";
 
@@ -141,4 +142,29 @@ test("keeping the records is linear in the script", () => {
     ["a ring of queries", (n) => ring(n, "x_kg_last", (t) => `new GlideQuery('${t}')`, ".where('active', true)") + "g.select();"],
   ];
   for (const [what, make] of shapes) assertLinear((text) => judge(text), make, [100, 800], 8, what);
+});
+
+// The bound itself, on sets of numbers in place of records: a cost that only grows linearly does not show it.
+test("a variable of a ring gains what a union let go in a bounded number of turns", () => {
+  const readsEach = (n) => {
+    let reads = 0;
+    const ring = Array.from({ length: n }, (_, i) => ({ i }));
+    const valueOf = createResolver({
+      definitions: (binding) => [{ own: binding.i }, { of: ring[(binding.i + 1) % n] }],
+      read: (expr) => (reads++, expr.of ? valueOf(expr.of) : new Set([expr.own])),
+      union: (values) => new Set(values.flatMap((value) => [...value])),
+      same: (a, b) => a.size === b.size && [...a].every((item) => b.has(item)),
+      turn: (next) => next,
+      unknown: new Set(["?"]),
+      collapsed: (value) => value.size > 4,
+      start: new Set(),
+      withUnknown: (value, next, closed) => new Set([...value, ...(next && !closed ? next : []), "?"]),
+      work: () => reads,
+    });
+    const held = valueOf(ring[0]);
+    assert.ok(held.has("?") && held.size < 40, `a ring of ${n}: ${held.size} values held`);
+    return reads / n;
+  };
+  const short = readsEach(100);
+  assert.ok(readsEach(400) <= short * 1.1, "the turns do not grow with the ring");
 });

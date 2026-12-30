@@ -26,3 +26,7 @@ var d = new GlideRecord('incident');
 var add = d.addQuery;
 add.call(d, 'state', '!=', '7');
 d.deleteMultiple();
+var e = new GlideRecord('incident');
+// expect: KB-UNREAD-CONDITION@+1
+e.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);
+e.deleteMultiple();

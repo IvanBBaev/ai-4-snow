@@ -1162,6 +1162,7 @@ test("the certain KB findings over the fixtures are pinned", () => {
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:18",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:22",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:26",
+    "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:31",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:6",
     "KB-UNREAD-CONDITION kb-mini/KB-UNREAD-CONDITION/pos-unread.js:8",
   ]);
@@ -1250,6 +1251,9 @@ test("FIX-120: a write of other rows selected by values read from the query's ro
 
 test("FIX-120: a condition the analyzer reads keeps its verdict on a bulk write", () => {
   const id = "681ccaf9c0a8016400b98a06818d57c7";
+  const VALUE = "gr.addEncodedQuery('active=true');\ngr.addQuery('assigned_to', A4S.params.user);";
+  const JOINED = "gr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);";
+  const joined = [];
   for (const script of [
     incident("gr.addQuery('state', A4S.params.state);"),
     incident("gr.addQuery('state', 'IN', ['6', '7']);"),
@@ -1266,28 +1270,24 @@ test("FIX-120: a condition the analyzer reads keeps its verdict on a bulk write"
     incident("gr.addEncodedQuery(['active=true', 'state!=7'].join('^'));"),
     incident("var parts = ['active=true', 'state!=7'];\ngr.addEncodedQuery(parts.join('^'));"),
     incident("var skip = ['6', '7'];\ngs.info(JSON.stringify(skip));\ngr.addQuery('state', 'NOT IN', skip);"),
-    incident("gs.info('Rows with state != 7 stay.');\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
+    incident(`gs.info('Rows with state != 7 stay.');\n${VALUE}`),
     incident("gr.addQuery('sys_class_name', '!=', 'incident');\ngr.addQuery('sys_created_on', '!=', '2024-02-29 10:00:00');"),
     // The text goes into a query that is only read, and into a log.
-    `var q = 'active=true^state!=7';\ngs.info('query: ' + q);\nvar r = new GlideRecord('incident');\nr.addEncodedQuery(q);\nr.setLimit(5);\nr.query();\n${incident("gr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);")}`,
+    `var q = 'active=true^state!=7';\ngs.info('query: ' + q);\nvar r = new GlideRecord('incident');\nr.addEncodedQuery(q);\nr.setLimit(5);\nr.query();\n${incident(VALUE)}`,
     // Review round 3: text that negates a condition and never gets into the write's query.
-    incident("gs.info(A4S.count('incident', 'state!=7'));\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
-    incident("if (!A4S.params.user) throw new Error('user != set');\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
-    incident("gs.info(gs.getMessage('DOES NOT exist'));\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
-    incident("A4S.emit({ note: 'Rows were NOT IN scope' });\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
-    incident("var q = 'state!=7';\ngs.info(JSON.stringify({ q: q }));\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
-    incident("gs.eventQueue('x_kg.kgfix', gr, 'state != 7', '');\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
-    incident("function log(m) {\n  gs.info('kgfix: ' + m);\n}\nlog('state != 7 stays');\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);"),
+    incident(`gs.info(A4S.count('incident', 'state!=7'));\n${VALUE}`),
+    incident(`if (!A4S.params.user) throw new Error('user != set');\n${VALUE}`),
+    incident(`gs.info(gs.getMessage('DOES NOT exist'));\n${VALUE}`),
+    incident(`A4S.emit({ note: 'Rows were NOT IN scope' });\n${VALUE}`),
+    incident(`var q = 'state!=7';\ngs.info(JSON.stringify({ q: q }));\n${VALUE}`),
+    incident(`gs.eventQueue('x_kg.kgfix', gr, 'state != 7', '');\n${VALUE}`),
+    incident(`function log(m) {\n  gs.info('kgfix: ' + m);\n}\nlog('state != 7 stays');\n${VALUE}`),
+    incident(`var lines = [];\nlines.push('state != 7: ' + A4S.params.user);\ngs.info(lines.join(', '));\n${VALUE}`),
     incident(
-      "var lines = [];\nlines.push('state != 7: ' + A4S.params.user);\ngs.info(lines.join(', '));\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);",
+      `function count(q) {\n  var a = new GlideAggregate('incident');\n  a.addEncodedQuery(q);\n  a.addAggregate('COUNT');\n  a.query();\n  return a.next() ? a.getAggregate('COUNT') : 0;\n}\ngs.info(count('active=true^state!=7'));\n${VALUE}`,
     ),
-    incident(
-      "function count(q) {\n  var a = new GlideAggregate('incident');\n  a.addEncodedQuery(q);\n  a.addAggregate('COUNT');\n  a.query();\n  return a.next() ? a.getAggregate('COUNT') : 0;\n}\ngs.info(count('active=true^state!=7'));\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);",
-    ),
-    incident(
-      "['state!=7', 'priority=1'].forEach(function (q) {\n  gs.info(A4S.count('incident', q));\n});\ngr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);",
-    ),
-    "var q = 'state!=7^assigned_to=' + A4S.params.user;\ngs.info(A4S.count('incident', q));\nvar gr = new GlideRecord('incident');\ngr.addEncodedQuery(q);\ngr.deleteMultiple();",
+    incident(`['state!=7', 'priority=1'].forEach(function (q) {\n  gs.info(A4S.count('incident', q));\n});\n${VALUE}`),
+    "var q = 'state!=7';\ngs.info(A4S.count('incident', q));\nvar gr = new GlideRecord('incident');\ngr.addEncodedQuery(q);\ngr.addQuery('assigned_to', A4S.params.user);\ngr.deleteMultiple();",
     // The script only reads the parameters' list, its elements too.
     `${incident("gr.addQuery('assigned_to', '!=', A4S.params.user);\ngr.setLimit(5);\ngr.query();", "while (gr.next()) gs.info(gr.getValue('number'));")}\nvar ids = A4S.params.ids || [];\nfor (var i = 0; i < ids.length; i++) {\n  var id = ids[i];\n  gs.info(id);\n}\nvar d = new GlideRecord('problem');\nd.addQuery('sys_id', 'IN', ids.slice(0, 10).join(','));\nd.deleteMultiple();`,
     // One of two names the analyzer reads, neither of which writes or adds a condition.
@@ -1295,8 +1295,24 @@ test("FIX-120: a condition the analyzer reads keeps its verdict on a bulk write"
     // Rows of the negated query are read, and the write's rows are selected by others'.
     `${incident("gr.addQuery('assigned_to', '!=', A4S.params.user);\ngr.setLimit(5);\ngr.query();", "while (gr.next()) gs.info(gr.getValue('number'));")}\nvar d = new GlideRecord('problem');\nd.addQuery('active', false);\nd.deleteMultiple();`,
   ]) {
+    if (script.includes(VALUE)) joined.push(script.replace(VALUE, JOINED));
     const verdict = judgeApproved((flags) => judge(script, writing(flags)), { allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNFILTERED-BULK", "SIDE-EVENT"] });
     assert.deepEqual([kbFindings(verdict.findings).map((f) => f.message), verdict.decision === "block"], [[], false], script);
+  }
+  // FIX-253: the value joined to the encoded query instead may hold a condition of its own. That is the only finding, and
+  // it names no text of the script: none of those texts gets into the write's query.
+  joined.push(
+    "var q = 'state!=7^assigned_to=' + A4S.params.user;\ngs.info(A4S.count('incident', q));\nvar gr = new GlideRecord('incident');\ngr.addEncodedQuery(q);\ngr.deleteMultiple();",
+  );
+  assert.equal(joined.length, 13);
+  for (const script of joined) {
+    const found = kbFindings(judge(script, writing({ allow: ["EXEC-DYNAMIC-MEMBER", "WRITE-UNFILTERED-BULK", "SIDE-EVENT"] })).findings);
+    assert.deepEqual(
+      found.map((f) => [f.rule, f.action]),
+      [["KB-UNREAD-CONDITION", "block"]],
+      script,
+    );
+    assert.doesNotMatch(found[0].message, /text on line/, script);
   }
 });
 
@@ -2312,8 +2328,8 @@ test("FIX-155: what stands for the conditions before a step of a query, or copie
   for (const script of [
     // cmdb_rel_ci has no `active` field: a stand-in on it would be reported as one.
     "var src = new GlideRecord('cmdb_rel_ci');\nsrc.addQuery('parent', A4S.params.id);\nvar gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery(src.getEncodedQuery());\ngr.deleteMultiple();",
-    "var q = 'parent=' + A4S.params.id;\nq += '^type=' + A4S.params.type;\nvar gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery(q);\ngr.deleteMultiple();",
-    "var gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery('^child=' + A4S.params.id);\ngr.deleteMultiple();",
+    "var q = 'parent=681ccaf9c0a8016400b98a06818d57c7';\nq += '^type=681ccaf9c0a8016400b98a06818d57c7';\nvar gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery(q);\ngr.deleteMultiple();",
+    "var gr = new GlideRecord('cmdb_rel_ci');\ngr.addEncodedQuery('^child=681ccaf9c0a8016400b98a06818d57c7');\ngr.deleteMultiple();",
   ])
     assert.deepEqual(kbFindings(judge(script, writing({ allow: ["WRITE-UNFILTERED-BULK"] })).findings), [], script);
 });

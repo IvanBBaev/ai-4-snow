@@ -2414,8 +2414,8 @@ test("a method named at run time on a record in doubt may set a field the never 
 // is judged by the whole analyzer with kb-mini's knowledge and refused with --write: its KB
 // finding blocks, and neither --force, a suppression comment, stale knowledge nor an --allow
 // lowers it; a protected profile refuses it as a write. FIX-120 adds the conditions the value
-// checks could not read and the writes tied to the query by their values only. Its known gap
-// follows: it passes an approved write, and SECURITY.md lists it.
+// checks could not read and the writes tied to the query by their values only, and FIX-253 the
+// operators, operands, tables and tests FIX-120 left.
 
 const KB_MINI = JSON.parse(readFileSync(new URL("kb-mini/extracted.json", import.meta.url), "utf8"));
 // The gaps' tables are fictional (OD-64 E4-Q1): x_kg_item and x_kg_other, each with a reference and a choice field.
@@ -2434,6 +2434,11 @@ const KG_FIELDS = [
   ["x_kg_item", "x_kg_watch", "Watch", "glide_list", "sys_user", "4000", "0", "0", "1", "0", "global"],
   ["x_kg_item", "x_kg_table", "Table", "table_name", "", "80", "0", "0", "1", "0", "global"],
   ["x_kg_item", "x_kg_doc", "Document", "document_id", "", "32", "0", "0", "1", "0", "global", "x_kg_table"],
+  // FIX-253: fields of types without a closed form, and a date.
+  ["x_kg_item", "x_kg_note", "Note", "string", "", "40", "0", "0", "1", "0", "global"],
+  ["x_kg_item", "x_kg_link", "Link", "url", "", "1024", "0", "0", "1", "0", "global"],
+  ["x_kg_item", "x_kg_spent", "Spent", "glide_duration", "", "40", "0", "0", "1", "0", "global"],
+  ["x_kg_item", "x_kg_due", "Due", "glide_date", "", "40", "0", "0", "1", "0", "global"],
 ];
 const KG_CHOICES = [
   ["x_kg_item", "x_kg_stage", "1", "Kg open", "1"],
@@ -3335,30 +3340,268 @@ for (const [name, script, allow, said] of NEGATED_BULK_DOUBTS) {
   });
 }
 
-// An encoded query's operand the analyzer does not know, in the place of a value, is read as a
-// value (as FIX-006 reads a window's). Inert names (OD-64 E4-Q1, B-529).
-const NEGATED_BULK_GAPS = [
+// FIX-253: what FIX-120 left. Each is refused on a bulk write's query, --force too, by the rule named.
+const UNREAD = "KB-UNREAD-CONDITION";
+const REFERENCE = "KB-REFERENCE-LITERAL";
+const UNFILTERED = "WRITE-UNFILTERED-BULK";
+/** The value of an encoded query's condition with `text` beside it, which `before` makes. */
+const kgBeside = (before, text) =>
+  `${before}\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addEncodedQuery('x_kg_stage=1' + ${text});\nkgfixRec.deleteMultiple();`;
+/** A bulk delete of the rows of a stage, which the script chooses once it has the rows of a negated query. */
+const kgStageOf = (then) =>
+  `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\n${then}\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('x_kg_stage', kgfixStage);\n${KG_BULK}`;
+/** A bulk delete of the rows the condition selects, with no other condition. */
+const kgOnly = (condition) => `var kgfixRec = new GlideRecord('x_kg_item');\n${condition}\n${KG_BULK}`;
+/** A bulk delete of the rows whose sys_ids the loop over the negated query's rows collects. */
+const kgTested = (body, negated = "'x_kg_owner', '!=', 'kgfix_name'") =>
+  `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery(${negated});\nkgfixRows.query();\nvar kgfixDrop = [];\n${body}\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('sys_id', 'IN', kgfixDrop.join(','));\nkgfixRec.deleteMultiple();`;
+/** The same with one sys_id in a variable. */
+const kgTestedOne = (body) =>
+  `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nvar kgfixId = '';\n${body}\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('sys_id', kgfixId);\nkgfixRec.deleteMultiple();`;
+const IS_ROW = "kgfixRows.getUniqueValue() === A4S.params.kgfixId";
+const PUSH = "kgfixDrop.push(A4S.params.kgfixId);";
+const kgView = (condition) => `var kgfixRec = new GlideRecord('u_incident_view');\nkgfixRec.${condition};\nkgfixRec.deleteMultiple();`;
+const NEGATED_BULK_LEFT = [
+  // Step 1: an unknown operand joined in a value's place.
   [
     "a negated alternative inside the value joined to an encoded query",
     "var kgfixRecord = new GlideRecord('x_kg_item');\nkgfixRecord.addEncodedQuery('x_kg_stage=' + A4S.params.kgfixStage);\nkgfixRecord.deleteMultiple();",
-    ["WRITE-UNFILTERED-BULK"],
-    "an unknown operand after a comparison is read as its value; WRITE-UNFILTERED-BULK blocks the write only where no other condition narrows it",
+    UNREAD,
+  ],
+  ["an unknown value joined after a condition that narrows", kgOther("kgfixRec.addEncodedQuery('x_kg_stage=1^x_kg_note=' + A4S.params.kgfixNote);"), UNREAD],
+  ["an unknown value joined in a list of values", kgOther("kgfixRec.addEncodedQuery('x_kg_stageIN1,' + A4S.params.kgfixStage);"), UNREAD],
+  ["an unknown value joined to a GlideQuery.parse", `GlideQuery.parse('x_kg_item', 'x_kg_stage=' + A4S.params.kgfixStage).deleteMultiple();`, UNREAD],
+  // Step 2: text that may spell a negated condition, beside a part that is not read.
+  [
+    "an operator in two pieces a function joins",
+    kgBeside("function f(x) {\n  return x + '=kgfix_name';\n}\nvar kgfixText = f('^x_kg_owner!');", "kgfixText"),
+    UNREAD,
+  ],
+  ["an operator in two pieces a list joins", kgBeside("var kgfixText = ['^x_kg_owner!', 'kgfix_name'].join(A4S.params.kgfixSep || '=');", "kgfixText"), UNREAD],
+  [
+    "a word operator in two pieces",
+    kgBeside("function f(x) {\n  return '^x_kg_ownerNOT' + x;\n}\nvar kgfixText = f(' INkgfix_a,kgfix_b');", "kgfixText"),
+    UNREAD,
+  ],
+  ["an operator put in by replace", kgBeside("var kgfixText = '^x_kg_owner#=kgfix_name'.replace('#', '!');", "kgfixText"), UNREAD],
+  ["text caught from a throw", kgBeside("var kgfixText;\ntry {\n  throw '^x_kg_owner!=kgfix_name';\n} catch (e) {\n  kgfixText = e;\n}", "kgfixText"), UNREAD],
+  [
+    "the message of an error caught",
+    kgBeside("var kgfixText;\ntry {\n  throw new Error('^x_kg_owner!=kgfix_name');\n} catch (e) {\n  kgfixText = e.message;\n}", "kgfixText"),
+    UNREAD,
   ],
   [
-    "rows chosen by a test on the query's rows, not by a value read from them",
-    "var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nvar kgfixDrop = [];\nwhile (kgfixRows.next()) if (kgfixRows.getUniqueValue() === A4S.params.kgfixId) kgfixDrop.push(A4S.params.kgfixId);\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('sys_id', 'IN', kgfixDrop.join(','));\nkgfixRec.deleteMultiple();",
+    "text a called function throws",
+    kgBeside("function f() {\n  throw '^x_kg_owner!=kgfix_name';\n}\nvar kgfixText;\ntry {\n  f();\n} catch (e) {\n  kgfixText = e;\n}", "kgfixText"),
+    UNREAD,
+  ],
+  ["a member of this, set and read back", kgBeside("this.kgfixText = '^x_kg_owner!=kgfix_name';", "this.kgfixText"), UNREAD],
+  [
+    "a variable read as a member of the global object",
+    kgBeside("var kgfixText = '^x_kg_owner!=kgfix_name';\nfunction f() {\n  return this.kgfixText;\n}", "f()"),
+    UNREAD,
+  ],
+  ["a member of the global object under a joined name", kgBeside("var kgfixText = '^x_kg_owner!=kgfix_name';", "this['kgfix' + 'Text']"), UNREAD],
+  // Step 3: tests on the query's rows that decide what the write takes.
+  ["rows chosen by a test on the query's rows, not by a value read from them", kgTested(`while (kgfixRows.next()) if (${IS_ROW}) ${PUSH}`), REFERENCE, []],
+  ["by a test of `&&`", kgTested(`while (kgfixRows.next()) ${IS_ROW} && ${PUSH}`), REFERENCE, []],
+  ["by a test of `?:`", kgTested(`while (kgfixRows.next()) kgfixDrop.push(${IS_ROW} ? A4S.params.kgfixId : 'x');`), REFERENCE, []],
+  ["by a continue", kgTested(`while (kgfixRows.next()) {\n  if (kgfixRows.getUniqueValue() !== A4S.params.kgfixId) continue;\n  ${PUSH}\n}`), REFERENCE, []],
+  ["by a break", kgTested(`while (kgfixRows.next()) {\n  if (kgfixRows.x_kg_stage == 1) break;\n  ${PUSH}\n}`), REFERENCE, []],
+  [
+    "by a switch",
+    kgTested(`while (kgfixRows.next()) {\n  switch (kgfixRows.getUniqueValue()) {\n    case A4S.params.kgfixId:\n      ${PUSH}\n  }\n}`),
+    REFERENCE,
     [],
-    "the values that select the write's rows are followed, not the tests that choose them",
+  ],
+  ["by a test kept in a variable", kgTested(`while (kgfixRows.next()) {\n  var hit = ${IS_ROW};\n  if (hit) ${PUSH}\n}`), REFERENCE, []],
+  ["by a test in a function", kgTested(`function hit() {\n  return ${IS_ROW};\n}\nwhile (kgfixRows.next()) if (hit()) ${PUSH}`), REFERENCE, []],
+  ["by a function the test calls", kgTested(`function add() {\n  ${PUSH}\n}\nwhile (kgfixRows.next()) if (${IS_ROW}) add();`), REFERENCE, []],
+  ["by a loop over the rows alone", kgTested(`while (kgfixRows.next()) ${PUSH}`), REFERENCE, []],
+  ["a value the test sets", kgTestedOne(`while (kgfixRows.next()) if (${IS_ROW}) kgfixId = A4S.params.kgfixId;`), REFERENCE, []],
+  ["a value set where the query has a row", kgTestedOne("if (kgfixRows.next()) kgfixId = A4S.params.kgfixId;"), REFERENCE, []],
+  ["a value set by the number of rows", kgTestedOne("if (kgfixRows.getRowCount() > 0) kgfixId = A4S.params.kgfixId;"), REFERENCE, []],
+  [
+    "a write the script leaves out where the query has no row",
+    "var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nif (!kgfixRows.next()) return;\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('sys_id', A4S.params.kgfixId);\nkgfixRec.deleteMultiple();",
+    REFERENCE,
+    [],
+  ],
+  // Known values too: the test chooses between them.
+  ["one of two known values the test sets", kgStageOf("var kgfixStage = '2';\nif (kgfixRows.next()) kgfixStage = '1';"), REFERENCE, []],
+  ["one of two known values of `?:`", kgStageOf("var kgfixStage = kgfixRows.next() ? '1' : '2';"), REFERENCE, []],
+  ["a known value set only where the query has a row", kgStageOf("var kgfixStage;\nif (kgfixRows.next()) kgfixStage = '1';"), REFERENCE, []],
+  [
+    "one of two known values a function returns",
+    kgStageOf("function pick() {\n  if (kgfixRows.next()) return '1';\n  return '2';\n}\nvar kgfixStage = pick();"),
+    REFERENCE,
+    [],
+  ],
+  [
+    "one of two known values a function returns from a loop",
+    kgStageOf("function pick() {\n  while (kgfixRows.next()) return '1';\n  return '2';\n}\nvar kgfixStage = pick();"),
+    REFERENCE,
+    [],
+  ],
+  [
+    "one of two known values set in a property",
+    kgStageOf("var picked = { stage: '2' };\nif (kgfixRows.next()) picked.stage = '1';\nvar kgfixStage = picked.stage;"),
+    REFERENCE,
+    [],
+  ],
+  [
+    "one of two known values given to a function",
+    kgStageOf("function same(x) {\n  return x;\n}\nvar kgfixStage = same(kgfixRows.next() ? '1' : '2');"),
+    REFERENCE,
+    [],
+  ],
+  [
+    "one of two known values given to the function that writes",
+    `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nfunction drop(kgfixStage) {\n  var kgfixRec = new GlideRecord('x_kg_item');\n  kgfixRec.addQuery('x_kg_stage', kgfixStage);\n  ${KG_BULK}\n}\ndrop(kgfixRows.next() ? '1' : '2');`,
+    REFERENCE,
+    [],
+  ],
+  // Step 4: the operators NOTON and NSAMEAS.
+  ["NOTON with text that is no date", kgOther("kgfixRec.addQuery('x_kg_due', 'NOTON', 'someday');"), UNREAD],
+  ["NOTON in an encoded query", kgOther("kgfixRec.addEncodedQuery('x_kg_stage=1^x_kg_dueNOTONsomeday');"), UNREAD],
+  ["NOTON against a field that is no date", kgOther("kgfixRec.addQuery('x_kg_stage', 'NOTON', '1');"), UNREAD],
+  ["NSAMEAS", kgOther("kgfixRec.addQuery('x_kg_owner', 'NSAMEAS', 'x_kg_stage');"), UNREAD],
+  ["NSAMEAS in an encoded query", kgOther("kgfixRec.addEncodedQuery('x_kg_stage=1^x_kg_ownerNSAMEASsys_created_by');"), UNREAD],
+  // Step 5: readable text against a field without a closed form narrows nothing.
+  ["only text a string field does not hold", kgOnly("kgfixRec.addQuery('x_kg_note', '!=', 'kgfix_none');"), UNFILTERED, []],
+  ["only text a URL does not hold", kgOnly("kgfixRec.addQuery('x_kg_link', 'NOT LIKE', 'kgfix_none');"), UNFILTERED, []],
+  ["only a duration", kgOnly("kgfixRec.addQuery('x_kg_spent', '!=', '1970-01-01 00:00:05');"), UNFILTERED, []],
+  ["only such text, in an encoded query", kgOnly("kgfixRec.addEncodedQuery('x_kg_note!=kgfix_a^x_kg_note!=kgfix_b');"), UNFILTERED, []],
+  [
+    "such text as an alternative of a condition that narrows",
+    kgOnly("kgfixRec.addQuery('x_kg_stage', 1).addOrCondition('x_kg_note', '!=', 'kgfix_none');"),
+    UNFILTERED,
+    [],
+  ],
+  ["such text as an alternative in an encoded query", kgOnly("kgfixRec.addEncodedQuery('x_kg_stage=1^ORx_kg_note!=kgfix_none');"), UNFILTERED, []],
+  ["such text in a new query of an encoded query", kgOnly("kgfixRec.addEncodedQuery('x_kg_stage=1^NQx_kg_note!=kgfix_none');"), UNFILTERED, []],
+  ["only such text, in a GlideQuery", "new GlideQuery('x_kg_item').where('x_kg_note', '!=', 'kgfix_none').deleteMultiple();", UNFILTERED, []],
+  [
+    "only such text, in a GlideMultipleDelete",
+    "var kgfixAll = new GlideMultipleDelete('x_kg_item');\nkgfixAll.addQuery('x_kg_note', '!=', 'kgfix_none');\nkgfixAll.execute();",
+    UNFILTERED,
+    [],
+  ],
+  // Step 6: a table whose fields the knowledge does not hold.
+  ["a condition on a view", kgView("addQuery('inc_state', '!=', '7')"), UNREAD],
+  ["an encoded condition on a view", kgView("addEncodedQuery('inc_stateNOT IN6,7')"), UNREAD],
+  [
+    "rows a view's query selects",
+    "var kgfixRows = new GlideRecord('u_incident_view');\nkgfixRows.addQuery('inc_state', '!=', '7');\nkgfixRows.query();\nvar kgfixDrop = [];\nwhile (kgfixRows.next()) kgfixDrop.push(String(kgfixRows.inc_sys_id));\nvar kgfixRec = new GlideRecord('incident');\nkgfixRec.addQuery('sys_id', 'IN', kgfixDrop.join(','));\nkgfixRec.deleteMultiple();",
+    UNREAD,
+    [],
   ],
 ];
 
-for (const [name, script, allow, why] of NEGATED_BULK_GAPS) {
-  test(`known gap of FIX-120 (not refused): ${name}`, () => {
-    const verdict = judgeNegated(script, { over: { allow } });
-    assert.ok(!verdict.findings.some((f) => NEGATED_RULES.has(f.rule) && f.action === "block"), why);
-    assert.ok(verdict.decision === "pass" || verdict.decision === "warn", `${why}: expected the gap to pass, got ${verdict.decision}`);
+for (const [name, script, rule, allow = ["WRITE-UNFILTERED-BULK"]] of NEGATED_BULK_LEFT) {
+  test(`a condition FIX-120 left is refused on a bulk write (FIX-253): ${name}`, () => {
+    for (const over of [{ allow }, { allow, force: true }]) {
+      const verdict = judgeNegated(script, { over });
+      const found = verdict.findings.filter((f) => f.rule === rule);
+      assert.ok(found.length > 0, `${JSON.stringify(over)}: got ${verdict.findings.map((f) => `${f.rule}:${f.action}`).join(", ") || "nothing"}`);
+      assert.deepEqual([found.every((f) => f.action === "block"), verdict.decision], [true, "block"], JSON.stringify(over));
+    }
   });
 }
+
+test("the message on a value joined to an encoded query names the call that takes it as one value (FIX-253)", () => {
+  const verdict = judgeNegated(kgOther("kgfixRec.addEncodedQuery('x_kg_stage=' + A4S.params.kgfixStage);"), { over: { allow: ["WRITE-UNFILTERED-BULK"] } });
+  assert.match(verdict.findings.find((f) => f.rule === UNREAD).message, /addQuery\(/);
+});
+
+test("a bulk write only such text narrows is approved as one with no filter is (FIX-253)", () => {
+  const script = kgOnly("kgfixRec.addQuery('x_kg_note', '!=', 'kgfix_none');");
+  const [found, ...more] = judgeNegated(script).findings.filter((f) => f.rule === UNFILTERED);
+  assert.deepEqual([found.action, found.resolve, found.unlock, more], ["block", "approve", "--allow WRITE-UNFILTERED-BULK:x_kg_item", []]);
+  assert.notEqual(judgeNegated(script, { over: { allow: ["WRITE-UNFILTERED-BULK:x_kg_item"] } }).decision, "block");
+});
+
+// Each beside its neighbour: a filter that narrows, a read, a write of one row.
+const kgRead = "kgfixRec.query();\nwhile (kgfixRec.next()) gs.info(kgfixRec.getUniqueValue());";
+const kgOne = "kgfixRec.query();\nif (kgfixRec.next()) kgfixRec.deleteRecord();";
+const kgOn = (condition, then) => `var kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.${condition};\n${then}`;
+const NEGATED_BULK_KEPT = [
+  ["a value given to addQuery", kgOther("kgfixRec.addQuery('x_kg_stage', A4S.params.kgfixStage);")],
+  ["a number joined to an encoded query", kgOther("kgfixRec.addEncodedQuery('x_kg_stage=' + parseInt(A4S.params.kgfixStage, 10));")],
+  ["a known value joined to an encoded query", kgOther("var stage = 1;\nkgfixRec.addEncodedQuery('x_kg_stage=' + stage);")],
+  ["a list of known values joined to an encoded query", kgOther("kgfixRec.addEncodedQuery('x_kg_stageIN' + [1, 2].join(','));")],
+  [
+    "text thrown where the query takes a number",
+    kgOther("if (!A4S.params.kgfixStage) throw 'kgfixStage != empty';\nkgfixRec.addEncodedQuery('x_kg_stage=' + parseInt(A4S.params.kgfixStage, 10));"),
+  ],
+  ["a known value no test on the rows chooses", kgStageOf("var kgfixStage = '1';\nif (kgfixRows.next()) gs.info('kgfix');")],
+  [
+    "a value of a function that is also called under a test on the rows",
+    kgStageOf("function same(x) {\n  return x;\n}\nif (kgfixRows.next()) gs.info(same('kgfix'));\nvar kgfixStage = same('1');"),
+  ],
+  [
+    "a known value beside a property a test on the rows sets",
+    kgStageOf("var picked = { stage: '1', seen: 'no' };\nif (kgfixRows.next()) picked.seen = 'yes';\nvar kgfixStage = picked.stage;"),
+  ],
+  ["rows chosen by a test on the rows of a query that narrows", kgTested(`while (kgfixRows.next()) if (${IS_ROW}) ${PUSH}`, "'x_kg_stage', 1")],
+  ["rows chosen by a test on the rows of a negated query that narrows", kgTested(`while (kgfixRows.next()) if (${IS_ROW}) ${PUSH}`, "'x_kg_stage', '!=', '1'")],
+  ["NOTON with a date", kgOther("kgfixRec.addQuery('x_kg_due', 'NOTON', '2026-01-01');")],
+  ["SAMEAS", kgOther("kgfixRec.addQuery('x_kg_owner', 'SAMEAS', 'x_kg_stage');")],
+  [
+    "text a string field does not hold, beside a condition that narrows",
+    kgOnly("kgfixRec.addQuery('x_kg_note', '!=', 'kgfix_none');\nkgfixRec.addQuery('x_kg_stage', 1);"),
+  ],
+  ["the same in an encoded query", kgOnly("kgfixRec.addEncodedQuery('x_kg_note!=kgfix_none^x_kg_stage=1');")],
+  ["text a string field holds", kgOnly("kgfixRec.addQuery('x_kg_note', 'kgfix_none');")],
+  ["a stored value of a choice", kgOnly("kgfixRec.addQuery('x_kg_stage', '!=', '1');")],
+  ["an equal condition on a view", kgView("addQuery('inc_state', '7')")],
+  ...[
+    ["an unknown value joined", "addEncodedQuery('x_kg_stage=' + A4S.params.kgfixStage)"],
+    ["NSAMEAS", "addQuery('x_kg_owner', 'NSAMEAS', 'x_kg_stage')"],
+    ["NOTON with no date", "addQuery('x_kg_due', 'NOTON', 'someday')"],
+    ["text a string field does not hold", "addQuery('x_kg_note', '!=', 'kgfix_none')"],
+  ].flatMap(([name, condition]) => [
+    [`${name}, on a read`, kgOn(condition, kgRead)],
+    [`${name}, on a write of one row`, kgOn(condition, kgOne)],
+  ]),
+  [
+    "a record created where a test on the query's rows holds",
+    "var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nwhile (kgfixRows.next()) {\n  if (kgfixRows.x_kg_stage == 1) {\n    var kgfixNew = new GlideRecord('x_kg_other');\n    kgfixNew.initialize();\n    kgfixNew.x_kg_stage = 1;\n    kgfixNew.insert();\n  }\n}",
+  ],
+  [
+    "a test on the query's rows that decides a log line only",
+    `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nwhile (kgfixRows.next()) if (${IS_ROW}) gs.info('kgfix');\n${kgOther("kgfixRec.addQuery('sys_id', A4S.params.kgfixId);")}`,
+  ],
+];
+
+for (const [name, script] of NEGATED_BULK_KEPT) {
+  test(`a condition that narrows, a read and a write of one row keep their verdict (FIX-253): ${name}`, () => {
+    const blocked = judgeNegated(script).findings.filter((f) => f.action === "block");
+    assert.deepEqual(
+      blocked.map((f) => `${f.rule}: ${f.message}`),
+      [],
+    );
+  });
+}
+
+test("many tests on a query's rows and many writes they decide take time linear in both (FIX-253)", () => {
+  const script = (n) => {
+    const lines = [
+      "var kgfixRows = new GlideRecord('x_kg_item');",
+      "kgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');",
+      "kgfixRows.query();",
+      "var kgfixDrop = [];",
+      "while (kgfixRows.next()) {",
+    ];
+    for (let i = 0; i < n; i++) lines.push(`  if (kgfixRows.x_kg_stage == ${i}) kgfixDrop.push(A4S.params.kgfixId);`);
+    lines.push("}");
+    for (let i = 0; i < n; i++)
+      lines.push(`var r${i} = new GlideRecord('x_kg_item');`, `r${i}.addQuery('sys_id', 'IN', kgfixDrop.join(','));`, `r${i}.deleteMultiple();`);
+    return lines.join("\n");
+  };
+  const verdict = judgeNegated(script(1000));
+  assert.ok(verdict.findings.some((f) => f.rule === REFERENCE && f.action === "block"));
+});
 
 // ---------------------------------------------------------------------------------------
 // FIX-123: a check that a table exists (gs.tableExists(), isValid()) proves only that the table

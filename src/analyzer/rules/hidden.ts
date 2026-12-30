@@ -47,14 +47,18 @@
 //   neither as a comment, so they differ at a `<!--` in its code, and at a `-->` in its code with only
 //   white space and comment text before it on its line, where what the scan reads after it, a comment
 //   or a template it opens, may hide code that runs. The same in a `javascript:` value's script.
-// - A string literal's line continuation (`lineContinuationFinding`, which query-body.ts gives every
-//   `javascript:` value's script the never list reads in a script that holds one): the engine may keep
-//   its line break in the string's value, as older versions of its language did, where the analyzer
-//   drops it, so the value's script it runs may differ. Not observed on an instance: failing closed.
+// - A string literal's line continuation (`lineContinuationFindings`, FIX-262): the engine may keep its
+//   line break in the string's value, as older versions of its language did, where the analyzer drops
+//   it, so a filter, a window, a name or a value broken by one may read otherwise than it shows. Every
+//   string literal counts, a `javascript:` value's script's own too, and in a script that does not
+//   parse every backslash before a line break, as the scan may take a string for something else. The script of such a value that the
+//   never list reads in a script that holds one is refused at the value (`lineContinuationFinding`,
+//   which query-body.ts gives it). Not observed on an instance: failing closed until Q-017 observes it.
 
 import { codeAlias, codePointLabel, hiddenCharacters, isHidden, supplementaryCharacters, type HiddenCharacter } from "../../untrusted.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import { maskSource } from "../fallback.js";
+import { holdsLineContinuation } from "../query-body.js";
 import { createSource, type Source } from "../source.js";
 import type { ParsedScript } from "./trailer.js";
 
@@ -582,6 +586,87 @@ export function commentSplitFindings(source: Source, parsed?: ParsedScript): Pol
   return findings;
 }
 
+const CONTINUATION_FIX = 'Remove the line continuation: write the line break as an escape ("\\n"), or join the string\'s lines.';
+const CONTINUATION_WHY =
+  "the instance's script engine may keep a line continuation's line break in the string's value, as older versions of its language did, " +
+  "where the analyzer drops it, so a filter, a query's window, a name or a value broken by one may read otherwise than it shows.";
+/** A backslash before a line break, anywhere: without one no string literal holds a line continuation. */
+const CONTINUATION = /\\[\n\r\u2028\u2029]/;
+
+/** A line continuation: where it is reported, and whether it is known to stand in a string literal. */
+interface Continued {
+  offset: number;
+  known: boolean;
+}
+
+/**
+ * FIX-262: the line continuations of `text`, in order: at the start of each string literal that holds one. `parsed` as
+ * for {@link hiddenCharFindings}. Without it the text scan may take a string for something else (a slash or an XML
+ * literal it misreads), so there every other backslash before a line break counts too, where it stands.
+ */
+function continuedStrings(text: string, parsed?: ParsedScript): Continued[] {
+  if (!CONTINUATION.test(text)) return [];
+  let strings: Array<{ start: number; end: number }> = [];
+  let scanned = !parsed;
+  try {
+    strings = parsed ? parsedSpans(parsed).filter((span) => span.kind === "string") : maskSource(text).strings;
+  } catch {
+    scanned = true; // The spans cannot be read: every backslash before a line break counts.
+  }
+  strings = strings.filter(({ start, end }) => holdsLineContinuation(text.slice(start, end)));
+  const found = strings.map(({ start }) => ({ offset: start, known: true }));
+  if (scanned) {
+    let next = 0;
+    const ordered = [...strings].sort((a, b) => a.start - b.start);
+    for (const { index } of text.matchAll(new RegExp(CONTINUATION, "g"))) {
+      while (next < ordered.length && ordered[next]!.end <= index) next++;
+      if (!(next < ordered.length && ordered[next]!.start <= index)) found.push({ offset: index, known: false });
+    }
+  }
+  return found.sort((a, b) => a.offset - b.offset);
+}
+
+/** `starts` and `holds`: the words before a known string literal, and before a backslash that may stand in one. */
+const continuationFinding = (known: boolean, starts: string, holds: string, line: number, column: number, snippet: string): PolicyFinding => ({
+  rule: HIDDEN_CHAR_RULE,
+  action: "block",
+  resolve: "fix",
+  line,
+  column,
+  snippet,
+  message: known
+    ? `${starts} a string literal with a line continuation (a backslash before a line break): ${CONTINUATION_WHY}`
+    : `${holds} a backslash before a line break, which may be a string literal's line continuation, as the script does not parse: ${CONTINUATION_WHY}`,
+  fix: CONTINUATION_FIX,
+  certain: true,
+});
+
+/**
+ * FIX-262: META-HIDDEN-CHAR's findings for the line continuations of `source` ({@link continuedStrings}), on both
+ * paths: one per line one is reported on, at its first, and past {@link MAX_HIDDEN_LINES} such lines one for the rest.
+ * `parsed` as for {@link hiddenCharFindings}. A `--file` parameter's text is data, not the script's: it is not read here.
+ */
+export function lineContinuationFindings(source: Source, parsed?: ParsedScript): PolicyFinding[] {
+  const sites: Array<{ line: number; column: number; known: boolean }> = [];
+  for (const { offset, known } of continuedStrings(source.text, parsed)) {
+    const { line, column } = source.positionAt(offset);
+    if (line !== sites.at(-1)?.line) sites.push({ line, column, known });
+  }
+  const findings = sites
+    .slice(0, MAX_HIDDEN_LINES)
+    .map(({ line, column, known }) => continuationFinding(known, `Line ${line} starts`, `Line ${line} holds`, line, column, source.snippet(line, column)));
+  const rest = sites.slice(MAX_HIDDEN_LINES);
+  if (rest.length) {
+    const { line, column } = rest[0]!;
+    const known = rest.every((site) => site.known);
+    const past = `Past the ${MAX_HIDDEN_LINES} lines reported one by one,`;
+    const where = rest.length === 1 ? `${past} line ${line}` : `${past} ${rest.length} more lines (${line} to ${rest.at(-1)!.line}) each`;
+    const verbs = rest.length === 1 ? ["starts", "holds"] : ["start", "hold"];
+    findings.push(continuationFinding(known, `${where} ${verbs[0]}`, `${where} ${verbs[1]}`, line, column, source.snippet(line, column)));
+  }
+  return findings;
+}
+
 /**
  * FIX-208, the lead's call of 01:10, 2026-12-17: META-HIDDEN-CHAR's refusal of a `javascript:` value's script the
  * never list reads, in a script whose string literal on `line` holds a line continuation (query-body.ts puts it at the
@@ -601,7 +686,7 @@ export function lineContinuationFinding(line: number): PolicyFinding {
       "holds a line continuation: the instance's script engine may keep a line continuation's line break in the string's value, as older " +
       "versions of its language did, where the analyzer drops it, so the script it runs may not be the one the analyzer reads " +
       "(a line comment there may end at that line break, and the code after it run).",
-    fix: 'Remove the line continuation: write the line break as an escape ("\\n"), or join the string\'s lines.',
+    fix: CONTINUATION_FIX,
     certain: true,
   };
 }
@@ -612,7 +697,8 @@ export function lineContinuationFinding(line: number): PolicyFinding {
  * decoded, a character of the set anywhere in it, and a code point above U+FFFF by where it stands, in one finding,
  * which query-body.ts puts at the string; undefined for none. So the escaped spelling that passes in the script's text
  * does not pass in a value's script, which holds the character itself. Without one, an HTML-like comment marker the
- * engine reads otherwise ({@link commentSplits}). `parsed` is the program and comments of `createSource(body).text`,
+ * engine reads otherwise ({@link commentSplits}), then a string literal of its own that holds a line continuation
+ * (FIX-262). `parsed` is the program and comments of `createSource(body).text`,
  * the value's script as the analyzer reads a script; without it, it did not parse.
  */
 export function valueScriptFinding(body: string, parsed?: ParsedScript): PolicyFinding | undefined {
@@ -625,5 +711,9 @@ export function valueScriptFinding(body: string, parsed?: ParsedScript): PolicyF
   if (all) return hitsFinding(undefined, all, { value: true }, !parsed);
   // An HTML-like comment marker the engine reads otherwise (the lead's call of 01:10), once the characters are judged.
   const [split] = commentSplits(source.text, parsed);
-  return split && splitFinding(undefined, 0, 0, split.marker, !parsed);
+  if (split) return splitFinding(undefined, 0, 0, split.marker, !parsed);
+  const [continued] = continuedStrings(source.text, parsed);
+  if (!continued) return undefined;
+  const holds = "The script of a javascript: value, which the instance runs when the query runs, holds";
+  return continuationFinding(continued.known, holds, holds, 0, 0, "");
 }

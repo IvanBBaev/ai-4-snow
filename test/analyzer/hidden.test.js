@@ -586,14 +586,10 @@ const KEPT = {
   "right after a backslash in a template's text": (c) => "var t = `a\\" + c + "b`;",
 };
 
-/** The lines of META-HIDDEN-CHAR's findings for `script`, read as index.ts reads it: parsed where acorn parses it, by the text scan otherwise. */
+/** The lines of META-HIDDEN-CHAR's findings for `script` and whether it parses, as index.ts reads it. */
 function hiddenLines(script) {
-  const source = createSource(script);
-  const parsed = parseSource(source);
-  return {
-    parsed: parsed.ok,
-    lines: hiddenCharFindings(source, parsed.ok ? { program: parsed.program, comments: parsed.comments } : undefined).map((f) => f.line),
-  };
+  const { parsed, findings } = analyzeScript(script);
+  return { parsed, lines: findings.filter((f) => f.rule === RULE).map((f) => f.line) };
 }
 
 test("FIX-208, where the script parses: a code alias is refused in code and in a comment, and inside a string's escape, and passes in a string's and an untagged template's text", () => {
@@ -609,7 +605,12 @@ test("FIX-208, where the script parses: a code alias is refused in code and in a
     for (const [where, build] of Object.entries(DROPPED)) assertLines(build(c), format ? [2] : [], where);
     for (const [where, build] of Object.entries(KEPT)) assertLines(build(c), [], where);
     // A line continuation: the engine drops what follows its line break.
-    assertLines(`var s = 'a\\\n${c}b';`, format ? [3] : [], "after a line continuation", 3);
+    // The literal itself is refused where it starts (FIX-262).
+    assert.deepEqual(
+      hiddenLines(aliasScript(`var s = 'a\\\n${c}b';`, false)),
+      { parsed: true, lines: format ? [3, 2] : [2] },
+      `${label(cp)} after a line continuation`,
+    );
   }
 });
 
@@ -619,7 +620,7 @@ test("FIX-208, on the text scan's path: a code alias is refused wherever it stan
     for (const [where, build] of [...Object.entries(IN_CODE), ...Object.entries(DROPPED), ...Object.entries(KEPT)]) {
       assert.deepEqual(hiddenLines(aliasScript(build(c), true)), { parsed: false, lines: [2] }, `${label(cp)} ${where}`);
     }
-    assert.deepEqual(hiddenLines(aliasScript(`var s = 'a\\\n${c}b';`, true)), { parsed: false, lines: [3] }, `${label(cp)} after a line continuation`);
+    assert.deepEqual(hiddenLines(aliasScript(`var s = 'a\\\n${c}b';`, true)), { parsed: false, lines: [3, 2] }, `${label(cp)} after a line continuation`);
   }
 });
 
@@ -875,7 +876,8 @@ test("FIX-208: a javascript: value read in a script whose string literal holds a
   // Another string's continuation counts too: the analyzer does not follow which literal a value's script came from.
   const elsewhere = ["var note = 'a \\", "b';", ...valueOf("var g = new GlideRecord('sys_audit'); g.query(); g.deleteMultiple(); ''")];
   assert.ok(analyzeScript(elsewhere.join("\n")).findings.some((f) => f.rule === RULE && CONTINUED.test(f.message) && f.line === 4));
-  // An allow-listed call is not refused: a line break kept inside one makes the same call, one that fails, or a call by its name's tail.
+  // An allow-listed call gets no finding of its own (a line break kept inside one makes the same call, one that fails, or a
+  // call by its name's tail); the string literal does (FIX-262).
   const allowListed = [
     "var note = 'a \\",
     "b';",
@@ -884,7 +886,153 @@ test("FIX-208: a javascript: value read in a script whose string literal holds a
     "gr.query();",
     "return gr.hasNext();",
   ];
-  assert.ok(!analyzeScript(allowListed.join("\n")).findings.some((f) => f.rule === RULE));
+  assert.deepEqual(hiddenLines(allowListed.join("\n")), { parsed: true, lines: [1] });
+});
+
+// FIX-262: every string literal with a line continuation, not only one around a javascript: value's script.
+/** Each script around the literal's two parts: what a line break kept between them may change. `writes`: it writes. */
+const BROKEN = {
+  "a bulk write's filter": {
+    build: (join) => [
+      "var gr = new GlideRecord('incident');",
+      `gr.addEncodedQuery('active=true${join}^priority=5');`,
+      "gr.query();",
+      "gr.setValue('state', '7');",
+      "gr.updateMultiple();",
+    ],
+    line: 2,
+    writes: true,
+  },
+  "a huge table's window": {
+    build: (join) => [
+      "var gr = new GlideRecord('syslog');",
+      `gr.addEncodedQuery('sys_created_on>=javascript:gs.hoursAgoStart(1)${join}^level=2');`,
+      "gr.setLimit(5);",
+      "gr.query();",
+      "return gr.hasNext();",
+    ],
+    line: 2,
+  },
+  "a set value": {
+    build: (join) => [
+      "var gr = new GlideRecord('incident');",
+      "if (gr.get('0123456789abcdef0123456789abcdef')) {",
+      `  gr.setValue('short_description', 'one ${join}two');`,
+      "  gr.update();",
+      "}",
+    ],
+    line: 3,
+    writes: true,
+  },
+  "a table's name": {
+    build: (join) => [`var gr = new GlideRecord('inci${join}dent');`, "gr.setLimit(5);", "gr.query();", "return gr.hasNext();"],
+    line: 1,
+  },
+  "a property's name": { build: (join) => [`var o = { 'a${join}b': 1 };`, "return o.ab;"], line: 1, isKey: true },
+};
+const BROKEN_LINE = /^Line \d+ starts a string literal with a line continuation \(a backslash before a line break\): the instance's script engine may keep /;
+/** The lines of a script whose literal a line continuation breaks. */
+const brokenLines = (script) => script.join("\n").split("\n");
+test("FIX-262: a string literal with a line continuation is refused on every profile under every flag and comment, on both paths; joined, or with the break as an escape, the script gets no such finding", () => {
+  for (const [what, { build, line, writes = false, isKey = false }] of Object.entries(BROKEN)) {
+    for (const prefix of [[], [SCAN]]) {
+      const broken = { script: [...prefix, ...brokenLines(build("\\\n"))], lines: [prefix.length + line] };
+      assertRefusedEverywhere(broken, BROKEN_LINE, `${prefix} ${what}`, writes);
+      for (const join of ["", "\\n", ...(isKey ? [] : ["' + '"])]) {
+        const { parsed, lines } = hiddenLines([...prefix, ...build(join)].join("\n"));
+        assert.deepEqual({ parsed, lines }, { parsed: prefix.length === 0, lines: [] }, `${prefix} ${what} ${JSON.stringify(join)}`);
+      }
+    }
+  }
+});
+
+test("FIX-262: joined, a broken filter, window and set value pass with their flags as before", () => {
+  const flags = { ...NO_FLAGS, write: true, force: true, reason: "x" };
+  for (const what of ["a bulk write's filter", "a huge table's window", "a set value"]) {
+    for (const prefix of [[], [SCAN]]) {
+      const verdict = (join) =>
+        judgeScript([...prefix, ...BROKEN[what].build(join)].join("\n"), {
+          flags: { ...flags, ...(prefix.length ? { allow: ["WRITE-UNRESOLVED-TABLE"] } : {}) },
+          context: { protected: false },
+          all: true,
+        });
+      assert.notEqual(verdict("").decision, "block", `${prefix} ${what}`);
+      const { decision, findings } = verdict("\\\n");
+      assert.equal(decision, "block", `${prefix} ${what}`);
+      assert.deepEqual(
+        findings.filter((f) => f.action === "block").map((f) => f.rule),
+        [RULE],
+        `${prefix} ${what}`,
+      );
+    }
+  }
+});
+
+test("FIX-262: every line break counts, one finding per line a literal starts on; in a script that parses, a comment, a regular expression, a template and an escaped backslash hold no line continuation of a string", () => {
+  for (const prefix of ["", `${SCAN}\n`]) {
+    const at = (lines) => ({ parsed: prefix === "", lines: lines.map((line) => line + (prefix ? 1 : 0)) });
+    for (const lineBreak of ["\n", "\r\n", "\r"])
+      assert.deepEqual(hiddenLines(`${prefix}var s = 'a\\${lineBreak}b';`), at([1]), `${prefix} ${JSON.stringify(lineBreak)}`);
+    for (const lineBreak of ["\u2028", "\u2029"])
+      assert.deepEqual(hiddenLines(`${prefix}var s = "a\\${lineBreak}b";`), at([1]), `${prefix} ${JSON.stringify(lineBreak)}`);
+    assert.deepEqual(hiddenLines(`${prefix}var s = 'a\\\nb', t = 'c\\\nd';\nvar u = 'e\\\n\\\nf';`), at([1, 2, 4]), prefix);
+    for (const none of ["var s = 'a\\\\';\nvar t = 'b';", "var r = /['\\\\]\\\\/;\nvar t = 'b';"])
+      assert.deepEqual(hiddenLines(`${prefix}${none}`), at([]), `${prefix} ${none}`);
+    // The scan may take a string for one of these, so where the script does not parse the backslash counts.
+    for (const other of ["var s = 1; // c:\\dir\\\nvar t = 'a';", "/* a\\\n */ var t = 'a';", "var t = `a\\\nb`;"])
+      assert.deepEqual(hiddenLines(`${prefix}${other}`), at(prefix ? [1] : []), `${prefix} ${other}`);
+  }
+});
+
+test("FIX-262: where the script does not parse, a line continuation counts whatever the scan takes its string for", () => {
+  const filter = BROKEN["a bulk write's filter"].build("\\\n");
+  for (const [what, before, after] of [
+    ["a regular expression after a statement's head", "if (gs) /'/.test('a');", ""],
+    ["a division after ++", "var i = 1; var n = i++ / 2; var q = '/';", ""],
+    ["an XML literal's text with a quote", "var x = <a>it's</a>;", ""],
+    ["an XML literal's text with a backtick", "var x = <a>`</a>;", "var y = <a>`</a>;"],
+    ["an XML literal's text with a comment's opener", "var x = <a>/*</a>;", "var y = <a>*/</a>;"],
+  ]) {
+    const script = [SCAN, before, ...filter, after].join("\n");
+    const { decision, findings } = judgeScript(script, {
+      flags: { ...NO_FLAGS, write: true, force: true, reason: "x", allow: ["WRITE-UNRESOLVED-TABLE"] },
+      context: { protected: false },
+      all: true,
+    });
+    assert.equal(decision, "block", what);
+    const found = findings.filter((f) => f.rule === RULE && f.line === 4);
+    assert.equal(found.length, 1, what);
+    assert.match(found[0].message, /^Line 4 (starts a string literal with a line continuation|holds a backslash before a line break, which may be) /, what);
+  }
+});
+
+test("FIX-262: a javascript: value's script whose own string literal holds a line continuation is refused at the value, on both paths", () => {
+  for (const prefix of [[], [SCAN]]) {
+    const script = [...prefix, ...valueOf("var g = new GlideRecord('inci\\\\\\ndent'); g.query(); ''")];
+    const found = analyzeScript(script.join("\n")).findings.filter((f) => f.rule === RULE);
+    assert.deepEqual(
+      found.map((f) => [f.line, f.action, f.resolve, f.certain]),
+      [[prefix.length + 2, "block", "fix", true]],
+      `${prefix}`,
+    );
+    assert.match(
+      found[0].message,
+      /^The script of a javascript: value, which the instance runs when the query runs, holds a string literal with a line continuation /,
+    );
+  }
+});
+
+test("FIX-262: past the bound, one finding covers the other lines", () => {
+  for (const prefix of ["", `${SCAN}\n`]) {
+    for (const [extra, subject] of [
+      [1, /^Past the 100 lines reported one by one, line \d+ starts a string literal/],
+      [3, /^Past the 100 lines reported one by one, 3 more lines \(\d+ to \d+\) each start a string literal/],
+    ]) {
+      const found = analyzeScript(prefix + "var s = 'a\\\nb';\n".repeat(MAX_HIDDEN_LINES + extra)).findings.filter((f) => f.rule === RULE);
+      assert.equal(found.length, MAX_HIDDEN_LINES + 1);
+      assert.match(found.at(-1).message, subject);
+    }
+  }
 });
 
 test("FIX-208: an escaped U+FEFF as a javascript: value's whole script, which the never list does not read, is refused where the script parses; the text scan reads no blank script", () => {

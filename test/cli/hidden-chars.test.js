@@ -254,6 +254,37 @@ test("FIX-208: a javascript: value's script that holds U+1200B, or a U+200B its 
   assert.deepEqual(instance.calls, []);
 });
 
+test("FIX-262: a filter, a window or a set value a line continuation breaks is refused whatever the flags, and nothing is sent; joined, the read runs, and so does a --file text that holds one", async () => {
+  const { env, dir } = setup();
+  const scripts = {
+    filter: (join) =>
+      `var gr = new GlideRecord('incident');\ngr.addEncodedQuery('active=true${join}^priority=5');\ngr.query();\ngr.setValue('state', '7');\ngr.updateMultiple();\nreturn 1;`,
+    window: (join) =>
+      `var gr = new GlideRecord('syslog');\ngr.addEncodedQuery('sys_created_on>=javascript:gs.hoursAgoStart(1)${join}^level=2');\ngr.setLimit(5);\ngr.query();\nreturn gr.hasNext();`,
+    value: (join) =>
+      `var gr = new GlideRecord('incident');\ngr.get('0123456789abcdef0123456789abcdef'); gr.setValue('short_description', 'one ${join}two');\ngr.update();\nreturn 1;`,
+  };
+  const instance = fakeFetch(scriptsBackground(scriptResult(1)));
+  const lifting = ["--force", "--write", "--reason", "the user asked"];
+  for (const args of [
+    ["-i", "dev"],
+    ["-i", "dev", ...lifting],
+    ["-i", "prod", ...CONFIRM, "--force"],
+  ]) {
+    for (const [name, build] of Object.entries(scripts)) {
+      const out = await runCli(["run", scriptFile(dir, build("\\\n"), `${name}.js`), ...args], { env, fetchImpl: instance.fetchImpl });
+      assertRefused(out, instance, 2, `${name} ${args.join(" ")}`);
+    }
+  }
+  writeFileSync(path.join(dir, "notes.txt"), "var s = 'a\\\nb';\n");
+  const joined = `${scripts.window("").replace("return gr.hasNext();", "return A4S.params.notes.length;")}`;
+  const args = ["run", scriptFile(dir, joined, "joined.js"), "-i", "dev", "--file", `notes=${path.join(dir, "notes.txt")}`];
+  const { exit, json } = await runCli(args, { env, fetchImpl: instance.fetchImpl });
+  assert.equal(exit, 0, JSON.stringify(json));
+  assert.ok(!json.analysis?.findings.some((f) => f.rule === RULE));
+  assert.ok(instance.calls.length > 0);
+});
+
 test("the escaped spelling runs", async () => {
   const { env, dir } = setup();
   const file = scriptFile(dir, `var rlo = '\\u202E';\nvar tag = '\\uDB40\\uDC41';\n${READ}`);

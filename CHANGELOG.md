@@ -27,6 +27,11 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 - In a script that does not parse, a method called by a key in brackets that string literals joined by `+` spell has the
   tier of its direct call: a scheduled job's run (`gs.executeNow`) so called, or taken by such a key, needs
   `--allow EXEC-ASYNC-JOB`. Before, `--write --force` alone sent it (FIX-275).
+- A string literal with a line continuation (a backslash before a line break) is refused as `META-HIDDEN-CHAR`, in every
+  script and on every profile, and no flag or comment lowers it: the instance's engine may keep the line break, so a
+  filter, a window, a name or a value broken by one may read otherwise than it shows. Write the break as `\n`, or join
+  the string's lines. Where the script does not parse, every backslash before a line break counts, in a comment or a
+  template too. Before, only a script around a `javascript:` value was refused for one (FIX-262).
 
 ## [0.1.0-rc.1] - 2026-12-26
 

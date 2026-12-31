@@ -7,7 +7,8 @@
 //   the certain blocks of tier R): renamed variables, aliased globals and receivers, computed
 //   member names, globals read as members of the global object, hoisted string constants, the
 //   script wrapped in a function, an IIFE or a try block. They do not change what the script
-//   does, so every block finding of the original must still be reported.
+//   does, so every block finding of the original must still be reported, and every one its
+//   fixture expects (`// expect:`), so that a rule that lost findings does not lower its own bar.
 // - Injections into the negative corpus: a known write or dangerous call is added to a
 //   read-only script (next to its own GlideRecord where it has one). The injected rule must
 //   be reported.
@@ -24,7 +25,10 @@ import { fixtureFiles, fixtureFolders, negativeCorpus, readFixture } from "../te
 
 export const RECALL_TARGET = 0.98;
 
-/** The tier-R rules whose every finding is a certain block (FIX-074). */
+/**
+ * Tier-R rules whose every finding is a certain block (FIX-074). Two more are such and are not here: FRAME-READ-STRICT, which
+ * its own test mutates (frame-strict), and META-TRAILER-FORGED.
+ */
 const CERTAIN_BLOCKS = ["META-HIDDEN-CHAR", "META-WRAPPER-INTERNAL"];
 
 /** Rules that block by default: tier W (unlocked by --write), tier X (--allow) and the certain blocks of tier R. */
@@ -334,8 +338,8 @@ export function blockCorpus() {
   const out = [];
   for (const rule of fixtureFolders().filter((r) => BLOCK_RULES.has(r))) {
     for (const file of fixtureFiles(rule).filter((f) => f === "pos.js" || f.startsWith("pos-"))) {
-      const { text, options } = readFixture(rule, file);
-      out.push({ name: `${rule}/${file}`, text, options });
+      const { text, options, expected } = readFixture(rule, file);
+      out.push({ name: `${rule}/${file}`, text, options, expected });
     }
   }
   return out;
@@ -364,8 +368,15 @@ export function mutationRecall() {
     if (kept < expected) misses.push({ operator, script, rule, expected, found });
   };
 
-  for (const { name, text, options } of blockCorpus()) {
+  for (const { name, text, options, expected: listed } of blockCorpus()) {
     const original = blockCounts(text, options);
+    // The fixture's own list is the least that counts: the analyzer's answer alone would hide a finding it no longer gives.
+    const least = new Map();
+    for (const item of listed) {
+      const rule = item.slice(0, item.indexOf("@"));
+      if (BLOCK_RULES.has(rule)) least.set(rule, (least.get(rule) ?? 0) + 1);
+    }
+    for (const [rule, count] of least) original.set(rule, Math.max(count, original.get(rule) ?? 0));
     for (const [operator, transform] of Object.entries(TRANSFORMS)) {
       const mutant = transform(text, parseScript(text));
       if (mutant === null) continue;

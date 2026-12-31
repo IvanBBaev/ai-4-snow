@@ -102,8 +102,8 @@ test("the verdict with every flag: the uncertain form is forceable, the certain 
   assert.deepEqual([helper.decision, helper.forced], ["warn", [RULE]]);
 });
 
-// The mutation gate (mutation.test.js) measures the tier-W and X rules only; this tier-R rule gets
-// the same transforms here: none may lose a finding, turn a certain one uncertain or add one.
+// The mutation gate (mutation.test.js) measures the block rules, whose findings are all blocks; this
+// tier-R rule gets the same transforms here: none may lose a finding, turn a certain one uncertain or add one.
 test("mutation: every transform keeps the findings of the positive fixtures, their certainty, and the negatives clean", () => {
   let mutants = 0;
   for (const file of fixtureFiles(RULE)) {

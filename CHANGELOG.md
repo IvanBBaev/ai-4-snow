@@ -12,6 +12,14 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Security
 
+- With knowledge of the table, a bulk write is refused where a filter the KB rules took as read may exclude no row
+  (`KB-UNREAD-CONDITION` or `KB-REFERENCE-LITERAL`, which no flag lifts): an encoded query with a value joined to it that the
+  analyzer does not know (`'state=' + A4S.params.state`), as the value may hold a condition of its own; rows chosen by a
+  test on the rows of a query whose negated condition excludes nothing; `NSAMEAS`, and `NOTON` with a value that is no date;
+  and a negated condition on a view or a remote table. A bulk write whose only conditions are negated text against a string, a URL or a
+  duration needs the approval of a write without a filter (`WRITE-UNFILTERED-BULK`). Before, such writes ran with
+  `--write`. A script that joins a value to an encoded query passes it as `addQuery(field, operator, value)` instead, as
+  the finding says; reads and writes of one row keep their verdict (FIX-253).
 - A write in the script of a `javascript:` value in a query takes the tier and the needs of the same write in the
   script itself: `--write` with a reason, an `--allow` for each rule and table that asks for one, and the warning that
   no rollback is recorded. `--allow EXEC-QUERY-SCRIPT` lifts only that the query runs a script; before, it sent such a

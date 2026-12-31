@@ -664,7 +664,7 @@ function readRows(program: Program, scopes: ScopeAnalysis, table: RowTable, opti
   };
   /** The innermost function around an offset. */
   const functionAt = (at: number): AnyNode | undefined => {
-    let fn = functions[indexAfter(functionStarts, at) - 1];
+    let fn: AnyNode | undefined = functions[indexAfter(functionStarts, at) - 1];
     while (fn && fn.end <= at) fn = entered.parentOf(fn);
     return fn && isFunction(fn) ? fn : undefined;
   };

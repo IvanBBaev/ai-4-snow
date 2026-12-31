@@ -749,6 +749,12 @@ test("a --write bulk delete whose negated filter is unread, or whose rows' sys_i
       `${query}gr.addQuery('assigned_to', '!=', 'admin');\ngr.query();\nvar ids = [];\nwhile (gr.next()) ids.push(gr.getUniqueValue());\nvar d = new GlideRecord('incident');\nd.addQuery('sys_id', 'IN', ids.join(','));\nd.deleteMultiple();\n`,
       "KB-REFERENCE-LITERAL",
     ],
+    // FIX-253: an operand joined to an encoded query may hold a whole condition, and a test on the query's rows may choose what is deleted.
+    [`${query}gr.addEncodedQuery('active=true^assigned_to=' + A4S.params.user);\ngr.deleteMultiple();\n`, "KB-UNREAD-CONDITION"],
+    [
+      `${query}gr.addQuery('assigned_to', '!=', 'admin');\ngr.query();\nvar state = '7';\nif (gr.next()) state = '1';\nvar d = new GlideRecord('incident');\nd.addQuery('state', state);\nd.deleteMultiple();\n`,
+      "KB-REFERENCE-LITERAL",
+    ],
   ]) {
     for (const extra of [[], ["--force"]]) {
       const { exit, json } = await runCli([...write, ...extra], { env, stdin: script, fetchImpl, now: () => TAKEN + DAY, approve: true });

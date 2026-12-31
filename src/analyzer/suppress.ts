@@ -157,17 +157,37 @@ export function heldSuppressions(directives: readonly Directive[], held: readonl
     }));
 }
 
-/** META-SUPPRESS-UNUSED (info) for every valid suppression that matched no finding. */
+/** Unused suppressions that get a notice each; one more notice covers the ones past them. */
+export const MAX_UNUSED_NOTICES = 100;
+
+/**
+ * META-SUPPRESS-UNUSED (info) for the valid suppressions that matched no finding: one each, and past
+ * {@link MAX_UNUSED_NOTICES} one for the rest (FIX-075).
+ */
 export function unusedSuppressions(directives: readonly Directive[], applied: readonly HeldFinding[], source: Source): Finding[] {
-  return directives
-    .filter((d) => !applied.some((a) => matches(d, a)))
-    .map((d) => ({
-      rule: "META-SUPPRESS-UNUSED",
-      action: "info" as const,
-      resolve: "fix" as const,
-      line: d.at,
-      column: 1,
-      snippet: source.snippet(d.at),
-      message: `The suppression of ${d.rule} matched no finding; remove it.`,
-    }));
+  const unused = directives.filter((d) => !applied.some((a) => matches(d, a)));
+  const notice = (at: number, message: string): Finding => ({
+    rule: "META-SUPPRESS-UNUSED",
+    action: "info",
+    resolve: "fix",
+    line: at,
+    column: 1,
+    snippet: source.snippet(at),
+    message,
+  });
+  const findings = unused.slice(0, MAX_UNUSED_NOTICES).map((d) => notice(d.at, `The suppression of ${d.rule} matched no finding; remove it.`));
+  const rest = unused.slice(MAX_UNUSED_NOTICES);
+  if (rest.length) {
+    const first = rest[0]!.at;
+    const last = rest.at(-1)!.at;
+    const lines = first === last ? `line ${first}` : `between lines ${first} and ${last}`;
+    const matched = rest.length === 1 ? "1 more suppression" : `${rest.length} more suppressions`;
+    findings.push(
+      notice(
+        first,
+        `Past the ${MAX_UNUSED_NOTICES} reported one by one, ${matched} (${lines}) matched no finding; remove ${rest.length === 1 ? "it" : "them"}.`,
+      ),
+    );
+  }
+  return findings;
 }

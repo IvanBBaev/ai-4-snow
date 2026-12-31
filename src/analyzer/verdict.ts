@@ -581,7 +581,9 @@ export function judgeScript(script: string, options: JudgeOptions): Verdict {
     suppressions: inline.suppressions,
   });
   const ignored = heldSuppressions(inline.suppressions, policy.held, source);
-  policy.findings.push(...ignored, ...unusedSuppressions(inline.suppressions, [...policy.suppressed, ...policy.held], source));
+  // One by one: a spread of them as arguments overflows the stack on a script with enough comments (FIX-075).
+  for (const finding of ignored) policy.findings.push(finding);
+  for (const finding of unusedSuppressions(inline.suppressions, [...policy.suppressed, ...policy.held], source)) policy.findings.push(finding);
   const warned = [...new Set([...policy.warned, ...ignored.map((f) => f.rule)])];
   if (options.context.protected) policy.findings.forEach(withoutFlagAdvice);
   const visible = policy.findings.filter((f) => options.includeInfo || f.action !== "info");

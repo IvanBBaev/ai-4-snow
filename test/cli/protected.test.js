@@ -479,6 +479,34 @@ test("OD-30 (U16): a dry run on a protected instance judges like check: a read i
   assert.match(write.json.next, /no flag unlocks that/);
 });
 
+test("FIX-028: on a protected instance A4S.count and GlideAggregate on a hot table pass with a PERF-HOT-TABLE-SCAN warning (B-272 revisits it); a read with no limit keeps its block", async () => {
+  const { env, files } = protectedEnv();
+  const counts = {
+    "A4S.count": "return A4S.count('task', 'state=3');\n",
+    GlideAggregate:
+      "var ga = new GlideAggregate('task');\nga.addQuery('state', 3);\nga.addAggregate('COUNT');\nga.query();\nreturn ga.next() ? Number(ga.getAggregate('COUNT')) : 0;\n",
+  };
+  for (const [name, script] of Object.entries(counts)) {
+    writeFileSync(files.READ, script);
+    const instance = answering();
+    const { exit, json, stdout } = await runCli(["run", files.READ, "-i", "prod", ...CONFIRM], { env, fetchImpl: instance.fetchImpl });
+    assert.equal(exit, 0, `${name}: ${stdout}`);
+    assert.deepEqual(
+      json.analysis.findings.map((f) => [f.rule, f.action]),
+      [["PERF-HOT-TABLE-SCAN", "warn"]],
+      name,
+    );
+    const [trailer] = posted(instance)[0]
+      .split("\n")
+      .filter((line) => line.startsWith("// ai-4-snow "));
+    assert.match(trailer, / warned=PERF-HOT-TABLE-SCAN( |$)/, name);
+  }
+  const instance = answering();
+  const { exit, json, stdout } = await runCli(["run", files.PERF, "-i", "prod", ...CONFIRM], { env, fetchImpl: instance.fetchImpl });
+  assert.deepEqual([exit, json.failure], [3, "blocked"], stdout);
+  assert.deepEqual(instance.calls, []);
+});
+
 test("a protected instance gets the wrapper without A4S.mustInsert and A4S.mustUpdate; an unprotected one keeps them", async () => {
   const { env, files } = protectedEnv();
   writeInstance(env, "dev");

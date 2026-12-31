@@ -346,6 +346,17 @@ function traceEscapes(program: AnyNode, scopes: ScopeAnalysis, aliases: GlobalAl
   return { names, parents, untracked, aliases };
 }
 
+/** Whether a function is only constructed, and whether its own name escapes: told once for each function, for all its `this` (FIX-071). */
+const CONSTRUCTED = new WeakMap<AnyNode, boolean>();
+const INNER_NAMES = new WeakMap<AnyNode, boolean>();
+
+/** The answer kept for `fn`, asked for once. */
+function toldOnce(told: WeakMap<AnyNode, boolean>, fn: AnyNode, ask: () => boolean): boolean {
+  let answer = told.get(fn);
+  if (answer === undefined) told.set(fn, (answer = ask()));
+  return answer;
+}
+
 /** A function the script only ever calls as `new F(…)`: its one definition, no other reference. */
 function onlyConstructed(binding: Binding, fn: AnyNode, trace: EscapeTrace): boolean {
   if (binding.definitions.length > 1) return false;
@@ -386,7 +397,7 @@ function thisIsGlobal(chain: readonly AnyNode[], ctx: ScriptContext, trace: Esca
   for (let i = chain.length - 1; i >= 0; i--) {
     const fn = chain[i]!;
     if (!isFunction(fn) || fn.type === "ArrowFunctionExpression") continue;
-    if (innerNameEscapes(fn, ctx, trace)) return true;
+    if (toldOnce(INNER_NAMES, fn, () => innerNameEscapes(fn, ctx, trace))) return true;
     const parent = chain[i - 1];
     if (parent?.type === "Property" && parent.value === fn && parent.kind === "init" && !parent.computed) {
       const key = parent.key.type === "Identifier" ? parent.key.name : parent.key.type === "Literal" ? String(parent.key.value) : undefined;
@@ -401,7 +412,7 @@ function thisIsGlobal(chain: readonly AnyNode[], ctx: ScriptContext, trace: Esca
     if (fn.type === "FunctionDeclaration" && fn.id) binding = ctx.scopes.resolve(fn.id);
     else if (parent?.type === "VariableDeclarator" && parent.init === fn && parent.id.type === "Identifier") binding = ctx.scopes.resolve(parent.id);
     else if (parent?.type === "AssignmentExpression" && parent.right === fn && parent.left.type === "Identifier") binding = ctx.scopes.resolve(parent.left);
-    return !(binding && onlyConstructed(binding, fn, trace));
+    return !toldOnce(CONSTRUCTED, fn, () => binding !== undefined && onlyConstructed(binding, fn, trace));
   }
   return true;
 }

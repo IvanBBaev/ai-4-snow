@@ -601,6 +601,69 @@ test("an unknown short choice code gets no guess at another code; a longer value
   assert.equal(findings[0].fix, "Use a stored value: 1 (New), 2 (In Progress), 3 (On Hold), 6 (Resolved), 7 (Closed), 8 (Canceled).");
 });
 
+test("FIX-029: a read of a parent table takes a child table's choice value; its fix says the listed values are the parent's own", () => {
+  const found = (script) => kbFindings(judge(script).findings);
+  // The child's value alone, with its table named, negated, in a list and in GlideQuery.
+  for (const script of [
+    "var ga = new GlideAggregate('task');\nga.addEncodedQuery('sys_class_name=incident^state=6');\nga.addAggregate('COUNT');\nga.query();",
+    "var gr = new GlideRecord('task');\ngr.addQuery('state', '6');\ngr.query();",
+    "var gr = new GlideRecord('task');\ngr.addQuery('state', '!=', '6');\ngr.query();",
+    "var gr = new GlideRecord('task');\ngr.addQuery('state', 'IN', '3,6,7');\ngr.query();",
+    "new GlideQuery('task').where('state', 6).count();",
+  ])
+    assert.deepEqual(found(script), [], script);
+  const [none, ...more] = found("var gr = new GlideRecord('task');\ngr.addQuery('state', 'IN', '6,99');\ngr.query();");
+  assert.deepEqual([none.rule, none.action, more.length], ["KB-CHOICE-VALUE", "warn", 0]);
+  assert.match(none.message, /'99' is not a choice value of task\.state/);
+  assert.equal(none.fix, "Use a stored value: 1 (New), 2 (Work in Progress), 3 (Closed Complete). Those are task's own: its child tables may have others.");
+  // A child's own list is still the whole list of that child.
+  assert.equal(found("var gr = new GlideRecord('incident');\ngr.addQuery('state', '99');\ngr.query();")[0].fix.includes("child tables"), false);
+  // A bulk write behind the value itself reads the child's rows too; its own verdict stands. A negated one keeps its warning.
+  const bulk = (op) => judge(`var gr = new GlideRecord('task');\ngr.addQuery('state', '${op}', '6');\ngr.query();\ngr.deleteMultiple();`);
+  assert.deepEqual([bulk("=").decision, kbFindings(bulk("=").findings)], ["block", []]);
+  assert.deepEqual([bulk("!=").decision, kbFindings(bulk("!=").findings).map((f) => f.rule)], ["block", ["KB-CHOICE-VALUE"]]);
+  // A parent's label is still a label.
+  assert.deepEqual(found("var gr = new GlideRecord('task');\ngr.addQuery('state', 'Work in Progress');\ngr.query();")[0].suggestions, ["2"]);
+});
+
+test("FIX-029: a read of a reference that may hold names is told it may match no record; sys_dictionary.reference takes a table's name", () => {
+  const found = (table, query) =>
+    kbFindings(judge(`var gr = new GlideRecord('${table}');\ngr.addEncodedQuery('${query}');\ngr.query();`).findings).map((f) => [
+      f.rule,
+      f.action,
+      f.message.slice(f.message.indexOf("; '") + 2),
+      f.fix,
+      f.suggestions,
+    ]);
+  assert.deepEqual(found("sys_dictionary", "internal_type=reference^reference=sys_user"), []);
+  assert.deepEqual(found("sys_dictionary", "reference!=sys_user"), []);
+  assert.deepEqual(found("sys_dictionary", "referenceINsys_user,incident"), []);
+  const byName = "Compare with the table's name.";
+  assert.deepEqual(found("sys_dictionary", "reference=User"), [
+    ["KB-REFERENCE-LITERAL", "warn", "'User' is no table's name in the knowledge, so it may match no record.", byName, undefined],
+  ]);
+  assert.deepEqual(found("sys_dictionary", "reference=Sys_User"), [
+    [
+      "KB-REFERENCE-LITERAL",
+      "warn",
+      "'Sys_User' is the table name 'sys_user' in other letter case, so it may match no record.",
+      "Compare with the table's name 'sys_user'.",
+      undefined,
+    ],
+  ]);
+  // Which of the two another reference to sys_db_object holds, the knowledge does not tell.
+  const either = "If super_class holds table names, compare the table's name; otherwise look the record up and use its sys_id.";
+  assert.deepEqual(found("sys_db_object", "super_class=task"), [
+    ["KB-REFERENCE-LITERAL", "warn", "'task' is a table's name, so it may match no record.", either, ["super_class.name"]],
+  ]);
+  assert.deepEqual(found("sys_db_object", "super_class!=Tables"), [
+    ["KB-REFERENCE-LITERAL", "warn", "'Tables' is neither, so it may exclude no row.", either, ["super_class.name"]],
+  ]);
+  assert.equal(found("sys_db_object", "super_class=Task")[0][2], "'Task' is the table name 'task' in other letter case, so it may match no record.");
+  // A sys_id in capitals is still told as one.
+  assert.match(found("sys_db_object", "super_class=0123456789ABCDEF0123456789ABCDEF")[0][2], /is one in capitals/);
+});
+
 test("KB-REFERENCE-LITERAL says what a value that is no sys_id does to its condition: a negated one excludes nothing", () => {
   const said = (f) => [f.rule, f.action, f.line, f.suggestions, f.message.slice(f.message.indexOf("; '") + 2)];
   const everyRow = (path) => `so the condition excludes nothing: it matches every row whose ${path} has a value.`;
@@ -1194,6 +1257,15 @@ test("FIX-095: past MAX_CHOICE_TABLES child tables, their choices are not read, 
     past[0].message,
     new RegExp(`incident has more than ${kbRule.MAX_CHOICE_TABLES} child tables, whose choices were not read\\. Unless a row holds it`),
   );
+  // A read past it keeps its warning, and says so too (FIX-029).
+  const read = judgeScript("var gr = new GlideRecord('incident');\ngr.addQuery('category', 'zzz');\ngr.query();", {
+    flags: flags({}),
+    context: { protected: false },
+    includeInfo: true,
+    all: true,
+    knowledge: wide(kbRule.MAX_CHOICE_TABLES + 1),
+  });
+  assert.match(kbFindings(read.findings)[0].message, new RegExp(`more than ${kbRule.MAX_CHOICE_TABLES} child tables, whose choices were not read\\.$`));
 });
 
 test("FIX-095: a record followed past MAX_RECORD_STEPS variables is unknown, so its bulk write counts against the negated query (fail closed)", () => {

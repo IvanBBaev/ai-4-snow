@@ -401,6 +401,9 @@ const KEYED_BY_NAME: ReadonlySet<string> = new Set(["sys_glide_object"]);
  */
 const MAYBE_KEYED_BY_NAME: ReadonlySet<string> = new Set(["sys_db_object"]);
 
+/** The references to a MAYBE_KEYED_BY_NAME table known to hold a name, as `table.field` of the defining table (FIX-029). */
+const NAME_KEYED_FIELDS: ReadonlySet<string> = new Set(["sys_dictionary.reference"]);
+
 /**
  * Sys_ids that are no hex GUID, with the tables whose records may have them: the global scope's is
  * `global` (FIX-012's review). Such a value may be a sys_id there, so it is no certain miss.
@@ -2111,6 +2114,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         const ancestors = document || several ? [] : schema.ancestors(target);
         const named = several ? [] : document ? NAMED_SYS_IDS : NAMED_SYS_IDS.filter((n) => ancestors.some((t) => n.tables.includes(t)));
         const byName = kind === "reference" && MAYBE_KEYED_BY_NAME.has(target);
+        const nameKeyed = byName && NAME_KEYED_FIELDS.has(`${def.table}.${def.field}`);
         const records = document ? "records" : `${target} records`;
         const record = document ? "a record's" : `a ${target} record's`;
         // How a value that is no hex sys_id may still be held; undefined when it cannot be.
@@ -2164,6 +2168,31 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           // A text match, a record's own sys_id and a document_id are checked on a query written in
           // bulk only: a read keeps its verdict.
           if ((like || kind !== "reference") && !reached) return;
+          // On a read, a reference that may hold names gets no certain text: the knowledge does not
+          // tell what it holds, and a table's name is what one known to hold names is compared with (FIX-029).
+          if (byName && !reached && !/^[0-9a-f]{32}$/i.test(value)) {
+            const names = schema.tableNames();
+            const isTable = names.includes(value);
+            if (nameKeyed && isTable) continue;
+            const stored = isTable ? undefined : names.find((t) => t.toLowerCase() === value.toLowerCase());
+            const other = stored === undefined ? undefined : `the table name '${stored}' in other letter case`;
+            const may = negated ? "it may exclude no row" : "it may match no record";
+            report(
+              "KB-REFERENCE-LITERAL",
+              use,
+              nameKeyed
+                ? `${use.how}: ${def.field} is a reference to ${target} that holds the table's name; '${value}' is ${other ?? "no table's name in the knowledge"}, so ${may}.`
+                : `${use.how}: ${def.field} is a reference to ${target}, which stores a sys_id or, in some references, the table's name; '${value}' is ${isTable ? "a table's name" : (other ?? "neither")}, so ${may}.`,
+              {
+                // Its display value is a right query where the reference holds a sys_id.
+                ...(!nameKeyed && suggestion !== undefined ? { suggestions: [suggestion] } : {}),
+                fix: nameKeyed
+                  ? `Compare with the table's name${stored === undefined ? "" : ` '${stored}'`}.`
+                  : `If ${def.field} holds table names, compare the table's name; otherwise look the record up and use its sys_id.`,
+              },
+            );
+            continue;
+          }
           const why = doubt(value);
           const message = why
             ? `${use.how}: ${subject}; '${value}' ${why.is}. Unless ${why.unless}, ${voidConsequence(negated, false, use.path)}.` +
@@ -2187,29 +2216,14 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
         if (!choices.length) return;
         const holds = (list: readonly ChoiceDef[], v: string): boolean => list.some((c) => (like ? contains(c.value, v) : c.value === v));
         const held = (v: string): boolean => unchecked(v) || holds(choices, v);
-        // The lists of the table's child tables, whose rows a query on it reads too: read once, on a
-        // bulk write; undefined past MAX_CHOICE_TABLES (FIX-095 review).
-        let children: ChoiceDef[][] | undefined | null = null;
-        const childLists = (): ChoiceDef[][] | undefined => {
-          if (children !== null) return children;
-          const below = schema.descendants(table);
-          if (below.length > MAX_CHOICE_TABLES) return (children = undefined);
-          const owners = new Set(choices.map((c) => c.table));
-          const lists: ChoiceDef[][] = [];
-          for (const child of below) {
-            const list = schema.choices(child, def.field);
-            const owner = list[0]?.table;
-            if (owner === undefined || owners.has(owner)) continue;
-            owners.add(owner);
-            lists.push(list);
-          }
-          return (children = lists);
-        };
+        // The lists of the table's child tables, whose rows a query on it reads too; undefined past
+        // MAX_CHOICE_TABLES (FIX-095 review).
+        const belowLists = (): ChoiceDef[][] | undefined => childChoiceLists(table, def.field, choices, schema);
         // How a value the table's own list does not hold may still be held; undefined when the
         // knowledge proves that no row holds it.
         const doubt = (v: string): { is: string; unless: string } | undefined => {
           const numeric = WHOLE_NUMBER_TYPES.has(def.type);
-          const lists = childLists();
+          const lists = belowLists();
           const bound = { is: `${table} has more than ${MAX_CHOICE_TABLES} child tables, whose choices were not read`, unless: "a row holds it" };
           if (numeric && (like ? /[^0-9\-%_]/.test(v) : !NUMBER_TEXT.test(v))) {
             // A whole number never holds text that is no number. A comparison with one may read such
@@ -2244,6 +2258,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           if (held(value)) continue;
           const reached = negated ? bulk() : undefined;
           if (like && !reached) return;
+          const lists = belowLists();
+          // A child table's value matches that child's rows, so a read of them is right (FIX-029).
+          if (!reached && lists?.some((list) => holds(list, value))) continue;
           let tail = "";
           const certain = reached ? { certain: "warn" as const } : {};
           if (reached) {
@@ -2251,7 +2268,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             whole ??= values.every((v) => !held(v) && doubt(v) === undefined);
             if (why) tail = ` ${why.is}. Unless ${why.unless}, it excludes no row.${reachSentence(reached, false, value, "If so,")}`;
             else tail = reachSentence(reached, whole, value, choiceLead(whole, value));
-          }
+          } else if (!lists) tail = ` ${table} has more than ${MAX_CHOICE_TABLES} child tables, whose choices were not read.`;
           const byLabel = choices.find((c) => c.label.trim().toLowerCase() === value.toLowerCase());
           if (byLabel) {
             report(
@@ -2281,7 +2298,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
                 choices.map((c) => ({ name: c.value, label: c.label })),
                 { spellingFrom: CHOICE_SPELLING },
               ),
-              fix: `Use a stored value: ${listed}${choices.length > 6 ? ", …" : ""}.`,
+              fix:
+                `Use a stored value: ${listed}${choices.length > 6 ? ", …" : ""}.` +
+                (!lists || lists.length ? ` Those are ${table}'s own: its child tables may have others.` : ""),
               confidence: "medium",
               ...certain,
             },

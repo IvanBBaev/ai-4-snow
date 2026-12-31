@@ -120,11 +120,14 @@ test("CORR-UNDEFINED-VAR: a class named like its variable is not a typo of it; a
 });
 
 test("PERF rules use the knowledge's table hierarchy: a child of task is a large table", () => {
-  const script =
-    "var gr = new GlideRecord('incident');\ngr.addQuery('category', 'network');\ngr.orderBy('category');\ngr.setLimit(10);\ngr.query();\nreturn gr.getRowCount();";
-  assert.deepEqual(found(judge(script), "PERF-"), ["PERF-GETROWCOUNT@6:warn"]);
+  const count = (limit) =>
+    `var gr = new GlideRecord('incident');\ngr.addQuery('category', 'network');\ngr.orderBy('category');\ngr.setLimit(${limit});\ngr.query();\nreturn gr.getRowCount();`;
+  // A limit past the bound covers a count of a table the rules take as ordinary, not one of a large table (FIX-027).
+  const script = count(100000);
+  assert.deepEqual(found(judge(script), "PERF-"), ["PERF-LARGE-LIMIT@4:info"]);
+  assert.deepEqual(found(judge(count(10), {}, undefined, knowledge), "PERF-"), ["PERF-HOT-TABLE-SCAN@5:warn"]);
   const verdict = judge(script, {}, undefined, knowledge);
-  assert.deepEqual(found(verdict, "PERF-"), ["PERF-GETROWCOUNT@6:warn", "PERF-HOT-TABLE-SCAN@5:warn"]);
+  assert.deepEqual(found(verdict, "PERF-"), ["PERF-GETROWCOUNT@6:warn", "PERF-HOT-TABLE-SCAN@5:warn", "PERF-LARGE-LIMIT@4:info"]);
   assert.match(verdict.findings.find((f) => f.rule === "PERF-GETROWCOUNT").message, /a large table/);
 });
 

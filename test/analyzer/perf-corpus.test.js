@@ -266,6 +266,111 @@ test("setLimit never bounds deleteMultiple()", () => {
   assert.deepEqual(perf(judge(script("foo").replace("'sys_attachment'", "A4S.params.x ? 'cmdb_ci' : 'sys_attachment'"))), ["PERF-HOT-TABLE-SCAN:warn"]);
 });
 
+test("a bulk write is judged as the query it runs, in every mode, and no limit bounds it", () => {
+  const window = "sys_created_on', '>=', gs.hoursAgoStart(1)";
+  for (const options of Object.values(MODES)) {
+    for (const table of ["sysevent", "ecc_queue"]) {
+      for (const method of ["updateMultiple", "deleteMultiple"]) {
+        const record = (filter) => `var gr = new GlideRecord('${table}');\ngr.addQuery('${filter});\ngr.setLimit(5);\ngr.${method}();`;
+        const query = (filter) => `new GlideQuery('${table}').where('${filter}).limit(5).${method}({ state: 'x' });`;
+        for (const form of [record, query]) {
+          const bare = form("name', 'x'");
+          assert.deepEqual(perfBlocks(judge(bare, { ...options, write: true })), ["PERF-HUGE-TABLE:block"], bare);
+          assert.deepEqual(perfBlocks(judge(form(window), { ...options, write: true })), [], form(window));
+        }
+      }
+    }
+  }
+  const update = (field) => `var gr = new GlideRecord('sys_attachment');\ngr.addQuery('${field}', 'x');\ngr.setLimit(100);\ngr.updateMultiple();`;
+  assert.deepEqual(perf(judge(update("content_type"))), ["PERF-HOT-TABLE-SCAN:warn"]);
+  assert.deepEqual(perf(judge(update("table_sys_id"))), []);
+  const chain = (field) => `new GlideQuery('sys_attachment').where('${field}', 'x').limit(100).deleteMultiple();`;
+  assert.deepEqual(perf(judge(chain("content_type"))), ["PERF-HOT-TABLE-SCAN:warn"]);
+  assert.deepEqual(perf(judge(chain("table_sys_id"))), []);
+});
+
+test("each bulk write of a reused variable is judged by its own table and filter", () => {
+  const two = (first, second) =>
+    [first, second].map(([table, filter]) => `gr = new GlideRecord('${table}');\ngr.addQuery('${filter});\ngr.deleteMultiple();\n`).join("");
+  const window = "sys_created_on', '>=', gs.hoursAgoStart(1)";
+  const script = (first, second) => `var gr;\n${two(first, second)}`;
+  assert.deepEqual(perf(judge(script(["sysevent", window], ["ecc_queue", "state', 'x'"]))), ["PERF-HUGE-TABLE:block"]);
+  assert.deepEqual(perf(judge(script(["sysevent", window], ["ecc_queue", window]))), []);
+  assert.deepEqual(perf(judge(script(["incident", "sys_id', 'x'"], ["sys_attachment", "foo', 'x'"]))), ["PERF-HOT-TABLE-SCAN:warn"]);
+  assert.deepEqual(perf(judge(script(["sys_attachment", "table_sys_id', 'x'"], ["incident", "sys_id', 'x'"]))), []);
+});
+
+test("a getRowCount() is exempt by the read it counts, on a protected instance too", () => {
+  const counted = (body, table = "incident") =>
+    perfBlocks(judge(`var gr = new GlideRecord('${table}');\n${body}\nreturn gr.getRowCount();`, { isProtected: true }));
+  const block = ["PERF-GETROWCOUNT:block"];
+  const next = "gr = new GlideRecord('incident');\n";
+  for (const [body, expected, table] of [
+    ["gr.addQuery('sys_id', 'x');\ngr.query();", []],
+    ["gr.addQuery('number', 'IN', 'x,y');\ngr.query();", []],
+    ["gr.setLimit(10);\ngr.query();", []],
+    ["gr.get('x');", []],
+    [`gr.query();\n${next}gr.setLimit(1);\ngr.query();`, []],
+    ["gr.addQuery('active', true);\ngr.query();", block],
+    ["gr.query();\ngr.setLimit(10);", block],
+    ["gr.query();\ngr.addQuery('sys_id', 'x');", block],
+    [`gr.setLimit(1);\ngr.query();\n${next}gr.query();`, block],
+    // On a large table the limit in force at the last query before the count, not at the first.
+    ["gr.setLimit(1);\ngr.query();\ngr.setLimit(1000000);\ngr.query();", block, "task"],
+    ["gr.setLimit(1);\ngr.query();\ngr.setLimit(5);\ngr.query();", []],
+    // A query or a limit of another function: which of the two runs first is not known.
+    ["[1].forEach(function () { gr.query(); });\ngr.setLimit(1);", block],
+    ["function late() { gr.setLimit(10); }\ngr.query();", block],
+    ["gr.setLimit(10);\nfunction more() { gr.setLimit(1000000); }\nmore();\ngr.query();", block, "task"],
+    // Other code may query a record it is handed; the limit stays the record's.
+    ["function all(r) { r.query(); }\ngr.get('x');\nall(gr);", block],
+    ["gr.setLimit(10);\ngr.query();\nA4S.log(gr);", []],
+    ["gr.addQuery('sys_id', 'IN', '');\ngr.query();", block],
+  ]) {
+    assert.deepEqual(
+      counted(body, table).filter((f) => f.startsWith("PERF-GETROWCOUNT")),
+      expected,
+      body,
+    );
+  }
+  // In a loop the count of the next turn is of the query after it.
+  for (const [table, body, expected] of [
+    ["incident", "gr.get('x');\nfor (var i = 0; i < 2; i++) { n += gr.getRowCount(); gr.query(); }", block],
+    ["task", "gr.setLimit(1);\ngr.query();\nfor (var i = 0; i < 2; i++) { n += gr.getRowCount(); gr.setLimit(1000000); gr.query(); }", block],
+    ["task", "for (var i = 0; i < 2; i++) { gr.setLimit(1); gr.query(); n += gr.getRowCount(); }", []],
+    ["incident", "gr.get('x');\nfor (var i = 0; i < 2; i++) n += gr.getRowCount();\nfor (i = 0; i < 2; i++) gr.query();", []],
+  ]) {
+    const looped = judge(`var n = 0;\nvar gr = new GlideRecord('${table}');\n${body}\nreturn n;`, { isProtected: true });
+    assert.deepEqual(perfBlocks(looped), expected, body);
+  }
+  // A table chosen at run time: a limit bounds the count on every table it may name.
+  const chosen = (n) => `var gr = new GlideRecord(A4S.params.x ? 'incident' : 'task');\ngr.setLimit(${n});\ngr.query();\nreturn gr.getRowCount();`;
+  assert.deepEqual(perfBlocks(judge(chosen(1_000_000), { isProtected: true })), block);
+  assert.deepEqual(perfBlocks(judge(chosen(10), { isProtected: true })), []);
+  // A record that may not be the helper's is judged, but no exemption relies on it.
+  const doubted = "var t = A4S.params.x ? A4S.table : A4S.params.y;\nvar gr = t('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.getRowCount();";
+  assert.deepEqual(perfBlocks(judge(doubted, { isProtected: true })), block);
+});
+
+test("the exemptions of a getRowCount() are judged in time linear in the counts", () => {
+  const read = "gr = new GlideRecord('incident');\ngr.setLimit(1);\ngr.query();\nn += gr.getRowCount();\n";
+  assertLinear(judge, (k) => `var gr, n = 0;\n${read.repeat(k)}return n;`, [500, 4_000], 3, "reused variable");
+  assertLinear(judge, (k) => `var gr, n = 0;\n${read}${"n += gr.getRowCount();\n".repeat(k)}return n;`, [1_000, 8_000], 3, "one read");
+  // Many counts of many reads that share their members: about what the script costs without its counts.
+  const shared = (counts) => (k) =>
+    `var n = 0;\nvar gr = new GlideRecord('incident');\ngr = new GlideRecord('incident');\n${"gr.setLimit(1);\n".repeat(k)}${`gr.query();\n${counts}`.repeat(62)}return n;`;
+  const cost = (script) => {
+    const times = [1, 2, 3].map(() => {
+      const start = process.cpuUsage();
+      judge(script);
+      return process.cpuUsage(start).user;
+    });
+    return Math.min(...times);
+  };
+  const [with_, without] = [shared("n += gr.getRowCount();\n")(4_000), shared("")(4_000)].map(cost);
+  assert.ok(with_ < without * 4, `shared reads: ${with_} against ${without} µs`);
+});
+
 test("the 30 ordinary counts: at most 3 blocks on a protected instance, each with a proven count", () => {
   const counts = read("counts.js")
     .split("\n")

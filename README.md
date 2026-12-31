@@ -1170,7 +1170,7 @@ do not stop the run; they come back in `analysis`.
   another form is a configuration error, and `doctor` shows the pairs. On a large table a read is bounded by a literal
   `setLimit(n)` of at most 10,000, or by a literal `chooseWindow(first, last)` that ends by row
   10,000 after a `setLimit` or `setNoCount()`, judged at a variable's first query, or at each one where it reads several tables: a limit in a variable bounds nothing, no limit bounds
-  an aggregate or a GlideRecord's `deleteMultiple()`, and a condition that matches inside a value (`LIKE`,
+  an aggregate or a bulk write (`updateMultiple()`, `deleteMultiple()`), and a condition that matches inside a value (`LIKE`,
   `CONTAINS`, `ENDSWITH`, `DOES NOT CONTAIN`, `MATCH_RGX`) with no selective field beside it is a
   scan whatever the limit (a search in `123TEXTQUERY321` is not). In a script that writes, the CORR rules that predict a runtime error block too, and so
   does `CORR-UPDATE-UNLOADED`: an `update()`, `updateWithReferences()`, `deleteRecord()` or
@@ -1219,7 +1219,8 @@ do not stop the run; they come back in `analysis`.
   `sys_user_preference` or a data table that no update set captures, counts only as it is spelled.
 - Huge tables: a query on `syslog*`, `sys_audit`, `sysevent`, `sys_email` or `ecc_queue`
   without a `sys_created_on` window (on `sys_audit`: or a filter on `tablename` and
-  `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` included. A window is
+  `documentkey`) is blocked (`PERF-HUGE-TABLE`), `A4S.count(table, query)` and a bulk write
+  (`updateMultiple()`, `deleteMultiple()`; FIX-027) included. A window is
   a lower bound in every alternative of the filter (`=`, `>`, `>=`, `IN`, `BETWEEN`, `ON`,
   `RELATIVEGT`, `RELATIVEGE`; FIX-128): an upper bound alone (`<`, `<=`, `RELATIVELT`,
   `RELATIVELE`) keeps every older row and is none, `RELATIVEEE` is none either, and so is a filter

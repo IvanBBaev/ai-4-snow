@@ -254,6 +254,8 @@ const OUTPUT_CALLS = new Set(["print", "info", "log", "warn", "error", "debug", 
 const GLOBAL_ONLY_GS = new Set(["print", "log", "sleep"]);
 /** Record methods that read the loaded row. */
 const ROW_READS = new Set(["next", "_next", "hasNext", "getValue", "getDisplayValue", "getUniqueValue", "getRowCount", "getAggregate"]);
+/** Record methods that read a field of the row (CORR-GET-UNCHECKED). */
+const FIELD_READS = new Set(["getValue", "getDisplayValue", "getUniqueValue", "getElement"]);
 /** Record methods that neither load nor change the row. */
 const ROW_NEUTRAL = new Set([
   "isValid",
@@ -1877,12 +1879,11 @@ export function correctnessRule(options: CorrectnessRuleOptions = {}): WalkRule 
     }
 
     // CORR-GET-UNCHECKED: get() as a statement, then the fields are read.
+    // FIX-090: fields are read after a get() exactly when the last read of one comes after it.
+    let lastRead = -1;
+    for (const m of record.members) if (m.call ? FIELD_READS.has(m.name ?? "") : !m.assigned) lastRead = Math.max(lastRead, m.member.start);
     for (const get of calls) {
-      if ((get.name !== "get" && get.name !== "_get") || get.used) continue;
-      const readsAfter = record.members.some(
-        (m) => m.member.start > get.call.end && (m.call ? ["getValue", "getDisplayValue", "getUniqueValue", "getElement"].includes(m.name ?? "") : !m.assigned),
-      );
-      if (!readsAfter) continue;
+      if ((get.name !== "get" && get.name !== "_get") || get.used || lastRead <= get.call.end) continue;
       report(ctx, {
         rule: "CORR-GET-UNCHECKED",
         action: "info",

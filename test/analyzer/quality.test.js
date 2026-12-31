@@ -21,7 +21,7 @@ import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, negativeCorpus } from "../support/analyzer-corpus.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { assertSchema } from "../support/schema.mjs";
-import { assertCostRatio, assertLinear } from "../support/timing.mjs";
+import { assertCostRatio, assertLinear, budgetMs } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "build", "bin.js");
@@ -1013,4 +1013,21 @@ test("CORR-STRICT-EQ-ELEMENT's fix reads the element's own field", () => {
   assert.equal(fixOf("gr.getElement('caller_id.manager') !== ''"), "Compare the value: gr.getValue('caller_id.manager') !== …");
   assert.equal(fixOf("gr['state'] === '6'"), "Compare the value: gr.getValue('state') === …");
   assert.equal(fixOf("gr.caller_id.manager === ''"), "Compare the value: gr.getValue('caller_id.manager') === …");
+});
+
+test("CORR-GET-UNCHECKED judges every get() of a record in linear time (FIX-090)", () => {
+  // The slow case: no get() has a field read soon after it, so each one looks to the end.
+  const script = (gets) =>
+    ["var gr = new GlideRecord('incident');", ...Array.from({ length: gets }, (_, i) => `gr.get('id${i}');`), "return gr.getValue('number');"].join("\n");
+  const lines = (analysis) => analysis.findings.filter((f) => f.rule === "CORR-GET-UNCHECKED").map((f) => f.line);
+  assert.deepEqual(lines(analyzeScript(script(3))), [2, 3, 4]);
+  // A get() after the last read, one whose result is used and a field that is only written are no unchecked reads.
+  assert.deepEqual(lines(analyzeScript(`${script(2)}\ngr.get('last');\ngr.short_description = 'x';`)), [2, 3]);
+  assert.deepEqual(lines(analyzeScript("var gr = new GlideRecord('incident');\ngr.get('a');\nif (gr.get('b')) return gr.number.toString();")), [2]);
+  const many = assertLinear(analyzeScript, script, [1_250, 10_000], LINEAR, "get() calls");
+  assert.equal(lines(many).length, 10_000);
+  const started = performance.now();
+  assert.equal(lines(analyzeScript(script(5_000))).length, 5_000);
+  const ms = performance.now() - started;
+  assert.ok(ms < budgetMs(2_000), `5,000 get() calls took ${ms.toFixed(0)} ms`);
 });

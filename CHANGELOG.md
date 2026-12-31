@@ -58,6 +58,8 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A script with thousands of unchecked `get()` calls on one record is judged in linear time: `CORR-GET-UNCHECKED` looks for
+  the last field read of the record once, not once for each `get()`. The findings are the same (FIX-090).
 - A class read off the global object by a key that is a string, written whole, joined or held in a variable
   (`new global['GlideRecord']('sys_user_has_role')`), is the class it names, so the rule of its table reports the write
   on that table (`WRITE-SECURITY-TABLE`, `WRITE-SCHEMA`, …). It was a write on an undetermined table.

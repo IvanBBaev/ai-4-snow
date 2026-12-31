@@ -2695,15 +2695,18 @@ function storedAlong(expr: AnyNode, scopes: ScopeAnalysis, hold: (binding: Bindi
   }
 }
 
-/** A record made in place, which nothing loaded yet: new GlideRecord(…), new GlideRecordSecure(…), A4S.table(…), the helper in any form too (FIX-142). */
-function freshRecord(expr: AnyNode, scopes: ScopeAnalysis, values: Values): boolean {
+/**
+ * A record made in place, which nothing loaded yet: new GlideRecord(…), new GlideRecordSecure(…), A4S.table(…), the helper in any form
+ * too (FIX-142). PAST_BOUND: `table()` of a value past the bounds of `globalThrough`, which may be A4S or not, so it only may be one
+ * (FIX-091).
+ */
+function freshRecord(expr: AnyNode, scopes: ScopeAnalysis, values: Values): boolean | typeof PAST_BOUND {
   const e = valueNode(expr);
   if (e.type === "NewExpression") return mayBeRecord(values.valueOf(e));
-  if (((values.helperRun(e)?.helpers ?? 0) & TABLE_HELPER) !== 0) return true;
   const callee = e.type === "CallExpression" || e.type === "TaggedTemplateExpression" ? calledMember(e) : undefined;
-  if (!callee) return false;
-  const through = globalThrough(callee.object, scopes);
-  return (through === "A4S" || through === PAST_BOUND) && methodName(callee, values) === "table";
+  const through = callee && globalThrough(callee.object, scopes);
+  if (callee && (through === "A4S" || through === PAST_BOUND) && methodName(callee, values) === "table") return through === PAST_BOUND ? PAST_BOUND : true;
+  return ((values.helperRun(e)?.helpers ?? 0) & TABLE_HELPER) !== 0;
 }
 
 /**
@@ -2715,7 +2718,8 @@ function made(expr: AnyNode, scopes: ScopeAnalysis, values: Values, depth = 0): 
   const none: Made = { fresh: false, unloaded: false };
   if (depth > MAX_GUARD_DEPTH) return none;
   const e = valueNode(expr);
-  if (freshRecord(e, scopes, values)) return { fresh: true, unloaded: true };
+  const inPlace = freshRecord(e, scopes, values);
+  if (inPlace) return { fresh: true, unloaded: inPlace !== PAST_BOUND };
   const both = (a: AnyNode, b: AnyNode): Made => {
     const x = made(a, scopes, values, depth + 1);
     const y = made(b, scopes, values, depth + 1);

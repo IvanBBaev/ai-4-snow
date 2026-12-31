@@ -8,7 +8,7 @@
 //   member names, globals read as members of the global object, hoisted string constants, the
 //   script wrapped in a function, an IIFE or a try block. They do not change what the script
 //   does, so every block finding of the original must still be reported, and every one its
-//   fixture expects (`// expect:`), so that a rule that lost findings does not lower its own bar.
+//   fixture expects (`// expect:`), so that a rule that lost listed findings does not lower its own bar.
 // - Injections into the negative corpus: a known write or dangerous call is added to a
 //   read-only script (next to its own GlideRecord where it has one). The injected rule must
 //   be reported.
@@ -27,7 +27,7 @@ export const RECALL_TARGET = 0.98;
 
 /**
  * Tier-R rules whose every finding is a certain block (FIX-074). Two more are such and are not here: FRAME-READ-STRICT, which
- * its own test mutates (frame-strict), and META-TRAILER-FORGED.
+ * its own test mutates (frame-read-strict.test.js), and META-TRAILER-FORGED.
  */
 const CERTAIN_BLOCKS = ["META-HIDDEN-CHAR", "META-WRAPPER-INTERNAL"];
 

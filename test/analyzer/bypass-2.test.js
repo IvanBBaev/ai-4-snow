@@ -3613,6 +3613,12 @@ const NEGATED_BULK_LEFT = [
     ],
   ].map(([name, write]) => [name, kgWhere("GlideRecord", write), REFERENCE, []]),
   ["execute() under an if", kgWhere("GlideMultipleDelete", "if (kgfixRows.next()) kgfixRec.execute();"), REFERENCE, []],
+  [
+    "execute() of a record in a list, under an if",
+    kgWhere("GlideMultipleDelete", "var held = [kgfixRec];\nif (kgfixRows.next()) held[A4S.params.kgfixAt].execute();"),
+    REFERENCE,
+    [],
+  ],
   ["execute() after a return", kgWhere("GlideMultipleDelete", "if (!kgfixRows.next()) return;\nkgfixRec.execute();"), REFERENCE, []],
   // Joined values that may be any text.
   ...[
@@ -3626,6 +3632,39 @@ const NEGATED_BULK_LEFT = [
       "a date whose getter the script sets",
       "var d = new GlideDateTime();\nd.getValue = function () {\n  return A4S.params.kgfixDate;\n};",
       "'x_kg_due>' + d.getValue()",
+    ],
+    [
+      "a date whose conversion the script sets",
+      "var d = new GlideDateTime();\nd.valueOf = function () {\n  return A4S.params.kgfixDate;\n};",
+      "'x_kg_due>' + d",
+    ],
+    [
+      "a date whose class has a conversion the script sets",
+      "GlideDateTime.prototype.valueOf = function () {\n  return A4S.params.kgfixDate;\n};\nvar d = new GlideDateTime();",
+      "'x_kg_due>' + d",
+    ],
+    [
+      "a date whose part the script sets",
+      "var d = new GlideDateTime();\nd.getDate = function () {\n  return A4S.params.kgfixDate;\n};",
+      "'x_kg_due>' + d.getDate()",
+    ],
+    [
+      "a date that gets a function under a name that is not known",
+      "var d = new GlideDateTime();\nd[A4S.params.kgfixName] = function () {\n  return A4S.params.kgfixDate;\n};",
+      "'x_kg_due>' + d",
+    ],
+    [
+      "a part of a variable a date is not all it holds",
+      "var d = new GlideDateTime();\nif (A4S.params.kgfixDate) d = A4S.params.kgfixDate;",
+      "'x_kg_due>' + d.getDate()",
+    ],
+    ["a list a value or a number is pushed on", "var l = [1];\nl.push(A4S.params.kgfixStage || 5);", "'x_kg_stageIN' + l.join(',')"],
+    ["a regular expression as a whole", "", "'x_kg_stage=' + /1^x_kg_owner!=kgfix_name/"],
+    ["a number added to a value", "", "'x_kg_stage=' + (5 + A4S.params.kgfixStage)"],
+    [
+      "a sys_id set by a call under a name that is not known",
+      "var o = new GlideRecord('x_kg_item');\no[A4S.params.kgfixCall]('sys_id', A4S.params.kgfixId);",
+      "'sys_id=' + o.sys_id",
     ],
     ["a sys_id set as a field", "var o = new GlideRecord('x_kg_item');\no.sys_id = A4S.params.kgfixId;", "'sys_id=' + o.sys_id"],
     ["a sys_id set by setValue", "var o = new GlideRecord('x_kg_item');\no.setValue('sys_id', A4S.params.kgfixId);", "'sys_id=' + o.getValue('sys_id')"],

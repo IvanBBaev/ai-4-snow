@@ -1486,7 +1486,9 @@ export function conditions(): Conditions {
       if (depth > MAX_READ_DEPTH || script.unread()) return false;
       const n = unwrap(expr);
       if (n.type === "NewExpression")
-        return DATE_CLASSES.has(globalOf(unwrap(n.callee), ctx) ?? "") && [...DATE_TEXTS, ...DATE_PARTS].every((name) => script.of(name).length === 0);
+        return (
+          DATE_CLASSES.has(globalOf(unwrap(n.callee), ctx) ?? "") && [...DATE_TEXTS, ...DATE_PARTS, "valueOf"].every((name) => script.of(name).length === 0)
+        );
       if (n.type === "CallExpression") {
         const callee = unwrap(n.callee);
         return (

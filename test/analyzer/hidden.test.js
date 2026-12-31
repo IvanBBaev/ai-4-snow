@@ -1453,8 +1453,8 @@ test("a suppression comment of META-HIDDEN-CHAR is not applied and says so; --al
   assert.equal(verdict.next, "Fix the 1 finding(s) with resolve=fix and run again.");
 });
 
-// The mutation recall gate (mutation.test.js) measures the tier-W and X rules; this tier-R rule
-// gets the same two kinds of mutant here.
+// The mutation recall gate (mutation.test.js) runs the transforms on this rule's fixtures too; here
+// it gets both kinds of mutant on its own, with the rule's listed characters injected in turn.
 test("mutation: every transform of the positive fixtures keeps their findings", () => {
   const files = fixtureFiles(RULE).filter((f) => f.startsWith("pos-"));
   assert.ok(files.length >= 6);

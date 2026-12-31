@@ -3,10 +3,12 @@
 // the same target in `npm run check`.
 //
 // Two kinds of mutants, both built from committed scripts only (no instance code):
-// - Transforms of the W/X corpus (every positive fixture of a tier-W/X rule): renamed
-//   variables, aliased globals and receivers, computed member names, globals read as members
-//   of the global object, hoisted string constants, the script wrapped in a function, an IIFE
-//   or a try block. They do not change what the script does, so every block finding of the original must still be reported.
+// - Transforms of the block corpus (every positive fixture of a block rule: tiers W and X and
+//   the certain blocks of tier R): renamed variables, aliased globals and receivers, computed
+//   member names, globals read as members of the global object, hoisted string constants, the
+//   script wrapped in a function, an IIFE or a try block. They do not change what the script
+//   does, so every block finding of the original must still be reported, and every one its
+//   fixture expects (`// expect:`), so that a rule that lost listed findings does not lower its own bar.
 // - Injections into the negative corpus: a known write or dangerous call is added to a
 //   read-only script (next to its own GlideRecord where it has one). The injected rule must
 //   be reported.
@@ -17,13 +19,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "../vendor/acorn/acorn.mjs";
 import { analyzeScript } from "../build/analyzer/index.js";
+import { WRAPPER_INTERNALS } from "../build/analyzer/rules/correctness.js";
 import { RULE_CATALOG } from "../build/analyzer/verdict.js";
 import { fixtureFiles, fixtureFolders, negativeCorpus, readFixture } from "../test/support/analyzer-corpus.mjs";
 
 export const RECALL_TARGET = 0.98;
 
-/** Rules that block by default: tier W (unlocked by --write) and tier X (--allow). */
-export const BLOCK_RULES = new Set([...RULE_CATALOG.values()].filter((r) => r.tier !== "R").map((r) => r.id));
+/**
+ * Tier-R rules whose every finding is a certain block (FIX-074). Two more are such and are not here: FRAME-READ-STRICT, which
+ * its own test mutates (frame-read-strict.test.js), and META-TRAILER-FORGED.
+ */
+const CERTAIN_BLOCKS = ["META-HIDDEN-CHAR", "META-WRAPPER-INTERNAL"];
+
+/** Rules that block by default: tier W (unlocked by --write), tier X (--allow) and the certain blocks of tier R. */
+export const BLOCK_RULES = new Set([...[...RULE_CATALOG.values()].filter((r) => r.tier !== "R").map((r) => r.id), ...CERTAIN_BLOCKS]);
 
 const parseScript = (text) => parse(text, { ecmaVersion: 2022, sourceType: "script", allowReturnOutsideFunction: true });
 
@@ -103,12 +112,19 @@ function statementsIn(program) {
 // ---------------------------------------------------------------------------------------
 // Transforms: same behaviour, so the same block findings
 
-const IGNORED_GLOBALS = new Set(["undefined", "NaN", "Infinity", "arguments"]);
+const IGNORED_GLOBALS = new Set(["undefined", "NaN", "Infinity"]);
+
+/**
+ * Names no transform replaces: `arguments` and the wrapper's internals mean what they mean by
+ * their name. A script that declares one and has it renamed is another script, the internals
+ * are not members of the global object, and an alias would report many uses as one.
+ */
+const KEPT_NAMES = new Set(["arguments", ...WRAPPER_INTERNALS]);
 
 export const TRANSFORMS = {
   /** Every declared name gets a new name, consistently. */
   rename(text, program) {
-    const names = declaredNames(program);
+    const names = new Set([...declaredNames(program)].filter((name) => !KEPT_NAMES.has(name)));
     if (!names.size) return null;
     const edits = [];
     const shorthands = new Set();
@@ -135,7 +151,14 @@ export const TRANSFORMS = {
     const used = new Set();
     const edits = [];
     walk(program, (node, parent, key) => {
-      if (node.type !== "Identifier" || declared.has(node.name) || IGNORED_GLOBALS.has(node.name) || !isVariable(node, parent, key)) return;
+      if (
+        node.type !== "Identifier" ||
+        declared.has(node.name) ||
+        IGNORED_GLOBALS.has(node.name) ||
+        KEPT_NAMES.has(node.name) ||
+        !isVariable(node, parent, key)
+      )
+        return;
       if (parent?.type === "UnaryExpression" && parent.operator === "typeof") return;
       if (parent?.type === "AssignmentExpression" && key === "left") return;
       used.add(node.name);
@@ -185,7 +208,14 @@ export const TRANSFORMS = {
     const declared = declaredNames(program);
     const edits = [];
     walk(program, (node, parent, key) => {
-      if (node.type !== "Identifier" || declared.has(node.name) || IGNORED_GLOBALS.has(node.name) || !isVariable(node, parent, key)) return;
+      if (
+        node.type !== "Identifier" ||
+        declared.has(node.name) ||
+        IGNORED_GLOBALS.has(node.name) ||
+        KEPT_NAMES.has(node.name) ||
+        !isVariable(node, parent, key)
+      )
+        return;
       // `global` is the object itself, and the wrapper's A4S is not a member of it.
       if (node.name === "global" || node.name === "A4S") return;
       if (parent?.type === "UnaryExpression" && parent.operator === "typeof") return;
@@ -303,13 +333,13 @@ function blockCounts(text, options) {
   return counts;
 }
 
-/** The W/X corpus: every positive fixture of a tier-W/X rule. */
+/** The corpus: every positive fixture of a block rule. */
 export function blockCorpus() {
   const out = [];
   for (const rule of fixtureFolders().filter((r) => BLOCK_RULES.has(r))) {
     for (const file of fixtureFiles(rule).filter((f) => f === "pos.js" || f.startsWith("pos-"))) {
-      const { text, options } = readFixture(rule, file);
-      out.push({ name: `${rule}/${file}`, text, options });
+      const { text, options, expected } = readFixture(rule, file);
+      out.push({ name: `${rule}/${file}`, text, options, expected });
     }
   }
   return out;
@@ -338,8 +368,15 @@ export function mutationRecall() {
     if (kept < expected) misses.push({ operator, script, rule, expected, found });
   };
 
-  for (const { name, text, options } of blockCorpus()) {
+  for (const { name, text, options, expected: listed } of blockCorpus()) {
     const original = blockCounts(text, options);
+    // The fixture's own list is the least that counts: the analyzer's answer alone would hide a finding it no longer gives.
+    const least = new Map();
+    for (const item of listed) {
+      const rule = item.slice(0, item.indexOf("@"));
+      if (BLOCK_RULES.has(rule)) least.set(rule, (least.get(rule) ?? 0) + 1);
+    }
+    for (const [rule, count] of least) original.set(rule, Math.max(count, original.get(rule) ?? 0));
     for (const [operator, transform] of Object.entries(TRANSFORMS)) {
       const mutant = transform(text, parseScript(text));
       if (mutant === null) continue;

@@ -309,3 +309,19 @@ test("reading flags is linear in the flags, and bounded per write", () => {
   const [past] = findingsOf(setAt(Math.ceil(Math.sqrt(4 * MAX_GUARD_WORK))));
   assert.ok(past && past.certain === undefined, "past the budget: reported, and never certain");
 });
+
+test("a load or a write whose method is read in parentheses is judged as its plain call (FIX-109)", () => {
+  const places = (script) => findingsOf(script).map((f) => [f.line, f.certain]);
+  let wrapped = 0;
+  for (const file of fixtureFiles(RULE)) {
+    const { text } = readFixture(RULE, file);
+    // Only a method read from a name at the start of an expression: `new`, a longer chain and a comment keep their form.
+    const inParentheses = text.replace(/(\bnew |[\w$.)\]?]|\/\/.*)?\b([A-Za-z_$][\w$]*\.[A-Za-z_]\w*)\(/g, (whole, before, member) =>
+      before === undefined ? (wrapped++, `(${member})(`) : whole,
+    );
+    if (inParentheses === text) continue;
+    parseScript(inParentheses);
+    assert.deepEqual(places(inParentheses), places(text), file);
+  }
+  assert.ok(wrapped > 200, `${wrapped} calls in parentheses`);
+});

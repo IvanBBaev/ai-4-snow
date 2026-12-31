@@ -3788,7 +3788,9 @@ function unloadedWriteRule(tracker: RecordTracker, raw: boolean): { rule: WalkRu
       const unloads = unloadsIn(site, group);
       const last = lastReset(site, group);
       const resetLoops = resetLoopsOf(site, group);
-      const holds = (load: AnyNode): boolean => load.start >= last && resetLoops.every((loop) => repeats(loop, load));
+      // Compared from the method, which is where the load is noted as an unload: the call `(gr.get)(id)` starts before it (FIX-109).
+      const startOf = (load: AnyNode): number => ((load.type === "CallExpression" && calledMember(load)) || load).start;
+      const holds = (load: AnyNode): boolean => startOf(load) >= last && resetLoops.every((loop) => repeats(loop, load));
       // Shared only when the root holds one record: one of its values may be a record object at all.
       const evidence = rootValues(group.root).single ? group.members : new Set<Binding>([site.binding]);
       // An alias that may hold the record of an earlier turn is this record only where it was just written;

@@ -3358,6 +3358,9 @@ const kgTested = (body, negated = "'x_kg_owner', '!=', 'kgfix_name'") =>
 /** The same with one sys_id in a variable. */
 const kgTestedOne = (body) =>
   `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nvar kgfixId = '';\n${body}\nvar kgfixRec = new GlideRecord('x_kg_item');\nkgfixRec.addQuery('sys_id', kgfixId);\nkgfixRec.deleteMultiple();`;
+/** A query on a stage and `write`, which a test on the negated query's rows decides. */
+const kgWhere = (made, write) =>
+  `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nvar kgfixRec = new ${made}('x_kg_item');\nkgfixRec.addQuery('x_kg_stage', A4S.params.kgfixStage);\n${write}`;
 const IS_ROW = "kgfixRows.getUniqueValue() === A4S.params.kgfixId";
 const PUSH = "kgfixDrop.push(A4S.params.kgfixId);";
 const kgView = (condition) => `var kgfixRec = new GlideRecord('u_incident_view');\nkgfixRec.${condition};\nkgfixRec.deleteMultiple();`;
@@ -3496,6 +3499,112 @@ const NEGATED_BULK_LEFT = [
     UNREAD,
     [],
   ],
+  [
+    "a value a variable may hold before it is counted",
+    kgOther("var i = A4S.params.kgfixStage;\nif (A4S.params.kgfixMore) i++;\nkgfixRec.addEncodedQuery('x_kg_stage=' + i);"),
+    UNREAD,
+  ],
+  [
+    "a value that may be chosen beside a known one",
+    kgOther("var i = A4S.params.kgfixMore ? '1' : A4S.params.kgfixStage;\nkgfixRec.addEncodedQuery('x_kg_stage=' + i);"),
+    UNREAD,
+  ],
+  [
+    "a list a value that is not known is pushed on",
+    kgOther("var l = [1];\nl.push(A4S.params.kgfixStage);\nkgfixRec.addEncodedQuery('x_kg_stageIN' + l.join(','));"),
+    UNREAD,
+  ],
+  [
+    "a list with an element that is not known",
+    kgOther("var l = [1];\nl[0] = A4S.params.kgfixStage;\nkgfixRec.addEncodedQuery('x_kg_stageIN' + l.join(','));"),
+    UNREAD,
+  ],
+  [
+    "a loop's name joined to an encoded query",
+    kgOther("var k;\nfor (k in A4S.params) gs.info('kgfix');\nkgfixRec.addEncodedQuery('x_kg_stage=' + k);"),
+    UNREAD,
+  ],
+  [
+    "a list handed to code that is not read",
+    kgOther("var l = [1];\nA4S.params.kgfixCall(l);\nkgfixRec.addEncodedQuery('x_kg_stageIN' + l.join(','));"),
+    UNREAD,
+  ],
+  [
+    "a chain of alternatives of which the last narrows nothing",
+    kgOnly("kgfixRec.addQuery('x_kg_stage', 1).addOrCondition('x_kg_stage', 2).addOrCondition('x_kg_note', '!=', 'kgfix_none');"),
+    UNFILTERED,
+    [],
+  ],
+  // Review of FIX-253: each way a test reaches the write, with no loop over the query's rows.
+  ...[
+    ["a break", "for (var i = 0; i < 2; i++) {\n  if (kgfixRows.getRowCount() > i) break;\n  kgfixStage = '2';\n}"],
+    ["a continue", "for (var i = 0; i < 2; i++) {\n  if (kgfixRows.getRowCount() > i) continue;\n  kgfixStage = '2';\n}"],
+    ["a throw", "try {\n  if (kgfixRows.next()) throw 1;\n  kgfixStage = '2';\n} catch (e) {}"],
+    ["a return", "(function () {\n  if (kgfixRows.next()) return;\n  kgfixStage = '2';\n})();"],
+    [
+      "a break of an outer loop",
+      "a: for (var i = 0; i < 2; i++) {\n  for (var j = 0; j < 2; j++) {\n    if (kgfixRows.getRowCount() > i) break a;\n  }\n  kgfixStage = '2';\n}",
+    ],
+    [
+      "a continue of an outer loop",
+      "a: for (var i = 0; i < 2; i++) {\n  for (var j = 0; j < 2; j++) {\n    if (kgfixRows.getRowCount() > i) continue a;\n  }\n  kgfixStage = '2';\n}",
+    ],
+    ["a break of a block", "a: {\n  if (kgfixRows.next()) break a;\n  kgfixStage = '2';\n}"],
+    ["`?:`", "kgfixRows.next() ? (kgfixStage = '2') : 0;"],
+    ["`&&`", "kgfixRows.next() && (kgfixStage = '2');"],
+    ["`||`", "kgfixRows.next() || (kgfixStage = '2');"],
+    ["a switch", "switch (kgfixRows.getRowCount()) {\n  case 1:\n    kgfixStage = '2';\n}"],
+    ["a case of a switch", "switch (A4S.params.kgfixCount) {\n  case kgfixRows.getRowCount():\n    kgfixStage = '2';\n}"],
+    ["do…while", "do {\n  kgfixStage += '2';\n} while (kgfixRows.next());"],
+    ["a for", "for (; kgfixRows.next(); ) kgfixStage = '2';"],
+    ["the update of a for", "for (; kgfixRows.next(); kgfixStage = '2') {}"],
+    ["a count", "kgfixStage = 1;\nif (kgfixRows.next()) kgfixStage++;"],
+    ["an addition", "kgfixStage = 1;\nif (kgfixRows.next()) kgfixStage += 1;"],
+    ["a callback", "[1].forEach(function () {\n  if (kgfixRows.next()) kgfixStage = '2';\n});"],
+    ["a callback's parameter", "[kgfixRows.next() ? '1' : '2'].forEach(function (x) {\n  kgfixStage = x;\n});"],
+    ["a function in a variable", "var pick = function () {\n  return kgfixRows.next() ? '1' : '2';\n};\nkgfixStage = pick();"],
+    ["a call of a function in a variable", "var pick = function () {\n  kgfixStage = '2';\n};\nif (kgfixRows.next()) pick();"],
+    ["a list", "var kgfixList = [];\nif (kgfixRows.next()) kgfixList.push('1');\nkgfixStage = kgfixList.join(',');"],
+    ["a test before a thousand others", `if (kgfixRows.next()) kgfixStage = '2';\n${"if (A4S.params.kgfixMore) kgfixStage = '2';\n".repeat(1000)}`],
+  ].map(([name, then]) => [`a value a test sets by ${name}`, kgStageOf(`var kgfixStage = '1';\n${then}`), REFERENCE, []]),
+  ...[
+    ["a bulk delete under an if", `if (kgfixRows.next()) ${KG_BULK}`],
+    ["a bulk delete after `&&`", `kgfixRows.next() && ${KG_BULK}`],
+    ["a delete per row under an if", "kgfixRec.query();\nwhile (kgfixRec.next()) if (kgfixRows.next()) kgfixRec.deleteRecord();"],
+    [
+      "an update per row under an if",
+      "kgfixRec.query();\nif (kgfixRows.next())\n  while (kgfixRec.next()) {\n    kgfixRec.x_kg_stage = 2;\n    kgfixRec.update();\n  }",
+    ],
+  ].map(([name, write]) => [name, kgWhere("GlideRecord", write), REFERENCE, []]),
+  ["execute() under an if", kgWhere("GlideMultipleDelete", "if (kgfixRows.next()) kgfixRec.execute();"), REFERENCE, []],
+  ["execute() after a return", kgWhere("GlideMultipleDelete", "if (!kgfixRows.next()) return;\nkgfixRec.execute();"), REFERENCE, []],
+  // Joined values that may be any text.
+  ...[
+    ["a list joined by `+` that a value is pushed on", "var l = [1];\nl.push(A4S.params.kgfixStage);", "'x_kg_stageIN' + l"],
+    ["a call that decodes text", "", "'x_kg_stage=' + decodeURIComponent(A4S.params.kgfixStage)"],
+    ["a regular expression", "", "'x_kg_stage=' + /1^x_kg_owner!=kgfix_name/.source"],
+    ["the mark of a value that holds no text, spelled by the script", "", "'x_kg_stage=' + A4S.params.kgfixStage + '\\uFFFE'"],
+    ["a date's text in a format the script gives", "var d = new GlideDateTime();", "'x_kg_due>' + d.getByFormat(A4S.params.kgfixFormat)"],
+    ["a variable a date is not all it holds", "var d = new GlideDateTime();\nd = A4S.params.kgfixDate;", "'x_kg_due>' + d"],
+    [
+      "a date whose getter the script sets",
+      "var d = new GlideDateTime();\nd.getValue = function () {\n  return A4S.params.kgfixDate;\n};",
+      "'x_kg_due>' + d.getValue()",
+    ],
+    ["a sys_id set as a field", "var o = new GlideRecord('x_kg_item');\no.sys_id = A4S.params.kgfixId;", "'sys_id=' + o.sys_id"],
+    ["a sys_id set by setValue", "var o = new GlideRecord('x_kg_item');\no.setValue('sys_id', A4S.params.kgfixId);", "'sys_id=' + o.getValue('sys_id')"],
+    [
+      "a sys_id set by a setter in a variable",
+      "var o = new GlideRecord('x_kg_item');\nvar f = o.setValue;\nf('sys_id', A4S.params.kgfixId);",
+      "'sys_id=' + o.sys_id",
+    ],
+    [
+      "a sys_id set under a name that is not known",
+      "var o = new GlideRecord('x_kg_item');\no[A4S.params.kgfixField] = A4S.params.kgfixId;",
+      "'sys_id=' + o.sys_id",
+    ],
+    ["a sys_id of an object that is no record", "var o = { sys_id: A4S.params.kgfixId };", "'sys_id=' + o.sys_id"],
+  ].map(([name, before, text]) => [`${name}, joined to an encoded query`, kgOther(`${before}\nkgfixRec.addEncodedQuery(${text});`), UNREAD]),
 ];
 
 for (const [name, script, rule, allow = ["WRITE-UNFILTERED-BULK"]] of NEGATED_BULK_LEFT) {
@@ -3572,6 +3681,47 @@ const NEGATED_BULK_KEPT = [
     "a test on the query's rows that decides a log line only",
     `var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nwhile (kgfixRows.next()) if (${IS_ROW}) gs.info('kgfix');\n${kgOther("kgfixRec.addQuery('sys_id', A4S.params.kgfixId);")}`,
   ],
+  ...[
+    ["getValue()", "d.getValue()"],
+    ["`+`", "d"],
+    ["toString()", "d.toString()"],
+    ["getDate()", "d.getDate()"],
+    ["getLocalDate()", "d.getLocalDate()"],
+    ["gs.yesterday()", "gs.yesterday()"],
+  ].map(([name, text]) => [
+    `a date joined to an encoded query by ${name}`,
+    kgOther(`var d = new GlideDateTime();\nkgfixRec.addEncodedQuery('x_kg_due>' + ${text});`),
+  ]),
+  ["a list of known numbers pushed on, joined by `+`", kgOther("var l = [1];\nl.push(2);\nkgfixRec.addEncodedQuery('x_kg_stageIN' + l);")],
+  [
+    "a record created in a loop a test on the query's rows starts",
+    "var kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_owner', '!=', 'kgfix_name');\nkgfixRows.query();\nvar kgfixNew = new GlideRecord('x_kg_other');\nkgfixNew.addQuery('x_kg_stage', 1);\nif (kgfixRows.next())\n  for (var i = 0; i < 3; i++) {\n    kgfixNew.initialize();\n    kgfixNew.x_kg_stage = 1;\n    kgfixNew.insert();\n  }",
+  ],
+  ["a counter joined to an encoded query", kgOther("var i = A4S.params.kgfixStage * 1;\ni++;\nkgfixRec.addEncodedQuery('x_kg_stage=' + i);")],
+  [
+    "a number taken from a count joined to an encoded query",
+    kgOther("var i = A4S.params.kgfixStage * 1;\ni -= 2;\nkgfixRec.addEncodedQuery('x_kg_stage=' + i);"),
+  ],
+  ["a loop's counter joined to an encoded query", kgOther("for (var i = 0; i < 1; i++) gs.info('kgfix');\nkgfixRec.addEncodedQuery('x_kg_stage=' + i);")],
+  ["added numbers joined to an encoded query", kgOther("var i = A4S.params.kgfixStage * 1;\nkgfixRec.addEncodedQuery('x_kg_stage=' + (i + 1));")],
+  ["a chosen number joined to an encoded query", kgOther("var i = A4S.params.kgfixStage ? 1 : 2;\nkgfixRec.addEncodedQuery('x_kg_stage=' + i);")],
+  ["a number with a fallback joined to an encoded query", kgOther("kgfixRec.addEncodedQuery('x_kg_stage=' + (parseInt(A4S.params.kgfixStage, 10) || 1));")],
+  ["a list's length joined to an encoded query", kgOther("var l = [];\nl.push(1);\nkgfixRec.addEncodedQuery('x_kg_stage=' + l.length);")],
+  [
+    "a list of numbers in a variable joined to an encoded query",
+    kgOther("var l = [1, A4S.params.kgfixStage * 1];\nkgfixRec.addEncodedQuery('x_kg_stageIN' + l.join(','));"),
+  ],
+  [
+    "collected sys_ids joined to an encoded query",
+    kgOther(
+      "var l = [];\nvar kgfixRows = new GlideRecord('x_kg_item');\nkgfixRows.addQuery('x_kg_stage', 1);\nkgfixRows.query();\nwhile (kgfixRows.next()) l.push(kgfixRows.getUniqueValue());\nkgfixRec.addEncodedQuery('sys_idIN' + l.join(','));",
+    ),
+  ],
+  [
+    "conditions copied from a query of which one narrows",
+    `var kgfixSource = new GlideRecord('x_kg_item');\nkgfixSource.addQuery('x_kg_note', '!=', 'kgfix_none');\n${kgOnly("kgfixRec.addEncodedQuery(kgfixSource.getEncodedQuery());\nkgfixRec.addQuery('x_kg_stage', 1);")}`,
+  ],
+  ["a chain of alternatives that each narrow", kgOnly("kgfixRec.addQuery('x_kg_stage', 1).addOrCondition('x_kg_stage', 2).addOrCondition('x_kg_stage', 3);")],
 ];
 
 for (const [name, script] of NEGATED_BULK_KEPT) {
@@ -3584,7 +3734,7 @@ for (const [name, script] of NEGATED_BULK_KEPT) {
   });
 }
 
-test("many tests on a query's rows and many writes they decide take time linear in both (FIX-253)", () => {
+test("a thousand tests on a query's rows and a thousand writes they decide are judged (FIX-253)", () => {
   const script = (n) => {
     const lines = [
       "var kgfixRows = new GlideRecord('x_kg_item');",

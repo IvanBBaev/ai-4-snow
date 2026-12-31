@@ -551,9 +551,6 @@ const ALTERNATIVES: ReadonlySet<string> = new Set(["addOrCondition", "orWhere", 
 /** The stand-in for the conditions before a step of a query built step by step. */
 const isBefore = (term: QueryTerm): boolean => term.field?.name === "sys_id" && term.operator === "ISEMPTY";
 
-/** A write that makes a row and changes none. */
-const INSERTS = /\binsert(?!OrUpdate)/i;
-
 /** A write that may reach a query's rows. */
 interface WriteSite {
   /** How the finding names it: `deleteMultiple()`, `A4S.mustUpdate()`, `gr[…]()`. */
@@ -1947,6 +1944,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       };
       /** The writes whose rows are selected by values from each record's rows, by record key; under `unknown`, by values the analyzer cannot follow. */
       let valueWrites: Map<string, WriteSite[]> | undefined;
+      /** The writes a test on rows decides, and those of them where the analyzer cannot name the rows, or stopped at its step limit. */
+      const decided: WriteSite[] = [];
+      const undecided: WriteSite[] = [];
       const writesBy = (mine: RecordKeys): readonly WriteSite[] => {
         if (!valueWrites) {
           valueWrites = new Map();
@@ -1955,7 +1955,9 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             const from = reader.sources(w.record, w.selects ?? []);
             const keys = new Set(from === "unknown" ? [from] : from.flatMap((of) => (of === "unknown" ? [of] : [...of])));
             // A test on a query's rows may choose the values, or whether a write of other rows runs, as well as a value of one does (FIX-253).
-            const by = reader.deciders(w.record, w.selects ?? [], w.bulk || (repeats(w) && !INSERTS.test(w.what)) ? w.at : undefined);
+            const by = reader.deciders(w.record, w.selects ?? [], w.bulk || repeats(w) ? w.at : undefined);
+            if (by === "unknown" || by.size > 0) decided.push(w);
+            if (by === "unknown" || by.has("unknown")) undecided.push(w);
             for (const key of by === "unknown" ? [by] : by) keys.add(key);
             for (const key of keys) {
               const held = valueWrites.get(key);
@@ -1964,8 +1966,10 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
             }
           }
         }
-        if (mine === "unknown") return valueWrites.size > 0 && reader.rowsRead(mine) ? [...valueWrites.values()].flat() : [];
-        return [...mine].flatMap((key) => valueWrites!.get(key) ?? []).concat(reader.rowsRead(mine) ? (valueWrites.get("unknown") ?? []) : []);
+        // Which rows a test reads is known by the test itself; a value's, only where the record's values are read at all.
+        const read = reader.rowsRead(mine);
+        if (mine === "unknown") return read ? [...valueWrites.values()].flat() : decided;
+        return [...mine].flatMap((key) => valueWrites!.get(key) ?? []).concat(read ? (valueWrites.get("unknown") ?? []) : undecided);
       };
       /** The sites on a record that may be `mine`, without a look at every other record's. */
       const byRecord = <T extends { readonly record: AnyNode | undefined }>(sites: readonly T[]): ((mine: RecordKeys) => readonly T[]) => {

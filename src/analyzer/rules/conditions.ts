@@ -40,7 +40,7 @@ import type {
 } from "../../../vendor/acorn/acorn.mjs";
 import { childrenOf, isFunction, staticPropertyName, valueFlow, type FunctionNode } from "../ast.js";
 import { QUERY_SCRIPT_DATA } from "../encoded-query.js";
-import type { Binding } from "../scope.js";
+import type { Binding, Definition } from "../scope.js";
 import { aliasedGlobalName, chainStep, globalName, MAX_UNION, mayBeOther } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { assigned } from "./assigned.js";
@@ -48,6 +48,7 @@ import { conditionNames, type ConditionNames, type HeldNames, type HeldRecords, 
 import { heldLists } from "./held-lists.js";
 import { multipleMade, multipleName, multipleRecord } from "./multiple-class.js";
 import { unseenNegation } from "./negated-text.js";
+import { DATE_CLASSES } from "./query-script.js";
 import { UNKNOWN_OPERAND, unwrap } from "./records.js";
 
 import type { Runs } from "./runs.js";
@@ -55,7 +56,10 @@ import { scriptWrites } from "./script-writes.js";
 import { ELEMENT_CALLBACKS } from "./table-args.js";
 
 /** An unknown operand that holds no text of the script or its data: a number, a sys_id, a date. It ends no condition (FIX-253). */
-const PLAIN_OPERAND = `${UNKNOWN_OPERAND}\uFFFE`;
+const PLAIN_MARK = "\uFFFE";
+const PLAIN_OPERAND = `${UNKNOWN_OPERAND}${PLAIN_MARK}`;
+/** The script's own text, which may not pass for the mark. */
+const unmarked = (text: string): string => text.replaceAll(PLAIN_MARK, "\uFFFD");
 /** Whether an unknown operand in the text may hold a `^` and a whole condition after it. */
 export const mayHoldCondition = (text: string): boolean => text.replaceAll(PLAIN_OPERAND, "").includes(UNKNOWN_OPERAND);
 
@@ -293,7 +297,17 @@ const TEXT_RESULTS: ReadonlySet<string> = new Set([...[...PURE].filter((m) => m 
 const KEY_SETTERS: ReadonlySet<string> = new Set(["setValue", "setDisplayValue", "setNewGuidValue", "applyEncodedQuery", "applyTemplate"]);
 const CONVERSIONS: ReadonlySet<string> = new Set(["String", "Number", "Boolean", "parseInt", "parseFloat"]);
 /** Platform functions that return nothing a script put there: the date and user helpers, and the clock. */
-const PLAIN_CALLS: ReadonlySet<string> = new Set([...QUERY_SCRIPT_DATA.helpers.map((h) => h.name), "gs.now", "gs.nowDateTime", "gs.getUserName"]);
+const PLAIN_CALLS: ReadonlySet<string> = new Set([
+  ...QUERY_SCRIPT_DATA.helpers.map((h) => h.name),
+  "gs.now",
+  "gs.nowDateTime",
+  "gs.yesterday",
+  "gs.getUserName",
+]);
+
+/** What a date of the platform gives in its own format, whatever it was made of; a format of the script's own may hold any text. */
+const DATE_TEXTS: ReadonlySet<string> = new Set(["getValue", "toString", "getNumericValue"]);
+const DATE_PARTS: ReadonlySet<string> = new Set(["getDate", "getLocalDate", "getTime", "getLocalTime"]);
 
 const bare = (name: string): string => (name.startsWith("global.") ? name.slice("global.".length) : name);
 /** What holds statements that run one after the other; a `for` head runs before its body. */
@@ -355,6 +369,8 @@ export function conditions(): Conditions {
   const handedOn: AnyNode[] = [];
   /** What a function is run on by `.call`, `.apply`, `.bind` or `Reflect.apply`. */
   const ranOn: Array<AnyNode | undefined> = [];
+  /** The calls that run the write of a GlideMultiple record. */
+  const executes: Array<{ readonly on: AnyNode; readonly at: AnyNode }> = [];
   /** Calls that select rows by their arguments; undefined: arguments the analyzer does not read. */
   const keyed: Array<{ on: AnyNode | undefined; args: readonly AnyNode[] | undefined }> = [];
   const constructed = new Map<string, AnyNode | undefined>();
@@ -530,6 +546,7 @@ export function conditions(): Conditions {
       if (field === undefined || field === "sys_id") setsKey = true;
     }
     if (name !== undefined && KEPT.has(name)) kept.push(object);
+    if (name === "execute") executes.push({ on: object, at: callee.property });
     noteMade(node, ctx);
     const global = globalOf(callee, ctx);
     if (global === "GlideQuery.parse") {
@@ -872,6 +889,8 @@ export function conditions(): Conditions {
     if (!called) {
       if (name !== undefined && KEY_SETTERS.has(name)) setsKey = true;
       const typed = kinds(object, ctx);
+      // A field written under a key the analyzer cannot read may be the sys_id.
+      if (name === undefined && typed.has("GR") && parent?.type === "AssignmentExpression" && parent.left === node) setsKey = true;
       // A field of a row, also under a key the analyzer cannot read; on a value it cannot type, the sys_id.
       if (typed.has("GR") ? name === undefined || !adds(name) : name === "sys_id" && typed.has("Unknown")) rowReads.push(object);
     }
@@ -1245,7 +1264,7 @@ export function conditions(): Conditions {
      */
     const fragments: Read<QueryText | undefined> = once(undefined, (n, depth) => {
       const known = strings(n, depth);
-      if (known) return { texts: known, copies: [] };
+      if (known) return { texts: known.map(unmarked), copies: [] };
       switch (n.type) {
         case "BinaryExpression":
           return n.operator === "+" ? joinedText(operands(n), depth) : opaque(n);
@@ -1269,8 +1288,10 @@ export function conditions(): Conditions {
         case "Identifier": {
           const binding = bindingOf(n);
           if (!binding) return opaque();
-          const held = heldText(binding, depth + 1);
-          return settled(binding, n) ? held : either([held, { texts: [UNKNOWN_OPERAND], copies: [] }]);
+          const read = heldText(binding, depth + 1);
+          // A list holds what is pushed on it later too.
+          const held = read?.texts.includes(PLAIN_OPERAND) && !holdsNoText(n) ? either([read, { texts: [UNKNOWN_OPERAND], copies: [] }]) : read;
+          return settled(binding, n) ? held : either([held, { texts: [holdsNoText(n) ? PLAIN_OPERAND : UNKNOWN_OPERAND], copies: [] }]);
         }
         default:
           return opaque(n);
@@ -1307,6 +1328,7 @@ export function conditions(): Conditions {
           ? [undefined]
           : binding.definitions.map((d): QueryText | undefined => {
               if (d.kind === "compound" && d.operator === "+=" && d.node.type === "AssignmentExpression") return step(fragments(d.node.right, depth));
+              if (counts(d)) return number();
               if ((d.kind !== "init" && d.kind !== "assign") || !d.value) return opaque();
               const value = unwrap(d.value);
               const all = value.type === "BinaryExpression" && value.operator === "+" ? operands(value) : [];
@@ -1347,7 +1369,7 @@ export function conditions(): Conditions {
       // Numbers before the first text are added up, not joined: what they give is not read.
       let spelled = isText;
       for (const [at, part] of parts.entries()) {
-        const read: QueryText | undefined = typeof part === "string" ? { texts: [part], copies: [] } : fragments(part, depth + 1);
+        const read: QueryText | undefined = typeof part === "string" ? { texts: [unmarked(part)], copies: [] } : fragments(part, depth + 1);
         if (!read) return undefined;
         for (const copy of read.copies) copies.add(copy);
         const text = typeof part === "string" || ctx.valueOf(part).every((v) => v.kind === "Str") || read.texts.some((t) => /[=^!<>]/.test(t));
@@ -1364,6 +1386,10 @@ export function conditions(): Conditions {
     /** A part that is not read: taken for a value, unless a string of the script that negates a condition may be in it. */
     const opaque = (n?: AnyNode): QueryText | undefined =>
       unseenText() ? undefined : { texts: [n && holdsNoText(n) ? PLAIN_OPERAND : UNKNOWN_OPERAND], copies: [] };
+    /** Whether a write leaves a number whatever was held before: `i++`, `i -= 2`. */
+    const counts = (d: Definition): boolean => d.kind === "update" || (d.kind === "compound" && /^[-*/%]=$/.test(d.operator ?? ""));
+    /** What `i++` or `i -= 2` leaves: a number, which spells no condition. */
+    const number = (): QueryText | undefined => (unseenText() ? undefined : { texts: [PLAIN_OPERAND], copies: [] });
     /**
      * Whether the value can hold no `^`: a number, a sys_id a record gives, what a date or user
      * helper returns, or a list of nothing but those, joined by text without one.
@@ -1374,6 +1400,7 @@ export function conditions(): Conditions {
       for (let steps = 0, next = queue.pop(); next; next = queue.pop()) {
         if (++steps > MAX_SOURCE_STEPS) return false;
         const n = unwrap(next);
+        if (isDate(n)) continue;
         const text = ctx.values.stringOf(n);
         if (text !== undefined) {
           if (text.includes("^")) return false;
@@ -1407,10 +1434,9 @@ export function conditions(): Conditions {
             if (binding.definitions.length === 0) return false;
             let list = false;
             for (const d of binding.definitions) {
-              if (d.kind === "update") continue;
-              if (d.kind === "compound" && d.node.type === "AssignmentExpression") {
-                if (d.operator === "+=") queue.push(d.node.right);
-              } else if ((d.kind === "init" || d.kind === "assign") && d.value) {
+              if (counts(d) || ((d.kind === "init" || d.kind === "assign") && d.value && isDate(d.value))) continue;
+              if (d.kind === "compound" && d.operator === "+=" && d.node.type === "AssignmentExpression") queue.push(d.node.right);
+              else if ((d.kind === "init" || d.kind === "assign") && d.value) {
                 queue.push(d.value);
                 list ||= !isText(unwrap(d.value));
               } else return false;
@@ -1444,6 +1470,7 @@ export function conditions(): Conditions {
             const name = staticPropertyName(callee);
             if (name === "getUniqueValue" && givesKey(callee.object)) break;
             if (name === "getValue" && args.length === 1 && givesKey(callee.object) && ctx.values.stringOf(args[0]!) === "sys_id") break;
+            if (args.length === 0 && DATE_TEXTS.has(name ?? "") && isDate(callee.object)) break;
             if (name !== "toString" && name !== "join") return false;
             queue.push(callee.object, ...args);
             break;
@@ -1453,6 +1480,22 @@ export function conditions(): Conditions {
         }
       }
       return true;
+    };
+    /** Whether the value is a date the script makes of the platform's class, or a part of one: as text, it holds only what the platform formats. */
+    const isDate = (expr: AnyNode, depth = 0): boolean => {
+      if (depth > MAX_READ_DEPTH || script.unread()) return false;
+      const n = unwrap(expr);
+      if (n.type === "NewExpression")
+        return DATE_CLASSES.has(globalOf(unwrap(n.callee), ctx) ?? "") && [...DATE_TEXTS, ...DATE_PARTS].every((name) => script.of(name).length === 0);
+      if (n.type === "CallExpression") {
+        const callee = unwrap(n.callee);
+        return (
+          callee.type === "MemberExpression" && n.arguments.length === 0 && DATE_PARTS.has(staticPropertyName(callee) ?? "") && isDate(callee.object, depth + 1)
+        );
+      }
+      // A variable of one value: more would be followed again and again.
+      const [only, ...more] = n.type === "Identifier" ? (bindingOf(n)?.definitions ?? []) : [];
+      return only !== undefined && more.length === 0 && only.kind === "init" && only.value !== undefined && isDate(only.value, depth + 1);
     };
     /** Whether the value is a record whose sys_id is the platform's: the script gives none one of its own. */
     const givesKey = (n: AnyNode): boolean => {
@@ -2028,7 +2071,14 @@ export function conditions(): Conditions {
       const keys = keysOf(record);
       if (keys !== "unknown") selecting(keys);
       for (const arg of extra) todo.push({ node: arg, test: false });
-      if (at) under(at);
+      if (at) {
+        under(at);
+        // What a GlideMultiple record writes is written where it is run, not where it is made.
+        for (const run of executes) {
+          const of = keysOf(run.on);
+          if (keys === "unknown" || of === "unknown" || [...of].some((key) => keys.has(key))) under(run.at);
+        }
+      }
       while (todo.length > 0 && steps <= MAX_SOURCE_STEPS) {
         const { node, test } = todo.pop()!;
         steps++;

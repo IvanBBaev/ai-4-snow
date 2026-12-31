@@ -1950,7 +1950,7 @@ export function conditions(): Conditions {
         if (placed[mid]!.node.start <= at.start) low = mid + 1;
         else high = mid;
       }
-      let g = placed[low - 1];
+      let g: Guard | undefined = placed[low - 1];
       while (g && g.node.end < at.end) g = g.up;
       return g;
     };

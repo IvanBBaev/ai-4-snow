@@ -282,11 +282,17 @@ const boundOn =
   (c: Condition): boolean =>
     c.field !== undefined && keys.includes(c.field) && boundsRows(c.operator, operators) && c.empty !== true;
 
-/** What PERF-UNBOUNDED-QUERY and PERF-GETROWCOUNT exempt: a limit, on a large table one that bounds the read, one row, and a sys_id or number. */
-const exempt = (filter: Filter, large: boolean): boolean =>
+/**
+ * What PERF-UNBOUNDED-QUERY and PERF-GETROWCOUNT exempt: a limit, on a large table one that bounds the
+ * read, one row, and a sys_id or number (with `valued`, only one whose value is not known to be none).
+ */
+const exempt = (filter: Filter, large: boolean, valued = false): boolean =>
   (large ? filter.bounded : filter.limited) ||
   filter.single ||
-  filterHolds(filter, (c) => (c.field === "sys_id" || c.field === "number") && (c.operator === "=" || c.operator.toUpperCase() === "IN"));
+  filterHolds(
+    filter,
+    (c) => (c.field === "sys_id" || c.field === "number") && (c.operator === "=" || c.operator.toUpperCase() === "IN") && !(valued && c.empty === true),
+  );
 
 /** `filter` as a bulk write runs it: no limit or window bounds it. */
 const unlimited = (filter: Filter): Filter => ({ ...filter, limit: undefined, limited: false, bounded: false });
@@ -744,35 +750,47 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
 
   /**
    * Whether a `getRowCount()` of the record counts a read that PERF-UNBOUNDED-QUERY's exemptions cover
-   * (FIX-027): a sys_id or number, or a limit. A filter the analyzer cannot read covers nothing here.
-   * What follows the query it counts in the same function does not count, nor does a record that may be
-   * anything else. A variable written more than once is judged by every read the call may belong to.
+   * (FIX-027): a sys_id or number, or a limit. The count is of the last query before it, so the filter
+   * is the one in force there: what follows that query is left out, and every limit before it must hold.
+   * The exemption has to stand in the count's own function, and no query of the record in another one: the
+   * order of the two is not known. A filter the analyzer cannot read covers nothing here, nor does a
+   * record that may be anything else. A variable written more than once is judged by every read the call
+   * may belong to.
    */
   const boundedCounts = (record: RecordUse, ctx: FinishContext): ((count: MemberUse) => boolean) => {
     const isQuery = (m: MemberUse): boolean => m.call !== undefined && m.name !== undefined && RECORD_QUERY.has(m.name);
     const large = (table: string | null): boolean => table === ANY_TABLE || size(table) === "large";
-    const covered = (uses: readonly MemberUse[], tables: ReadonlyArray<string | null>): boolean => {
+    const holds = (uses: readonly MemberUse[], tables: ReadonlyArray<string | null>): boolean => {
       const filter = filterOf(record, tracker, ctx, uses);
-      // A get() reads one row; beside a query() it says nothing of the rows that one reads.
-      filter.single = filter.single && !uses.some(isQuery);
+      // A get() reads one row; beside a query(), or where other code may query the record, it says nothing.
+      filter.single = filter.single && !record.escapes && !uses.some(isQuery);
       filter.limited = firstReadLimited(uses);
-      return exempt(filter, tables.some(large));
+      return exempt(filter, tables.some(large), true);
+    };
+    const covered = (count: MemberUse, uses: readonly MemberUse[], tables: ReadonlyArray<string | null>): boolean => {
+      const own = (m: MemberUse): boolean => m.fn === count.fn;
+      let last: MemberUse | undefined;
+      for (const m of uses) {
+        if (!isQuery(m)) continue;
+        if (!own(m)) return false;
+        if (m.member.end < count.member.end && (last === undefined || m.member.end > last.member.end)) last = m;
+      }
+      const end = (last ?? count).member.end;
+      const before = uses.filter((m) => (isQuery(m) ? m === last : !own(m) || m.member.end <= end));
+      const mine = before.filter(own);
+      return holds(mine, tables) && (mine.length === before.length || holds(before, tables));
     };
     let reads: RecordRead[] | undefined;
+    // Counts times the reads each may belong to. Past the bound the answer is no (fail closed): the cost stays linear.
     let judged = 0;
+    const within = (more: number): boolean => (judged += more) <= MAX_QUERIES_PER_RECORD;
     return (count) => {
-      // Past the bound the answer is no (fail closed): the cost stays linear.
-      if (record.doubted || judged++ >= MAX_QUERIES_PER_RECORD) return false;
-      const own = (m: MemberUse): boolean => m.fn === count.fn && m.member.end < count.member.end;
-      const upTo = (uses: readonly MemberUse[]): MemberUse[] => {
-        const last = uses.reduce((end, m) => (isQuery(m) && own(m) ? Math.max(end, m.member.end) : end), -1);
-        const end = last < 0 ? count.member.end : last;
-        return uses.filter((m) => m.fn !== count.fn || m.member.end <= end);
-      };
-      if (record.binding.definitions.filter((d) => d.value).length < 2) return covered(upTo(record.members), [record.table]);
+      if (record.doubted || judged >= MAX_QUERIES_PER_RECORD) return false;
+      if (record.binding.definitions.filter((d) => d.value).length < 2) return within(1) && covered(count, record.members, [record.table]);
       reads ??= recordReads(record, tracker, args, calls, ctx, RECORD_QUERY) ?? [];
       const mine = reads.filter((read) => read.uses.includes(count));
-      return mine.length > 0 && mine.every((read) => !read.pooled && covered(upTo(read.uses), read.tables.length > 0 ? read.tables : [record.table]));
+      if (mine.length === 0 || !within(mine.length)) return false;
+      return mine.every((read) => !read.pooled && covered(count, read.uses, read.tables.length > 0 ? read.tables : [record.table]));
     };
   };
 

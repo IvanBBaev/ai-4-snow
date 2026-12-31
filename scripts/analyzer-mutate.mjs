@@ -5,8 +5,8 @@
 // Two kinds of mutants, both built from committed scripts only (no instance code):
 // - Transforms of the W/X corpus (every positive fixture of a tier-W/X rule): renamed
 //   variables, aliased globals and receivers, computed member names, globals read as members
-//   of the global object, hoisted string constants, the script wrapped in a function, an IIFE or a try block. They do not change
-//   what the script does, so every block finding of the original must still be reported.
+//   of the global object, hoisted string constants, the script wrapped in a function, an IIFE
+//   or a try block. They do not change what the script does, so every block finding of the original must still be reported.
 // - Injections into the negative corpus: a known write or dangerous call is added to a
 //   read-only script (next to its own GlideRecord where it has one). The injected rule must
 //   be reported.
@@ -193,6 +193,8 @@ export const TRANSFORMS = {
       if (parent?.type === "UpdateExpression") return;
       // `global['eval'](s)` runs `s` in the global scope, another run than `eval(s)`.
       if (node.name === "eval") return;
+      // Quoted, a character the engine reads another way in code (META-HIDDEN-CHAR) is data.
+      if (!/^[\w$]+$/.test(node.name)) return;
       if (parent?.type === "Property" && parent.shorthand) return;
       edits.push({ start: node.start, end: node.end, text: `global['${node.name}']` });
     });

@@ -270,8 +270,9 @@ test("the listed reads pass in a frame, on unprotected and protected profiles", 
 
 test("the analyzer's mutation transforms keep every finding of each excluded form, and add one to a listed read only by design", () => {
   const count = (text) => analyzeScript(text, { frame: true }).findings.filter((f) => f.rule === RULE).length;
-  // A listed global taken as a value is refused (alias-globals); wrap-try adds gs.error, which prints.
-  const BY_DESIGN = new Set(["alias-globals", "wrap-try"]);
+  // A listed global taken as a value (alias-globals) or read off the global object (global-member) is refused;
+  // wrap-try adds gs.error, which prints.
+  const BY_DESIGN = new Set(["alias-globals", "global-member", "wrap-try"]);
   // Wrapped in a function, the body's arguments are that function's own, no longer the wrapper's.
   const MEANING_CHANGED = { "pos-wrapper-arguments.js": new Set(["wrap-function", "wrap-iife"]) };
   for (const file of [...FORMS, ...READS]) {

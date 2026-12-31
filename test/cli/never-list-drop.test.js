@@ -200,10 +200,10 @@ test("B-035: p19 and each TableUtils drop, in each form, are refused on a protec
 test("FIX-154 review round 3: a drop of a table the analyzer cannot resolve is refused whatever the allow, as the same GlideRecord write is; one the parameters name waits for the allow", async () => {
   const run = dropHome();
   for (const script of [
-    `new global['TableUtils']('${TABLE}').drop();\nreturn 1;`,
+    `new global[gs.getProperty('x_acme.class')]('${TABLE}').drop();\nreturn 1;`,
     "new TableUtils().drop(['x', 'acme', 'tmp'].join('_'));\nreturn 1;",
     "var s = gs.getProperty('x_acme.suffix');\nnew TableUtils('x_acme_' + s).drop();\nreturn 1;",
-    `new global['GlideRecord']('${TABLE}').deleteMultiple();\nreturn 1;`,
+    `new global[gs.getProperty('x_acme.class')]('${TABLE}').deleteMultiple();\nreturn 1;`,
   ]) {
     const checked = await run(["check", "--write", "--reason", "x"], script);
     const allow = approvalsOf(checked.json.analysis.findings, (f) => RULE_CATALOG.get(f.rule)?.tier === "X" && !f.never);
@@ -227,6 +227,29 @@ test("FIX-154 review round 3: a drop of a table the analyzer cannot resolve is r
     [],
     allowed.stdout,
   );
+});
+
+// FIX-069: a string key names the class as a dot does, so its drop is judged on its table: tier X on an ordinary one,
+// refused on one of the never list.
+test("FIX-069: a drop of a class read off the global object by a string key is judged as the dotted form's", async () => {
+  const run = dropHome();
+  for (const [table, never] of [
+    [TABLE, false],
+    ["sys_audit", true],
+  ]) {
+    const rules = async (type) =>
+      (await run(["check", "--write", "--reason", "x"], `new ${type}('${table}').drop();\nreturn 1;`)).json.analysis.findings
+        .filter((f) => f.action === "block" && f.rule !== "EXEC-DYNAMIC-MEMBER")
+        .map((f) => [f.rule, Boolean(f.never)]);
+    const dotted = await rules("global.TableUtils");
+    assert.deepEqual(await rules("global['TableUtils']"), dotted, table);
+    assert.ok(dotted.some(([rule]) => rule === "WRITE-SCHEMA") || never, table);
+    assert.equal(
+      dotted.some(([, isNever]) => isNever),
+      never,
+      table,
+    );
+  }
 });
 
 // A drop taken by destructuring is a method taken without a call (EXEC-DYNAMIC-MEMBER). Destructuring

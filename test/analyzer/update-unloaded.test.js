@@ -215,6 +215,45 @@ test("the bounds of the path search hold exactly at their limit", () => {
     const [found] = findingsOf(viaApi("kgfixApi", `var kgfixApi = ${"(0, ".repeat(n)}A4S${")".repeat(n)};`));
     assert.ok(found && found.certain === undefined, `${n} sequences around A4S`);
   }
+  // With no load at all the write is certain up to the bound only: past it the record's maker is unknown (FIX-091).
+  const unread = (api, setup) => [
+    `${setup}\nvar kgfixRecord = ${api}.table('x_kg_ticket');\nkgfixRecord.update();`,
+    `${setup}\n${api}.table('x_kg_ticket').update();`,
+  ];
+  const certainty = (scripts) => scripts.map((script) => findingsOf(script).map((f) => f.certain));
+  for (const [n, certain] of [
+    [MAX_RECORD_ALIASES - 1, true],
+    [MAX_RECORD_ALIASES, undefined],
+    [4 * MAX_RECORD_ALIASES, undefined],
+  ]) {
+    assert.deepEqual(certainty(unread(`kgfixApi${n}`, apiChain(n))), [[certain], [certain]], `${n} aliases of A4S, no get()`);
+  }
+  for (const [n, certain] of [
+    [MAX_GUARD_DEPTH, true],
+    [MAX_GUARD_DEPTH + 1, undefined],
+  ]) {
+    const inSequences = `${"(0, ".repeat(n)}A4S${")".repeat(n)}`;
+    assert.deepEqual(certainty(unread(inSequences, "")), [[certain], [certain]], `${n} sequences around A4S, no get()`);
+    assert.deepEqual(certainty(unread("kgfixApi", `var kgfixApi = ${inSequences};`)), [[certain], [certain]], `an alias of ${n} sequences, no get()`);
+  }
+  // A table taken from A4S itself is known however many variables pass it on, so its record stays a certain one.
+  const taken = apiChain(4 * MAX_RECORD_ALIASES).replace("A4S", "A4S.table");
+  assert.ok(taken.includes("A4S.table"));
+  assert.deepEqual(certainty([`${taken}\nkgfixApi${4 * MAX_RECORD_ALIASES}.call(null, 'x_kg_ticket').update();`]), [[true]], "a passed-on A4S.table, .call()");
+  // --force lowers the finding past a bound, and only there.
+  const forced = (script) => ruleIn(verdict(script, { write: true, reason: "r", force: true }));
+  for (const [n, action] of [
+    [MAX_RECORD_ALIASES - 1, "block/fix"],
+    [MAX_RECORD_ALIASES, "warn/fix"],
+  ]) {
+    for (const script of unread(`kgfixApi${n}`, apiChain(n))) assert.deepEqual(forced(script), [action], `${n} aliases of A4S, --force`);
+  }
+  for (const [n, action] of [
+    [MAX_GUARD_DEPTH, "block/fix"],
+    [MAX_GUARD_DEPTH + 1, "warn/fix"],
+  ]) {
+    for (const script of unread(`${"(0, ".repeat(n)}A4S${")".repeat(n)}`, "")) assert.deepEqual(forced(script), [action], `${n} sequences around A4S, --force`);
+  }
   const helper = (method) =>
     `var kgfixRecord = new GlideRecord('x_kg_ticket');\nkgfixRecord.get('KGFIX_MISSING');\n${apiChain(MAX_RECORD_ALIASES)}\nkgfixApi${MAX_RECORD_ALIASES}.${method}(kgfixRecord);\nkgfixRecord.update();`;
   const named = (script) => findingsOf(script).map((f) => f.message.split(" ")[0]);

@@ -64,6 +64,9 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- `CORR-UPDATE-UNLOADED` is uncertain for `table()` called on a value past the bounds of the search for `A4S` (64 aliases or
+  32 sequences), also when the script loads nothing at all. The value may not be `A4S`, so `--force` and a suppression
+  comment lower the finding (FIX-091).
 - A script with thousands of unchecked `get()` calls on one record is judged in linear time: `CORR-GET-UNCHECKED` looks for
   the last field read of the record once, not once for each `get()`. The findings are the same (FIX-090).
 - A script whose own constructor writes thousands of fields and is made thousands of times is judged in linear time: what

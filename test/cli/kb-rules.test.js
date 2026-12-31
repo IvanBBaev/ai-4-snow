@@ -148,9 +148,10 @@ test("run --kb judges the script against the current build, also when the named 
   const now = () => TAKEN + 2 * DAY;
   const checked = await runCli(["check", "-", "-i", "dev"], { env, stdin: READ, now });
   assert.deepEqual([checked.json.analysis.knowledge.build, kbFinding(checked.json)], [current, undefined]);
+  // Without its limit the read keeps a PERF warning: `run` leaves `analysis` out when nothing is found.
   const { exit, json } = await runCli(["run", "-", "-i", "dev", "--kb", build], {
     env,
-    stdin: READ,
+    stdin: READ.replace("gr.setLimit(5);\n", ""),
     fetchImpl: fakeFetch(scriptsBackground(scriptResult(3))).fetchImpl,
     now,
   });

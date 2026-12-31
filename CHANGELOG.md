@@ -41,6 +41,18 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 - In a script that parses, a use of `A4S` that may run what the object prototype holds with `A4S` as its
   `this` (a member the wrapper does not define, a join with text, any comparison, a conversion to a
   number) puts the helpers in doubt, as it did where the script does not parse (FIX-244).
+- A bulk write (`updateMultiple()`, `deleteMultiple()`, a GlideRecord's and a GlideQuery's) runs its filter's query
+  itself, so the rules of scans judge it as one: on a huge table such as `sysevent` or `ecc_queue` it needs a
+  `sys_created_on` window with a lower bound or `--allow-heavy` (`PERF-HUGE-TABLE`), and on a large table an
+  unselective one warns (`PERF-HOT-TABLE-SCAN`), whatever its limit. A clean-up bounded only from above
+  (`sys_created_on < …`) is refused too, as its read is. Before, only a GlideRecord's `deleteMultiple()` on a large
+  table warned (FIX-027).
+
+### Fixed
+
+- `getRowCount()` is no `PERF-GETROWCOUNT` finding, a block on a protected instance, where the read it counts is one
+  that `PERF-UNBOUNDED-QUERY` exempts: by `sys_id` or `number`, with a limit, or a `get()`. A filter the analyzer cannot
+  read is still reported (FIX-027).
 
 ## [0.1.0-rc.1] - 2026-12-26
 

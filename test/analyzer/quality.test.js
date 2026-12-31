@@ -5,9 +5,11 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { analyzeScript, createSource, parseSource } from "../../build/analyzer/index.js";
 import { MAX_TYPO_WORK, TYPO_UNREAD, editDistance, typoIndex } from "../../build/analyzer/rules/correctness.js";
 import { MAX_GLIDE_QUERY_PATHS, MAX_GLIDE_QUERY_STEPS, MAX_QUERIES_PER_RECORD, perfRule } from "../../build/analyzer/rules/perf.js";
@@ -370,6 +372,27 @@ test("PERF-HUGE-TABLE on a GlideQuery: past 16 paths or the step bound, the read
     ].join("\n");
   assert.deepEqual(heavy(steps(MAX_GLIDE_QUERY_STEPS - 2)), ["high"]);
   assert.deepEqual(heavy(steps(MAX_GLIDE_QUERY_STEPS - 1)), ["medium"]);
+});
+
+test("PERF-HUGE-TABLE on GlideQuery variables written from each other gives one verdict, whatever the stack's size (FIX-116)", async () => {
+  // Each variable leads back to the other, so the search ends at the step bound, before the constructor.
+  const script = ["var b, a;", "a = b.where('level', 2);", "b = a;", "a = new GlideQuery('syslog');", "return a.select('message').toArray(5);"].join("\n");
+  const findings = (text) => analyzeScript(text, { es: "es2021" }).findings.map((f) => `${f.rule}:${f.confidence ?? "high"}`);
+  const here = findings(script);
+  assert.deepEqual(here, ["PERF-HUGE-TABLE:medium"]);
+  for (const stackSizeMb of [0.5, 4]) {
+    const worker = new Worker(
+      `const { parentPort, workerData } = require("node:worker_threads");
+      import(workerData.analyzer).then(({ analyzeScript }) => {
+        const { findings } = analyzeScript(workerData.script, { es: "es2021" });
+        parentPort.postMessage(findings.map((f) => \`\${f.rule}:\${f.confidence ?? "high"}\`));
+      });`,
+      { eval: true, resourceLimits: { stackSizeMb }, workerData: { analyzer: new URL("../../build/analyzer/index.js", import.meta.url).href, script } },
+    );
+    const [there] = await once(worker, "message");
+    await worker.terminate();
+    assert.deepEqual(there, here, `a stack of ${stackSizeMb} MB`);
+  }
 });
 
 test("PERF-HUGE-TABLE stays linear with many writes of a helper's table and many calls of the helper (FIX-006)", () => {

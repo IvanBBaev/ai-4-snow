@@ -1339,6 +1339,8 @@ function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: F
   let possible = 0;
   /** The huge tables of every constructor reached, for a search the bounds cut short. */
   const reached = new Set<string>();
+  /** Variables whose definitions are still to follow, the last one first; a stack of its own, so that no depth depends on Node's (FIX-116). */
+  const pending: { definitions: readonly Definition[]; next: number; links: ReadonlyArray<{ name: string; call: CallNode }> }[] = [];
   const follow = (start: AnyNode, inherited: ReadonlyArray<{ name: string; call: CallNode }>): void => {
     const links = [...inherited];
     let current: AnyNode = start;
@@ -1364,7 +1366,7 @@ function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: F
       if (current.type === "Identifier") {
         const binding = ctx.scopes.resolve(current);
         if (!binding) return;
-        for (const definition of binding.definitions) if (definition.value) follow(unwrap(definition.value), links);
+        pending.push({ definitions: binding.definitions, next: 0, links });
         return;
       }
       break;
@@ -1388,6 +1390,12 @@ function glideQuerySites(node: CallNode, method: string, args: TableArgs, ctx: F
     }
   };
   follow(receiver, [{ name: method, call: node }]);
+  while (pending.length > 0 && !cut) {
+    const variable = pending[pending.length - 1]!;
+    const definition = variable.definitions[variable.next++];
+    if (!definition) pending.pop();
+    else if (definition.value) follow(unwrap(definition.value), variable.links);
+  }
   if (cut) {
     const tables = new Set(reached);
     for (const v of ctx.valueOf(receiver)) {

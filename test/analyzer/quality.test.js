@@ -21,7 +21,7 @@ import { writeKnowledge } from "../../build/knowledge/store.js";
 import { KB_FIXTURES, negativeCorpus } from "../support/analyzer-corpus.mjs";
 import { plausible } from "../support/knowledge.mjs";
 import { assertSchema } from "../support/schema.mjs";
-import { assertCostRatio, assertLinear, budgetMs } from "../support/timing.mjs";
+import { assertCostRatio, assertLinear, budgetMs, costOf } from "../support/timing.mjs";
 import { closeBeforeCleanup, tempDir } from "../support/tmp.mjs";
 
 const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "build", "bin.js");
@@ -1024,10 +1024,9 @@ test("CORR-GET-UNCHECKED judges every get() of a record in linear time (FIX-090)
   // A get() after the last read, one whose result is used and a field that is only written are no unchecked reads.
   assert.deepEqual(lines(analyzeScript(`${script(2)}\ngr.get('last');\ngr.short_description = 'x';`)), [2, 3]);
   assert.deepEqual(lines(analyzeScript("var gr = new GlideRecord('incident');\ngr.get('a');\nif (gr.get('b')) return gr.number.toString();")), [2]);
-  const many = assertLinear(analyzeScript, script, [1_250, 10_000], LINEAR, "get() calls");
-  assert.equal(lines(many).length, 10_000);
-  const started = performance.now();
-  assert.equal(lines(analyzeScript(script(5_000))).length, 5_000);
-  const ms = performance.now() - started;
+  const many = assertLinear(analyzeScript, script, [2_500, 20_000], LINEAR, "get() calls");
+  assert.equal(lines(many).length, 20_000);
+  const { ms, result } = costOf(() => analyzeScript(script(5_000)));
+  assert.equal(lines(result).length, 5_000);
   assert.ok(ms < budgetMs(2_000), `5,000 get() calls took ${ms.toFixed(0)} ms`);
 });

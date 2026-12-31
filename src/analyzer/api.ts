@@ -601,7 +601,8 @@ let last: { node: AnyNode; values: Values; parent: AnyNode | undefined; key: str
 function findEffects(node: AnyNode, ctx: EffectContext): EffectMatch[] {
   if (node.type === "CallExpression" || node.type === "TaggedTemplateExpression") return methodEffects(node, ctx);
   if (node.type === "Identifier" && !isVariableName(ctx.parent, ctx.key ?? "")) return [];
-  if (node.type === "Identifier" || (node.type === "MemberExpression" && !node.computed)) {
+  // `global['GlideMultipleUpdate']` is the class its key names, so its table argument is read too (FIX-069).
+  if (node.type === "Identifier" || node.type === "MemberExpression") {
     // A local alias of a global is matched where it is called (`var G = GlideMultipleUpdate;
     // new G('sys_user')`), so the call's table argument is known.
     const name = globalName(node, ctx.scopes) ?? (ctx.key === "callee" || ctx.key === "tag" ? aliasedGlobalName(node, ctx.scopes) : undefined);

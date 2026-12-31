@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSource, parseSource } from "../../build/analyzer/index.js";
 import { analyzeScopes } from "../../build/analyzer/scope.js";
-import { createValues, describeValue, globalName, MAX_UNION, mayBeOther, UNKNOWN } from "../../build/analyzer/values.js";
+import { aliasedGlobalName, createValues, describeValue, globalName, MAX_UNION, mayBeOther, UNKNOWN } from "../../build/analyzer/values.js";
 
 // The abstract value of the last statement's expression, rendered with describeValue.
 const valueOfLast = (script, options) => {
@@ -499,6 +499,49 @@ test("globalName: dotted names rooted in an unbound identifier", () => {
   const scopes = analyzeScopes(parsed.program);
   const names = parsed.program.body.slice(1).map((s) => globalName(s.expression, scopes));
   assert.deepEqual(names, ["sn_ws.RESTMessageV2", undefined, "gs"]);
+});
+
+test("globalName: a member of the global object by a key that folds to a string is its dotted form (FIX-069)", () => {
+  const nameOf = (script) => {
+    const parsed = parseSource(createSource(script));
+    assert.ok(parsed.ok, "the script must parse");
+    const scopes = analyzeScopes(parsed.program);
+    const { expression } = parsed.program.body.at(-1);
+    return globalName(expression, scopes) ?? aliasedGlobalName(expression, scopes);
+  };
+  for (const script of [
+    "global['GlideRecord']",
+    "global['Glide' + 'Record']",
+    "global[`Glide${'Record'}`]",
+    "var k = 'Glide' + 'Record'; global[k]",
+    "var k = 'GlideRecord'; if (x) k = 'Glide' + 'Record'; global[k]",
+    "var g = global; g['GlideRecord']",
+    "var C = global['GlideRecord']; C",
+  ])
+    assert.equal(nameOf(script), "global.GlideRecord", script);
+  assert.equal(nameOf("global['sn_ws'].RESTMessageV2"), "global.sn_ws.RESTMessageV2");
+  for (const script of [
+    "global[k]",
+    "global[f()]",
+    "global[1]",
+    "global['Glide' + k]",
+    "global[`Glide${k}`]",
+    "global['sn_ws.RESTMessageV2']",
+    "global['']",
+    "k = 'GlideRecord'; global[k]",
+    "var k = 'Glide'; k += 'Record'; global[k]",
+    "var k = 'GlideRecord'; if (x) k = 'GlideAggregate'; global[k]",
+    "var k = k; global[k]",
+    "var k = q, q = k; global[k]",
+    "var global = {}; global['GlideRecord']",
+    "gs['getUser']",
+    `global[${Array.from("GlideRecord".padEnd(100, "s"), (c) => `'${c}'`).join(" + ")}]`,
+    `global['${"G".repeat(129)}']`,
+    // Forty doublings: the text is given up at its bound, never built.
+    `var k0 = 'GlideRecord'; ${Array.from({ length: 40 }, (_, i) => `var k${i + 1} = k${i} + k${i};`).join(" ")} global[k40]`,
+  ])
+    assert.equal(nameOf(script), undefined, script);
+  assert.equal(nameOf(`global['${"G".repeat(128)}']`), `global.${"G".repeat(128)}`);
 });
 
 // --- Reading order (FIX-087) ---------------------------------------------------------------

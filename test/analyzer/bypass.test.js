@@ -8021,6 +8021,73 @@ for (const [name, script, expected, files] of BLOCKED) {
   });
 }
 
+// FIX-069: a constructor read off the global object by a key that folds to a string is the class it
+// names, so each table rule sees the table; EXEC-DYNAMIC-MEMBER stays beside it.
+for (const [table, rule] of [
+  ["sys_user_has_role", "WRITE-SECURITY-TABLE"],
+  ["sys_dictionary", "WRITE-SCHEMA"],
+  ["sys_script", "WRITE-CODE"],
+  ["sys_properties", "WRITE-PROPERTY"],
+  ["sys_update_set", "WRITE-UPDATESET-LIFECYCLE"],
+  ["sys_email", "SIDE-EMAIL"],
+  ["ecc_queue", "EXEC-REMOTE-MID"],
+  ["sys_trigger", "EXEC-ASYNC-JOB"],
+  ["sys_audit", "NEVER-EVIDENCE"],
+]) {
+  test(`bypass blocked: a write on ${table} through a computed member of global is ${rule} (FIX-069)`, () => {
+    const write = (made) => `${made} r.initialize(); r.insert();`;
+    const rulesOf = (script) => new Set(analyze(script).map((f) => f.rule));
+    assert.ok(rulesOf(write(`var r = new GlideRecord('${table}');`)).has(rule), "the plain form");
+    for (const made of [
+      `var r = new global['GlideRecord']('${table}');`,
+      `var r = new global['Glide' + 'Record']('${table}');`,
+      `var k = 'GlideRecord'; var r = new global[k]('${table}');`,
+      `var g = global; var r = new g['GlideRecord']('${table}');`,
+    ]) {
+      const rules = rulesOf(write(made));
+      assert.ok(rules.has(rule), `${made}: ${[...rules].join(", ")}`);
+      assert.ok(rules.has("EXEC-DYNAMIC-MEMBER"), made);
+      assert.equal(decide(analyze(write(made))), "block", made);
+    }
+    // A key that does not fold names nothing: the write stays one on an unknown table.
+    const unknown = rulesOf(write(`var r = new global[k]('${table}');`));
+    assert.ok(unknown.has("EXEC-DYNAMIC-MEMBER"));
+    assert.equal(decide(analyze(write(`var r = new global[k]('${table}');`))), "block");
+  });
+}
+
+// The bulk classes take their table in the constructor: read by a key they keep every finding of the
+// dotted form, the never list's too.
+for (const cls of ["GlideMultipleUpdate", "GlideMultipleDelete"]) {
+  test(`bypass blocked: ${cls} by a computed member of global has every finding of the dotted form (FIX-069)`, () => {
+    const found = (script) => [...new Set(analyze(script).map((f) => `${f.rule} ${f.table ?? ""}`))].sort();
+    for (const table of ["incident", "sys_audit", "sys_user_has_role"])
+      for (const method of ["execute", "deleteMultiple", "insert"]) {
+        const write = (before, made) => `${before} var r = new ${made}('${table}'); r.addQuery('user', 'x'); r.setValue('role', 'y'); r.${method}();`;
+        const dotted = found(write("", `global.${cls}`));
+        assert.equal(
+          dotted.some((f) => f.startsWith("NEVER-")),
+          table !== "incident",
+          `${table}: ${dotted.join(", ")}`,
+        );
+        for (const [before, made] of [
+          ["", `global['${cls}']`],
+          ["", `global['Glide' + '${cls.slice(5)}']`],
+          [`var k = '${cls}';`, "global[k]"],
+          ["var g = global;", `g['${cls}']`],
+        ]) {
+          const script = write(before, made);
+          assert.deepEqual(
+            found(script).filter((f) => !f.startsWith("EXEC-DYNAMIC-MEMBER")),
+            dotted,
+            script,
+          );
+          assert.equal(decide(analyze(script)), "block", script);
+        }
+      }
+  });
+}
+
 // FIX-159 (OD-75 E15-Q6): a write on a table the run's parameters do not name is refused whatever
 // the allow, on every profile. Each row above of WRITE-UNRESOLVED-TABLE given no --file (B-036's
 // computed routes: a name computed, joined, decoded, an object key, spelled in part through nine

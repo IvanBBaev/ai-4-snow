@@ -344,16 +344,84 @@ function unseen(next: ValueSet, held: ValueSet): AbstractValue[] {
 const keysOf = (values: ValueSet): Set<string> =>
   new Set([...values.map(describeValue), ...values.flatMap(crowdOf).map((value) => `crowd:${describeValue(value)}`)]);
 
+/** The parts a key of the global object is folded from, at most; a longer one names no global. */
+const MAX_KEY_PARTS = 64;
+
+/** The characters of such a key, at most: every name the catalogue knows is far shorter, and joined variables double. */
+const MAX_KEY_LENGTH = 128;
+
+const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u;
+
+const keyTexts = new WeakMap<Binding, string | undefined>();
+
+/**
+ * The text the key of a computed member always has: a string, strings joined by `+` or a template,
+ * or a variable whose every write gives the same one; undefined for any other key.
+ */
+function keyText(key: AnyNode, scopes: ScopeAnalysis): string | undefined {
+  let left = MAX_KEY_PARTS;
+  const open = new Set<Binding>();
+  const ofVariable = (binding: Binding): string | undefined => {
+    if (keyTexts.has(binding)) return keyTexts.get(binding);
+    if (open.has(binding)) return undefined;
+    open.add(binding);
+    let text: string | undefined;
+    for (const { kind, value } of binding.definitions) {
+      const written = (kind === "init" || kind === "assign") && value ? read(value) : undefined;
+      if (written === undefined || (text !== undefined && text !== written)) return undefined;
+      text = written;
+    }
+    keyTexts.set(binding, text);
+    return text;
+  };
+  const read = (expr: AnyNode): string | undefined => {
+    const text = left-- <= 0 ? undefined : textOf(unwrap(expr));
+    return text === undefined || text.length > MAX_KEY_LENGTH ? undefined : text;
+  };
+  const textOf = (node: AnyNode): string | undefined => {
+    if (node.type === "Literal") return typeof node.value === "string" ? node.value : undefined;
+    if (node.type === "BinaryExpression" && node.operator === "+") {
+      const start = read(node.left);
+      const end = start === undefined ? undefined : read(node.right);
+      return start === undefined || end === undefined ? undefined : start + end;
+    }
+    if (node.type === "TemplateLiteral") {
+      let text = node.quasis[0]!.value.cooked ?? undefined;
+      for (const [i, part] of node.expressions.entries()) {
+        const value = text === undefined ? undefined : read(part);
+        const after = node.quasis[i + 1]!.value.cooked;
+        text = text === undefined || value === undefined || typeof after !== "string" ? undefined : text + value + after;
+      }
+      return text;
+    }
+    const binding = node.type === "Identifier" ? scopes.resolve(node) : undefined;
+    // A variable the script does not declare is a member of the global object, which other writes may reach.
+    return binding && binding.kind !== "implicit" ? ofVariable(binding) : undefined;
+  };
+  return read(key);
+}
+
+/**
+ * The name of the member `expr` takes from the object `object` names: `global['GlideRecord']` names
+ * what `global.GlideRecord` does (FIX-069). A computed member of another object is not named here.
+ */
+function memberOf(expr: Extract<AnyNode, { type: "MemberExpression" }>, object: string | undefined, scopes: ScopeAnalysis): string | undefined {
+  if (object === undefined) return undefined;
+  if (expr.computed) {
+    const key = object === "global" ? keyText(expr.property, scopes) : undefined;
+    // A key with a dot in it is one member's name, not the chain the dotted name would stand for.
+    return key === undefined || !IDENTIFIER.test(key) ? undefined : `${object}.${key}`;
+  }
+  return expr.property.type === "Identifier" ? `${object}.${expr.property.name}` : undefined;
+}
+
 /**
  * The dotted name of a platform global that `expr` names: an identifier bound nowhere in
  * the script (`gs`, `GlideRecord`), or a member chain on one (`sn_ws.RESTMessageV2`).
  */
 export function globalName(expr: AnyNode, scopes: ScopeAnalysis): string | undefined {
   if (expr.type === "Identifier") return scopes.resolve(expr) ? undefined : expr.name;
-  if (expr.type === "MemberExpression" && !expr.computed && expr.property.type === "Identifier") {
-    const object = globalName(expr.object, scopes);
-    return object === undefined ? undefined : `${object}.${expr.property.name}`;
-  }
+  if (expr.type === "MemberExpression") return memberOf(expr, globalName(expr.object, scopes), scopes);
   return undefined;
 }
 
@@ -363,10 +431,7 @@ export function globalName(expr: AnyNode, scopes: ScopeAnalysis): string | undef
  * such a variable (`var ws = sn_ws;` makes `ws.RESTMessageV2` sn_ws.RESTMessageV2).
  */
 export function aliasedGlobalName(expr: AnyNode, scopes: ScopeAnalysis): string | undefined {
-  if (expr.type === "MemberExpression" && !expr.computed && expr.property.type === "Identifier") {
-    const object = aliasedGlobalName(expr.object, scopes);
-    return object === undefined ? undefined : `${object}.${expr.property.name}`;
-  }
+  if (expr.type === "MemberExpression") return memberOf(expr, aliasedGlobalName(expr.object, scopes), scopes);
   if (expr.type !== "Identifier") return undefined;
   const binding = scopes.resolve(expr);
   if (!binding) return undefined;

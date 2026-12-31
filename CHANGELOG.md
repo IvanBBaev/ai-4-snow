@@ -58,6 +58,10 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A class read off the global object by a key that is a string, written whole, joined or held in a variable
+  (`new global['GlideRecord']('sys_user_has_role')`), is the class it names, so the rule of its table reports the write
+  on that table (`WRITE-SECURITY-TABLE`, `WRITE-SCHEMA`, …). It was a write on an undetermined table.
+  `EXEC-DYNAMIC-MEMBER` still blocks it (FIX-069).
 - `getRowCount()` is no `PERF-GETROWCOUNT` finding, a block on a protected instance, where the read it counts is one
   that `PERF-UNBOUNDED-QUERY` exempts: by `sys_id` or `number`, with a limit, or a `get()`. A filter the analyzer cannot
   read is still reported (FIX-027).

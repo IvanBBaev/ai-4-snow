@@ -4,8 +4,8 @@
 //
 // Two kinds of mutants, both built from committed scripts only (no instance code):
 // - Transforms of the W/X corpus (every positive fixture of a tier-W/X rule): renamed
-//   variables, aliased globals and receivers, computed member names, hoisted string
-//   constants, the script wrapped in a function, an IIFE or a try block. They do not change
+//   variables, aliased globals and receivers, computed member names, globals read as members
+//   of the global object, hoisted string constants, the script wrapped in a function, an IIFE or a try block. They do not change
 //   what the script does, so every block finding of the original must still be reported.
 // - Injections into the negative corpus: a known write or dangerous call is added to a
 //   read-only script (next to its own GlideRecord where it has one). The injected rule must
@@ -175,6 +175,26 @@ export const TRANSFORMS = {
       while (/\s/.test(text[dot])) dot--;
       if (text[dot] !== ".") return;
       edits.push({ start: dot, end: callee.property.end, text: `['${callee.property.name}']` });
+    });
+    return edits.length ? applyEdits(text, edits) : null;
+  },
+
+  /** Every global the script uses is read as a member of the global object: `new X(…)` becomes `new global['X'](…)`. */
+  "global-member"(text, program) {
+    if (hasNode(program, "WithStatement")) return null;
+    const declared = declaredNames(program);
+    const edits = [];
+    walk(program, (node, parent, key) => {
+      if (node.type !== "Identifier" || declared.has(node.name) || IGNORED_GLOBALS.has(node.name) || !isVariable(node, parent, key)) return;
+      // `global` is the object itself, and the wrapper's A4S is not a member of it.
+      if (node.name === "global" || node.name === "A4S") return;
+      if (parent?.type === "UnaryExpression" && parent.operator === "typeof") return;
+      if (parent?.type === "AssignmentExpression" && key === "left") return;
+      if (parent?.type === "UpdateExpression") return;
+      // `global['eval'](s)` runs `s` in the global scope, another run than `eval(s)`.
+      if (node.name === "eval") return;
+      if (parent?.type === "Property" && parent.shorthand) return;
+      edits.push({ start: node.start, end: node.end, text: `global['${node.name}']` });
     });
     return edits.length ? applyEdits(text, edits) : null;
   },

@@ -92,6 +92,12 @@ const REFUSED_BY_DESIGN = {
     "var Cleaner = Class.create();\nCleaner.prototype = {\n  initialize: function (t) {\n    this.t = t;\n  },\n};\nvar c = new Cleaner('sys_' + gs.getUserName());\nfunction close(r) {\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
     "NEVER-PLATFORM-APP",
   ],
+  // FIX-071: so is the first argument of the script's own constructor that may return a record. One that
+  // returns nothing builds its own object, whose argument names no table (a neighbour below).
+  "a partial name given to the script's own constructor that may return a record": [
+    "function Opened(t) {\n  var r = new GlideRecord(t);\n  return r;\n}\nvar c = new Opened('sys_' + gs.getUserName());\nfunction close(r) {\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
+    "NEVER-PLATFORM-APP",
+  ],
   "a partial name given to a script include the catalogue does not know": [
     "var u = new CleanupUtil('sys_' + gs.getUserName());\nfunction close(r) {\n  r.update();\n}\nvar inc = new GlideRecord('incident');\nif (inc.get('abc')) close(inc);",
     "NEVER-PLATFORM-APP",
@@ -849,6 +855,25 @@ test("the class-word use rule stays linear on thousands of reads, wrappers and m
       what,
     );
   }
+});
+
+// FIX-071: the whole judgement, not the never rule alone: what a script's own constructor returns, whether it is only
+// constructed and what its prototype converts to are read once for each constructor, not at each `new` and each `this`.
+test("a constructor of thousands of fields made thousands of times is judged in linear time (FIX-071)", () => {
+  const many = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+  const made = (n) => many(n, (i) => `new Kgfix('x${i}');`);
+  const fields = (n) => many(n, (i) => `this.f${i} = a;`);
+  const shapes = [
+    ["a constructor that returns nothing", (n) => `function Kgfix(a) {\n${fields(n)}\n}\n${made(n)}`],
+    ["a constructor that may return a record", (n) => `function Kgfix(a) {\n${fields(n)}\nreturn a;\n}\n${made(n)}`],
+    ["a constructor that names itself", (n) => `var Outer = function Kgfix(a) {\n${fields(n)}\n${made(n)}\n};\nnew Outer(1);`],
+    // The object is handed on, so what its prototype converts to is asked.
+    [
+      "a constructor with many prototype methods",
+      (n) => `function Kgfix(a) {}\n${many(n, (i) => `Kgfix.prototype.m${i} = function () {};`)}\n${many(n, () => "r.f = new Kgfix(); r.f = new Kgfix();")}`,
+    ],
+  ];
+  for (const [what, script] of shapes) assertLinear(judge, script, [400, 6_400], 5, what);
 });
 
 test("a property message names the list's pattern, never the name the script built", () => {

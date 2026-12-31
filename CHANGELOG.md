@@ -58,6 +58,9 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A script whose own constructor writes thousands of fields and is made thousands of times is judged in linear time: what
+  the constructor's `this` is, and whether its prototype gives a conversion method, are read once for each constructor.
+  About 115 KB of such script took `run` and `check` up to two seconds (FIX-071).
 - A class read off the global object by a key that is a string, written whole, joined or held in a variable
   (`new global['GlideRecord']('sys_user_has_role')`), is the class it names, so the rule of its table reports the write
   on that table (`WRITE-SECURITY-TABLE`, `WRITE-SCHEMA`, …). It was a write on an undetermined table.

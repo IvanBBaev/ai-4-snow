@@ -4931,6 +4931,41 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     return tell();
   };
   /**
+   * True where a constructor's prototype written anywhere may give its objects a conversion method: one written under a
+   * conversion's name or a name the reader cannot tell, or the prototype given another object (FIX-292: a method of
+   * another name makes none). Read once for each constructor, not at each `new` of it (FIX-071).
+   */
+  const prototypeConversions = new Map<Binding, boolean>();
+  const convertsByPrototype = (binding: Binding, ctx: Readers): boolean => {
+    const known = prototypeConversions.get(binding);
+    if (known !== undefined) return known;
+    const parents = parentsOf(ctx.program);
+    const conversionKey = (key: AnyNode, computed: boolean): boolean => {
+      const name = computed ? undefined : key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : undefined;
+      return name === undefined || CONVERSION_KEYS.has(name);
+    };
+    const written = binding.references.some((reference) => {
+      const member = parents.get(reference);
+      if (member?.type !== "MemberExpression" || member.object !== reference || nameOf(member, ctx) !== "prototype") return false;
+      const around = parents.get(member);
+      if (around?.type === "MemberExpression" && around.object === member) {
+        const write = parents.get(around);
+        if (!(write?.type === "AssignmentExpression" && write.left === around)) return false;
+        return around.computed
+          ? nameOf(around, ctx) === undefined || CONVERSION_KEYS.has(nameOf(around, ctx)!)
+          : CONVERSION_KEYS.has(nameOf(around, ctx) ?? "");
+      }
+      if (around?.type === "AssignmentExpression" && around.left === member) {
+        const value = unwrap(around.right);
+        if (value.type !== "ObjectExpression") return true;
+        return value.properties.some((property) => property.type !== "Property" || conversionKey(property.key, property.computed));
+      }
+      return true;
+    });
+    prototypeConversions.set(binding, written);
+    return written;
+  };
+  /**
    * The text of an object the script's own class or constructor makes: what its conversion methods (`toString`,
    * `valueOf`) return, else `[object Object]`; one the reader cannot tell besides where a member's name, the class it
    * extends or a prototype written elsewhere may give another. Undefined for a callee that is no such class.
@@ -4949,34 +4984,8 @@ export function unmodeledRule(options: UnmodeledRuleOptions = {}): WalkRule {
     if (classes.length === 0) {
       const own = functionsOf(callee, ctx);
       if (own.fns.length === 0) return undefined;
-      // A constructor's prototype written anywhere may give its objects a conversion method: one written under a
-      // conversion's name or a name the reader cannot tell, or the prototype given another object (FIX-292: a method of
-      // another name makes none).
-      const parents = parentsOf(ctx.program);
-      const conversionKey = (key: AnyNode, computed: boolean): boolean => {
-        const name = computed ? undefined : key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : undefined;
-        return name === undefined || CONVERSION_KEYS.has(name);
-      };
-      const written =
-        leaf.type === "Identifier" &&
-        (ctx.scopes.resolve(leaf)?.references ?? []).some((reference) => {
-          const member = parents.get(reference);
-          if (member?.type !== "MemberExpression" || member.object !== reference || nameOf(member, ctx) !== "prototype") return false;
-          const around = parents.get(member);
-          if (around?.type === "MemberExpression" && around.object === member) {
-            const write = parents.get(around);
-            if (!(write?.type === "AssignmentExpression" && write.left === around)) return false;
-            return around.computed
-              ? nameOf(around, ctx) === undefined || CONVERSION_KEYS.has(nameOf(around, ctx)!)
-              : CONVERSION_KEYS.has(nameOf(around, ctx) ?? "");
-          }
-          if (around?.type === "AssignmentExpression" && around.left === member) {
-            const value = unwrap(around.right);
-            if (value.type !== "ObjectExpression") return true;
-            return value.properties.some((property) => property.type !== "Property" || conversionKey(property.key, property.computed));
-          }
-          return true;
-        });
+      const binding = leaf.type === "Identifier" ? ctx.scopes.resolve(leaf) : undefined;
+      const written = binding !== undefined && convertsByPrototype(binding, ctx);
       return written || untold(own) || own.unfollowed ? choiceOf([OBJECT_TEXT, ...(written ? [tell()] : []), ...besides(own)]) : OBJECT_TEXT;
     }
     const out: SpelledName[] = [];

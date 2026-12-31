@@ -3440,6 +3440,18 @@ const NEGATED_BULK_LEFT = [
     kgBeside("var kgfixText = '^x_kg_owner!=kgfix_name';\nfunction f() {\n  return this.kgfixText;\n}", "f()"),
     UNREAD,
   ],
+  // A negated condition in text that goes on through an operator: to a function the analyzer does not read, or under a key.
+  ...[
+    ["a key an object made by a helper is written under", "var o = kgfixMake();\no['kgfix!=1'] = 1;"],
+    ["text a conditional chooses, handed to a helper", "kgfixUse(A4S.params.kgfixMore ? 'kgfix!=1' : '');"],
+    ["text that stands in for a missing value, handed to a helper", "kgfixUse(A4S.params.kgfixMore || 'kgfix!=1');"],
+    ["the last value of a comma, handed to a helper", "kgfixUse((gs.info('kgfix'), 'kgfix!=1'));"],
+    ["text taken from a variable by an arithmetic assignment", "var kgfixLeft = 'kgfix';\nkgfixLeft -= 'kgfix!=1';"],
+  ].map(([name, body]) => [
+    `${name}, beside a date joined to an encoded query`,
+    kgOther(`${body}\nkgfixRec.addEncodedQuery('x_kg_due>' + gs.yesterday());`),
+    UNREAD,
+  ]),
   ["a member of the global object under a joined name", kgBeside("var kgfixText = '^x_kg_owner!=kgfix_name';", "this['kgfix' + 'Text']"), UNREAD],
   // Step 3: tests on the query's rows that decide what the write takes.
   ["rows chosen by a test on the query's rows, not by a value read from them", kgTested(`while (kgfixRows.next()) if (${IS_ROW}) ${PUSH}`), REFERENCE, []],
@@ -3718,6 +3730,15 @@ const NEGATED_BULK_KEPT = [
     "text thrown where the query takes a number",
     kgOther("if (!A4S.params.kgfixStage) throw 'kgfixStage != empty';\nkgfixRec.addEncodedQuery('x_kg_stage=' + parseInt(A4S.params.kgfixStage, 10));"),
   ],
+  // A negated condition in text that goes no further than the place it stands in.
+  ...[
+    ["a key a value is read under", "var o = {};\ngs.info(o['kgfix!=1']);"],
+    ["text a conditional chooses, compared", "if ((A4S.params.kgfixMore ? 'kgfix!=1' : '') === A4S.params.kgfixText) gs.info('kgfix');"],
+    ["text that stands in for a missing value, compared", "if ((A4S.params.kgfixMore || 'kgfix!=1') === A4S.params.kgfixText) gs.info('kgfix');"],
+    ["the last value of a comma, compared", "if ((gs.info('kgfix'), 'kgfix!=1') === A4S.params.kgfixText) gs.info('kgfix');"],
+    ["a case of a switch", "switch (A4S.params.kgfixText) {\n  case 'kgfix!=1':\n    gs.info('kgfix');\n}"],
+    ["the test of a conditional", "gs.info('kgfix!=1' ? 1 : 2);"],
+  ].map(([name, body]) => [`${name}, beside a date joined to an encoded query`, kgOther(`${body}\nkgfixRec.addEncodedQuery('x_kg_due>' + gs.yesterday());`)]),
   ["a known value no test on the rows chooses", kgStageOf("var kgfixStage = '1';\nif (kgfixRows.next()) gs.info('kgfix');")],
   [
     "a value of a function that is also called under a test on the rows",

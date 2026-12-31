@@ -378,7 +378,7 @@ test("a --file with hidden characters runs with one warning naming the parameter
   writeFileSync(path.join(dir, "plain.txt"), `\ufeff${plain}`);
   const args = ["--file", `notes=${path.join(dir, "notes.txt")}`, "--file", `plain=${path.join(dir, "plain.txt")}`];
   const warning =
-    "--file notes: 2 hidden characters (U+200F); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file";
+    "--file notes: 2 hidden characters (U+200F); ordinary data carries some such characters (right-to-left marks, a soft hyphen in hyphenated text, an emoji's variation selector), but they can also hide or reorder text: check the file";
 
   const instance = fakeFetch(scriptsBackground(scriptResult(1)));
   const { exit, json, stdout, stderr } = await runCli(["run", file, "-i", "dev", ...args], { env, fetchImpl: instance.fetchImpl });
@@ -402,8 +402,25 @@ test("a --file with hidden characters runs with one warning naming the parameter
     },
   );
   assert.deepEqual(mixed.json.warnings, [
-    "--file notes: 4 hidden characters (U+200B, U+202E, U+E0041); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file",
+    "--file notes: 4 hidden characters (U+200B, U+202E, U+E0041); ordinary data carries some such characters (right-to-left marks, a soft hyphen in hyphenated text, an emoji's variation selector), but they can also hide or reorder text: check the file",
   ]);
+});
+
+test("FIX-105: a --file with only a soft hyphen, or only an emoji's variation selector, gets the warning that names it as ordinary data", async () => {
+  const { env, dir } = setup();
+  const file = scriptFile(dir, "return A4S.params.notes.length;");
+  for (const [notes, codePoint] of [
+    ["a soft\u00ADhyphen\n", "U+00AD"],
+    ["a warning sign \u26A0\uFE0F\n", "U+FE0F"],
+  ]) {
+    writeFileSync(path.join(dir, "notes.txt"), notes);
+    const args = ["run", file, "-i", "dev", "--dry-run", "--file", `notes=${path.join(dir, "notes.txt")}`];
+    const { exit, json, stdout } = await runCli(args, { env, fetchImpl: fakeFetch({}).fetchImpl });
+    assert.equal(exit, 0, stdout);
+    assert.deepEqual(json.warnings, [
+      `--file notes: 1 hidden character (${codePoint}); ordinary data carries some such characters (right-to-left marks, a soft hyphen in hyphenated text, an emoji's variation selector), but they can also hide or reorder text: check the file`,
+    ]);
+  }
 });
 
 test("FIX-067: a --file with an Arabic letter mark, a soft hyphen, a Hangul filler and an emoji's variation selector runs with the warning, its data unchanged", async () => {
@@ -418,7 +435,7 @@ test("FIX-067: a --file with an Arabic letter mark, a soft hyphen, a Hangul fill
   });
   assert.equal(exit, 0, stdout);
   assert.deepEqual(json.warnings, [
-    "--file notes: 4 hidden characters (U+00AD, U+061C, U+3164, U+FE0F); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file",
+    "--file notes: 4 hidden characters (U+00AD, U+061C, U+3164, U+FE0F); ordinary data carries some such characters (right-to-left marks, a soft hyphen in hyphenated text, an emoji's variation selector), but they can also hide or reorder text: check the file",
   ]);
   assert.deepEqual(postedParams(instance), { notes });
   assert.ok(!RAW.test(stdout) && !RAW.test(stderr));

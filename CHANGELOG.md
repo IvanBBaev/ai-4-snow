@@ -56,6 +56,12 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
   (`sys_created_on < …`) is refused too, as its read is. Before, only a GlideRecord's `deleteMultiple()` on a large
   table warned (FIX-027).
 
+### Changed
+
+- The warning for a `--file` with hidden characters says that ordinary data carries some such characters and names three
+  cases: right-to-left marks, a soft hyphen in hyphenated text and an emoji's variation selector. Before, it named only
+  right-to-left text. The parameter's name, the code points, the count and the advice are as before (FIX-105).
+
 ### Fixed
 
 - The search between GlideQuery variables that are written from each other no longer depends on the size of Node's stack;

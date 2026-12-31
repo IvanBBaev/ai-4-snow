@@ -345,8 +345,9 @@ These hold today, on `main`:
   `javascript:` value's script (below). It is the set the output escapes, one
   definition in `src/untrusted.ts`, and a test fails when the two differ. A `--file` that holds them
   is passed as it is, with one warning per parameter (its name, the code points, the count),
-  because right-to-left data carries such marks; refusing one that reaches a script field is
-  B-282's payload analysis. The rule also blocks a character above U+FFFF where the instance's
+  because ordinary data carries some of them: right-to-left text, a soft hyphen in hyphenated text
+  and an emoji's variation selector; refusing one that reaches a script field is B-282's payload
+  analysis. The rule also blocks a character above U+FFFF where the instance's
   script engine reads it otherwise than it shows, as a glyph of its own (a cuneiform sign, a CJK
   ideograph, an emoji; FIX-208):
   - In code and in comments, one whose low 16 bits are one of these characters or a space

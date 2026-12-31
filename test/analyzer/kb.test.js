@@ -618,6 +618,10 @@ test("FIX-029: a read of a parent table takes a child table's choice value; its 
   assert.equal(none.fix, "Use a stored value: 1 (New), 2 (Work in Progress), 3 (Closed Complete). Those are task's own: its child tables may have others.");
   // A child's own list is still the whole list of that child.
   assert.equal(found("var gr = new GlideRecord('incident');\ngr.addQuery('state', '99');\ngr.query();")[0].fix.includes("child tables"), false);
+  // A bulk write behind the value itself reads the child's rows too; its own verdict stands. A negated one keeps its warning.
+  const bulk = (op) => judge(`var gr = new GlideRecord('task');\ngr.addQuery('state', '${op}', '6');\ngr.query();\ngr.deleteMultiple();`);
+  assert.deepEqual([bulk("=").decision, kbFindings(bulk("=").findings)], ["block", []]);
+  assert.deepEqual([bulk("!=").decision, kbFindings(bulk("!=").findings).map((f) => f.rule)], ["block", ["KB-CHOICE-VALUE"]]);
   // A parent's label is still a label.
   assert.deepEqual(found("var gr = new GlideRecord('task');\ngr.addQuery('state', 'Work in Progress');\ngr.query();")[0].suggestions, ["2"]);
 });
@@ -638,14 +642,24 @@ test("FIX-029: a read of a reference that may hold names is told it may match no
   assert.deepEqual(found("sys_dictionary", "reference=User"), [
     ["KB-REFERENCE-LITERAL", "warn", "'User' is no table's name in the knowledge, so it may match no record.", byName, undefined],
   ]);
+  assert.deepEqual(found("sys_dictionary", "reference=Sys_User"), [
+    [
+      "KB-REFERENCE-LITERAL",
+      "warn",
+      "'Sys_User' is the table name 'sys_user' in other letter case, so it may match no record.",
+      "Compare with the table's name 'sys_user'.",
+      undefined,
+    ],
+  ]);
   // Which of the two another reference to sys_db_object holds, the knowledge does not tell.
   const either = "If super_class holds table names, compare the table's name; otherwise look the record up and use its sys_id.";
   assert.deepEqual(found("sys_db_object", "super_class=task"), [
-    ["KB-REFERENCE-LITERAL", "warn", "'task' is a table's name, so it may match no record.", either, undefined],
+    ["KB-REFERENCE-LITERAL", "warn", "'task' is a table's name, so it may match no record.", either, ["super_class.name"]],
   ]);
   assert.deepEqual(found("sys_db_object", "super_class!=Tables"), [
-    ["KB-REFERENCE-LITERAL", "warn", "'Tables' is neither, so it may exclude no row.", either, undefined],
+    ["KB-REFERENCE-LITERAL", "warn", "'Tables' is neither, so it may exclude no row.", either, ["super_class.name"]],
   ]);
+  assert.equal(found("sys_db_object", "super_class=Task")[0][2], "'Task' is the table name 'task' in other letter case, so it may match no record.");
   // A sys_id in capitals is still told as one.
   assert.match(found("sys_db_object", "super_class=0123456789ABCDEF0123456789ABCDEF")[0][2], /is one in capitals/);
 });

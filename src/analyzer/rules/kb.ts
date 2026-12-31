@@ -2171,18 +2171,23 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
           // On a read, a reference that may hold names gets no certain text: the knowledge does not
           // tell what it holds, and a table's name is what one known to hold names is compared with (FIX-029).
           if (byName && !reached && !/^[0-9a-f]{32}$/i.test(value)) {
-            const isTable = schema.tableNames().includes(value);
+            const names = schema.tableNames();
+            const isTable = names.includes(value);
             if (nameKeyed && isTable) continue;
+            const stored = isTable ? undefined : names.find((t) => t.toLowerCase() === value.toLowerCase());
+            const other = stored === undefined ? undefined : `the table name '${stored}' in other letter case`;
             const may = negated ? "it may exclude no row" : "it may match no record";
             report(
               "KB-REFERENCE-LITERAL",
               use,
               nameKeyed
-                ? `${use.how}: ${def.field} is a reference to ${target} that holds the table's name; '${value}' is no table's name in the knowledge, so ${may}.`
-                : `${use.how}: ${def.field} is a reference to ${target}, which stores a sys_id or, in some references, the table's name; '${value}' is ${isTable ? "a table's name" : "neither"}, so ${may}.`,
+                ? `${use.how}: ${def.field} is a reference to ${target} that holds the table's name; '${value}' is ${other ?? "no table's name in the knowledge"}, so ${may}.`
+                : `${use.how}: ${def.field} is a reference to ${target}, which stores a sys_id or, in some references, the table's name; '${value}' is ${isTable ? "a table's name" : (other ?? "neither")}, so ${may}.`,
               {
+                // Its display value is a right query where the reference holds a sys_id.
+                ...(!nameKeyed && suggestion !== undefined ? { suggestions: [suggestion] } : {}),
                 fix: nameKeyed
-                  ? "Compare with the table's name."
+                  ? `Compare with the table's name${stored === undefined ? "" : ` '${stored}'`}.`
                   : `If ${def.field} holds table names, compare the table's name; otherwise look the record up and use its sys_id.`,
               },
             );

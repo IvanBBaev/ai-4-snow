@@ -120,7 +120,7 @@ import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import { suggest } from "../suggest.js";
 import type { Confidence } from "../types.js";
-import { aliasedGlobalName, globalName, isUntyped, MAX_UNION, mayBeOther, type ValueSet } from "../values.js";
+import { aliasedGlobalName, globalName, isMany, isUntyped, MAX_UNION, mayBeOther, type ValueSet } from "../values.js";
 import type { FinishContext, WalkContext, WalkRule } from "../walk.js";
 import { conditions, BEFORE, mayHoldCondition, SESSION_USER_ID, type ConditionUse, type RecordKeys } from "./conditions.js";
 import { multipleMade, multipleName, multipleRecord } from "./multiple-class.js";
@@ -783,7 +783,8 @@ function receiverOf(values: ValueSet, kind: "GR" | "GQ"): { tables: string[]; op
   let helper = false;
   let typed = false;
   for (const value of values) {
-    if (value.kind === "Unknown") {
+    // What stands for the records a value has no place for says as little as the unknown value (FIX-242).
+    if (value.kind === "Unknown" || isMany(value)) {
       unknown = true;
       continue;
     }

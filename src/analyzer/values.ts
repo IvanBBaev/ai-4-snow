@@ -32,9 +32,9 @@ export type GlideRecordClass = "GlideRecord" | "GlideRecordSecure" | "GlideAggre
  */
 export type AbstractValue =
   /** A GlideRecord-like object; `table` is null when it is not a known string. */
-  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true; taken?: true; doubted?: true; handed?: true }
+  | { kind: "GR"; class: GlideRecordClass; table: string | null; tagged?: true; taken?: true; doubted?: true; handed?: true; many?: true }
   /** A GlideQuery and the methods called on it so far (one run by a tag is marked, {@link tagStep}); the terminal call decides the effect. `tagged`: a tag made the query or ran a step. */
-  | { kind: "GQ"; table: string | null; chain: readonly string[]; tagged?: true }
+  | { kind: "GQ"; table: string | null; chain: readonly string[]; tagged?: true; many?: true }
   /** A field of a GR; a dot-walk through a reference extends `path`. `field` is `path` joined by dots. */
   | { kind: "Element"; table: string | null; field: string; path: readonly string[]; tagged?: true; taken?: true; doubted?: true; handed?: true }
   | { kind: "User"; tagged?: true }
@@ -48,8 +48,11 @@ export type AbstractValue =
   | { kind: "Str"; value: string }
   /** An array or object literal. */
   | { kind: "Plain" }
-  /** Anything; `doubt`: what the wrapper's `A4S.table` may give besides its record ({@link DOUBT}). */
-  | { kind: "Unknown"; doubt?: true };
+  /**
+   * Anything; `doubt`: what the wrapper's `A4S.table` may give besides its record ({@link DOUBT});
+   * `crowd`: the records and queries a union let go past its bound ({@link crowded}).
+   */
+  | { kind: "Unknown"; doubt?: true; crowd?: readonly AbstractValue[] };
 
 /** A union of abstract values; never empty. */
 export type ValueSet = readonly AbstractValue[];
@@ -80,18 +83,32 @@ export function likely(values: ValueSet): ValueSet {
   return kept.length > 0 ? kept : [UNKNOWN];
 }
 
+const crowdOf = (value: AbstractValue): readonly AbstractValue[] => (value.kind === "Unknown" && value.crowd) || [];
+
+/** What {@link orAnything} reads a union with a crowd as; one is asked for by many rules. */
+const opened = new WeakMap<ValueSet, ValueSet>();
+
 /**
  * `values` with {@link DOUBT} read as FIX-142's "a record or anything": each value beside it marked
  * as one the analyzer does not rely on ({@link mayBeOther}), with the unknown value in its place. For
  * the rules that judge such a record but let no check of it vouch for anything (FIX-142's guards):
- * the KB and PERF rules and the record tracker (FIX-141).
+ * the KB and PERF rules and the record tracker (FIX-141). The records and queries a union let go past
+ * its bound are read so too: any other rule reads the unknown value that stands for them (FIX-242).
  */
 export function orAnything(values: ValueSet): ValueSet {
-  if (!values.some(isDoubt)) return values;
-  const marked = values
-    .filter((v) => v.kind !== "Unknown")
-    .map((v): AbstractValue => (MARKABLE.has(v.kind) && !mayBeOther(v) ? ({ ...v, tagged: true } as AbstractValue) : v));
-  return [...marked, UNKNOWN];
+  const crowd = values.flatMap(crowdOf);
+  if (crowd.length === 0 && !values.some(isDoubt)) return values;
+  const known = opened.get(values);
+  if (known) return known;
+  const read = new Map<string, AbstractValue>();
+  for (const v of [...values, ...crowd]) {
+    if (v.kind === "Unknown") continue;
+    const marked = MARKABLE.has(v.kind) && !mayBeOther(v) ? ({ ...v, tagged: true } as AbstractValue) : v;
+    read.set(describeValue(marked), marked);
+  }
+  const all = [...read.values(), UNKNOWN];
+  opened.set(values, all);
+  return all;
 }
 
 /**
@@ -107,7 +124,7 @@ export function orAnythingHanded(values: ValueSet): ValueSet {
 /** The kinds of value that carry the mark of one the analyzer does not rely on. */
 const MARKABLE: ReadonlySet<AbstractValue["kind"]> = new Set(["GR", "GQ", "Element", "User", "Session"]);
 
-/** Unions larger than this collapse to `Unknown`. */
+/** Unions larger than this collapse to `Unknown`, which keeps their records and queries ({@link crowded}). */
 export const MAX_UNION = 16;
 
 /** The methods whose value depends on their first argument (`evaluateCall`). */
@@ -151,7 +168,7 @@ const CONSTRUCTOR_TABLES: ReadonlyMap<string, number> = new Map(
 
 /** A short, stable rendering, e.g. `GR{GlideRecord,incident}` or `Str{"active=true"}`. */
 export function describeValue(value: AbstractValue): string {
-  const table = (t: string | null): string => t ?? "?";
+  const table = (t: string | null): string => ("many" in value && value.many ? "*" : (t ?? "?"));
   const mark = isTaken(value) ? TAKEN_MARK : isDoubted(value) ? DOUBTED_MARK : isHanded(value) ? HANDED_MARK : mayBeOther(value) ? TAG_MARK : "";
   switch (value.kind) {
     case "GR":
@@ -243,15 +260,58 @@ function shed(values: readonly AbstractValue[], room: number): AbstractValue[] |
   return out.some((value) => value.kind === "Unknown") ? out : [...out, UNKNOWN];
 }
 
+/** Records and queries an unknown value keeps; past it one value with `many` stands for the others. */
+export const MAX_CROWD = 64;
+
+/** True for a record or a query that stands for those a crowd has no place for: its table may be any one. */
+export const isMany = (value: AbstractValue): boolean => (value.kind === "GR" || value.kind === "GQ") && value.many === true;
+
+/** The value that stands for `value` where a crowd has no place for it. */
+const manyOf = (value: AbstractValue): AbstractValue =>
+  value.kind === "GR"
+    ? { kind: "GR", class: value.class, table: null, tagged: true, many: true }
+    : { kind: "GQ", table: null, chain: [], tagged: true, many: true };
+
+/**
+ * `values` with the records and queries among `dropped`, and those an unknown value among them keeps,
+ * on its unknown value (FIX-242). It is still one that may be anything to every rule that trusts a
+ * type; the rules that judge a record they do not rely on read them ({@link orAnything}). It keeps
+ * {@link MAX_CROWD} of them, and no query of more steps than that, so a value costs the same however long
+ * the script's choice or its queries are.
+ */
+function crowded(values: ValueSet, dropped: Iterable<AbstractValue>): ValueSet {
+  const crowd = new Map<string, AbstractValue>();
+  let kept = 0;
+  const keep = (value: AbstractValue): void => {
+    const key = describeValue(value);
+    if (crowd.has(key)) return;
+    if (!isMany(value) && (kept >= MAX_CROWD || (value.kind === "GQ" && value.chain.length > MAX_CROWD))) {
+      const many = manyOf(value);
+      crowd.set(describeValue(many), many);
+      return;
+    }
+    if (!isMany(value)) kept++;
+    crowd.set(key, value);
+  };
+  for (const value of dropped)
+    if (value.kind === "GR" || value.kind === "GQ") keep(value);
+    else crowdOf(value).forEach(keep);
+  if (crowd.size === 0) return values;
+  return [...values.filter((value) => value.kind !== "Unknown"), { kind: "Unknown", crowd: [...crowd.values()] }];
+}
+
 /**
  * Union of value sets, deduplicated, in first-seen order; collapses to `Unknown` past {@link MAX_UNION},
  * where it cannot first drop the records of the helper that hold the unknown value beside them
- * ({@link shed}: that value takes no place beside them).
+ * ({@link shed}: that value takes no place beside them). The unknown value keeps the records and queries
+ * the union let go ({@link crowded}).
  */
 export function union(...sets: ValueSet[]): ValueSet {
   const seen = new Map<string, AbstractValue>();
+  const crowds: AbstractValue[] = [];
   for (const set of sets)
     for (const value of set) {
+      if (crowdOf(value).length > 0) crowds.push(value);
       // A handed record beside the same one marked only as one that may be another value takes its place (FIX-227).
       const key = isHanded(value) ? describeValue(value).replace(HANDED_MARK, TAG_MARK) : describeValue(value);
       const known = seen.get(key);
@@ -265,15 +325,24 @@ export function union(...sets: ValueSet[]): ValueSet {
   if (seen.size === 0) return [UNKNOWN];
   const doubt = seen.has("?helper") ? 1 : 0;
   // Past the bound the unknown value `shed` keeps stands for the doubt too.
-  if (seen.size - doubt > MAX_UNION)
-    return (
-      shed(
-        [...seen.values()].filter((value) => describeValue(value) !== "?helper"),
-        MAX_UNION,
-      ) ?? [UNKNOWN]
-    );
-  return [...seen.values()];
+  if (seen.size - doubt > MAX_UNION) {
+    const values = [...seen.values()].filter((value) => describeValue(value) !== "?helper");
+    const kept = shed(values, MAX_UNION) ?? [UNKNOWN];
+    const held = new Set(kept);
+    return crowded(kept, [...crowds, ...values.filter((value) => !held.has(value))]);
+  }
+  return crowds.length > 0 ? crowded([...seen.values()], crowds) : [...seen.values()];
 }
+
+/** The values that stand for the records and queries of `next` that `held` does not have. */
+function unseen(next: ValueSet, held: ValueSet): AbstractValue[] {
+  const known = new Set([...held, ...held.flatMap(crowdOf)].map(describeValue));
+  return [...next, ...next.flatMap(crowdOf)].filter((v) => (v.kind === "GR" || v.kind === "GQ") && !known.has(describeValue(v))).map(manyOf);
+}
+
+/** The rendering of a set's values, those its unknown value keeps apart from the others. */
+const keysOf = (values: ValueSet): Set<string> =>
+  new Set([...values.map(describeValue), ...values.flatMap(crowdOf).map((value) => `crowd:${describeValue(value)}`)]);
 
 /**
  * The dotted name of a platform global that `expr` names: an identifier bound nowhere in
@@ -421,20 +490,34 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
     same: (a, b) => {
       if (a === b) return true;
       if (a.length !== b.length) return false;
-      const values = new Set(a.map(describeValue));
-      return b.every((value) => values.has(describeValue(value)));
+      const values = keysOf(a);
+      const others = keysOf(b);
+      return values.size === others.size && [...others].every((key) => values.has(key));
     },
     turn: (next, held) => {
-      const longer = (value: AbstractValue): boolean => held.some((h) => extendsValue(value, h));
-      return next.some(longer) ? next.filter((value) => !longer(value) || held.some((h) => describeValue(h) === describeValue(value))) : next;
+      const all = [...held, ...held.flatMap(crowdOf)];
+      const added = (value: AbstractValue): boolean => !all.some((h) => extendsValue(value, h)) || all.some((h) => describeValue(h) === describeValue(value));
+      const kept = next.every(added) ? next : next.filter(added);
+      const crowd = kept.flatMap(crowdOf);
+      if (crowd.every(added)) return kept;
+      return crowded(
+        kept.map((value) => (value.kind === "Unknown" ? UNKNOWN : value)),
+        crowd.filter(added),
+      );
     },
     unknown: [UNKNOWN],
+    collapsed: (values) => values.length === 1 && values[0]!.kind === "Unknown" && !isDoubt(values[0]!),
     // It still fits a union: one more value would make every alias of the variable unknown. A taken
     // helper's record goes first, as in a union (FIX-142).
-    withUnknown: (set) => {
+    withUnknown: (set, next = [], closed = false) => {
       const known = set.filter((value) => value.kind !== "Unknown");
-      if (known.length < MAX_UNION) return [...known, UNKNOWN];
-      return shed([...known, UNKNOWN], MAX_UNION) ?? [...known.slice(0, MAX_UNION - 1), UNKNOWN];
+      const kept = known.length < MAX_UNION ? [...known, UNKNOWN] : (shed([...known, UNKNOWN], MAX_UNION) ?? [...known.slice(0, MAX_UNION - 1), UNKNOWN]);
+      const held = new Set(kept.map(describeValue));
+      const added = closed ? unseen(next, set) : next;
+      return crowded(
+        kept,
+        [...set, ...added].filter((value) => value.kind === "Unknown" || !held.has(describeValue(value))),
+      );
     },
     work: () => work,
   });
@@ -561,7 +644,11 @@ export function createValues(scopes: ScopeAnalysis, options: ValuesOptions = {})
         }
         // What the helper may give besides its record stays in doubt through the record's methods (FIX-141).
         if (value.kind === "Unknown" && value.doubt && (method === "getElement" || method === "getRefRecord")) return [DOUBT];
-        return [UNKNOWN];
+        // A step of the queries an unknown value keeps makes unknown values that keep them (FIX-242).
+        return crowded(
+          [UNKNOWN],
+          crowdOf(value).flatMap((v) => (v.kind !== "GQ" ? [] : isMany(v) ? [v] : queryStep(v, method, !call))),
+        );
       }),
     );
   };

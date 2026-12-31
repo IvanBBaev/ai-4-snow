@@ -40,6 +40,12 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
   filter, a window, a name or a value broken by one may read otherwise than it shows. Write the break as `\n`, or join
   the string's lines. Where the script does not parse, every backslash before a line break counts, in a comment or a
   template too. Before, only a script around a `javascript:` value was refused for one (FIX-262).
+- A variable that may hold more than 16 records, as one choice of 17 calls that each make one, keeps their tables for the
+  rules of reads: a full scan of a rotated or huge table through it is refused as the direct one is
+  (`PERF-HUGE-TABLE`). Past 64 tables the analyzer keeps no more, and an unwindowed read through it counts as one of a
+  huge table. With knowledge, a field name given to a method of the record (a condition, an order, a read, a set) that
+  none of the kept tables has is `KB-UNKNOWN-FIELD` there too, a block with `--write`. Before, such a scan and such a
+  field passed with no flag (FIX-242).
 - In a script that parses, a use of `A4S` that may run what the object prototype holds with `A4S` as its
   `this` (a member the wrapper does not define, a join with text, any comparison, a conversion to a
   number) puts the helpers in doubt, as it did where the script does not parse (FIX-244).

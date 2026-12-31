@@ -58,6 +58,9 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A script that parses is judged with any number of suppression comments that match no finding. About 130,000 of them ended `run`
+  and `check` with exit 70 and nothing sent. The first 100 get a `META-SUPPRESS-UNUSED` notice each, and one more
+  notice counts the rest (FIX-075).
 - A query on a parent table no longer gets `KB-CHOICE-VALUE` for a value that a child table's choice list has (`state=6` on
   `task`, with or without `sys_class_name=incident`), and for a value no list has the fix says that the values it names
   are the parent's own. `KB-REFERENCE-LITERAL` no longer reports a table's name against `sys_dictionary.reference`, and

@@ -64,6 +64,8 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- The search between GlideQuery variables that are written from each other no longer depends on the size of Node's stack;
+  the analysis of such a script could fail with `ANALYZER-INTERNAL` (FIX-116).
 - A script that does not parse and holds one very long name is refused in time linear in the name's length: at 200,000
   characters in under a second, where it took about 40 (FIX-117).
 - `CORR-UPDATE-UNLOADED` is uncertain for `table()` called on a value past the bounds of the search for `A4S` (64 aliases or

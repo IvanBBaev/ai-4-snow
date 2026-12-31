@@ -665,7 +665,8 @@ const OTHER_WRITES: readonly RegExp[] = [
   /(?:\+\+|--)\s*([A-Za-z_$][\w$]*)|(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\+\+|--)/g,
   /\bfunction\b[^(]{0,200}\(([^)]{0,2000})\)/g,
   /\(([^()]{0,2000})\)\s*=>/g,
-  /([A-Za-z_$][\w$]*)\s*=>/g,
+  // From the word's start alone, digits before the name or not: from each of its characters, a long word costs its square (FIX-117).
+  /(?<![\w$])\d*([A-Za-z_$][\w$]*)\s*=>/g,
   /\bcatch\s*\(([^)]{0,200})\)/g,
   /\bfor\s*(?:each\s*)?\(\s*(?:var\s+|let\s+|const\s+)?([A-Za-z_$][\w$]*)\s+(?:in|of)\b/g,
 ];

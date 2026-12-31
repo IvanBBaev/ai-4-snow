@@ -95,3 +95,29 @@ test("the text scan ties windows in time that grows with the script (FIX-125)", 
   const nested = (n) => `for each (var k in [1]) {}\n${HUGE_LOGS} ${"gr.addQuery('a' + (".repeat(n)}x${"));".repeat(n)} ${HUGE_WINDOW} gr.query();`;
   assertLinear((text) => fallbackFindings(createSource(text)), nested, [500, 4_000], 6, "conditions inside one another");
 });
+
+test("the scan reads a long identifier once (FIX-117)", () => {
+  const scan = (script) => fallbackFindings(createSource(script));
+  // One name alone, one with a digit after each letter, and one a call reads; the sizes are characters.
+  const names = [
+    ["one name", (n) => `var = ;\n${"a".repeat(n)}`],
+    ["a name of letters and digits", (n) => `var = ;\n${"a1".repeat(n / 2)}`],
+    ["a method's name", (n) => `var gr = ;\ngr.${"a".repeat(n)}();`],
+  ];
+  for (const [what, text] of names) assertLinear(scan, text, sizes([12_500, 200_000]), 4, what);
+});
+
+test("an arrow function's parameter is found after digits and other letters as before (FIX-117)", () => {
+  // The parameter hides the name the body uses, the platform's class or a variable that holds a table's name: a scan that
+  // loses the parameter after digits or after a letter outside ASCII leaves the table resolved.
+  const rules = (script) => new Set(fallbackFindings(createSource(script)).map((f) => f.rule));
+  const forms = [
+    (before) => `var = ;\nvar f = ${before}GlideRecord => { var r = new GlideRecord('incident'); r.deleteMultiple(); };`,
+    (before) => `var = ;\nvar T = 'incident';\nvar f = ${before}T => { var r = new GlideRecord(T); r.deleteMultiple(); };`,
+  ];
+  for (const form of forms) {
+    for (const before of ["", "1", "123", "\u00e9", "("]) {
+      assert.ok(rules(form(before)).has("WRITE-UNRESOLVED-TABLE"), form(before));
+    }
+  }
+});

@@ -752,6 +752,7 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
    * Whether a `getRowCount()` of the record counts a read that PERF-UNBOUNDED-QUERY's exemptions cover
    * (FIX-027): a sys_id or number, or a limit. The count is of the last query before it, so the filter
    * is the one in force there: what follows that query is left out, and every limit before it must hold.
+   * Nor may a later query share a loop with the count: from the second turn on the count is of that one.
    * The exemption has to stand in the count's own function, and no query of the record in another one: the
    * order of the two is not known. A filter the analyzer cannot read covers nothing here, nor does a
    * record that may be anything else. A variable written more than once is judged by every read the call
@@ -773,23 +774,29 @@ export function perfRule(options: PerfRuleOptions = {}): WalkRule {
       for (const m of uses) {
         if (!isQuery(m)) continue;
         if (!own(m)) return false;
-        if (m.member.end < count.member.end && (last === undefined || m.member.end > last.member.end)) last = m;
+        if (m.member.end > count.member.end) {
+          if (m.loops.some((loop) => count.loops.includes(loop))) return false;
+        } else if (last === undefined || m.member.end > last.member.end) last = m;
       }
       const end = (last ?? count).member.end;
       const before = uses.filter((m) => (isQuery(m) ? m === last : !own(m) || m.member.end <= end));
       const mine = before.filter(own);
       return holds(mine, tables) && (mine.length === before.length || holds(before, tables));
     };
+    /** The table the record names, or every one it may name. */
+    let named: ReadonlyArray<string | null> | undefined;
+    const tablesOf = (): ReadonlyArray<string | null> =>
+      (named ??= record.table === null ? [null, ...writeTables(record.binding.definitions, args, ctx)] : [record.table]);
     let reads: RecordRead[] | undefined;
     // Counts times the reads each may belong to. Past the bound the answer is no (fail closed): the cost stays linear.
     let judged = 0;
     const within = (more: number): boolean => (judged += more) <= MAX_QUERIES_PER_RECORD;
     return (count) => {
       if (record.doubted || judged >= MAX_QUERIES_PER_RECORD) return false;
-      if (record.binding.definitions.filter((d) => d.value).length < 2) return within(1) && covered(count, record.members, [record.table]);
+      if (record.binding.definitions.filter((d) => d.value).length < 2) return within(1) && covered(count, record.members, tablesOf());
       reads ??= recordReads(record, tracker, args, calls, ctx, RECORD_QUERY) ?? [];
       const mine = reads.filter((read) => read.uses.includes(count));
-      if (mine.length === 0 || !within(mine.length)) return false;
+      if (!within(Math.max(1, mine.length)) || mine.length === 0) return false;
       return mine.every((read) => !read.pooled && covered(count, read.uses, read.tables.length > 0 ? read.tables : [record.table]));
     };
   };

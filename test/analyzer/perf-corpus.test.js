@@ -333,6 +333,20 @@ test("a getRowCount() is exempt by the read it counts, on a protected instance t
       body,
     );
   }
+  // In a loop the count of the next turn is of the query after it.
+  for (const [table, body, expected] of [
+    ["incident", "gr.get('x');\nfor (var i = 0; i < 2; i++) { n += gr.getRowCount(); gr.query(); }", block],
+    ["task", "gr.setLimit(1);\ngr.query();\nfor (var i = 0; i < 2; i++) { n += gr.getRowCount(); gr.setLimit(1000000); gr.query(); }", block],
+    ["task", "for (var i = 0; i < 2; i++) { gr.setLimit(1); gr.query(); n += gr.getRowCount(); }", []],
+    ["incident", "gr.get('x');\nfor (var i = 0; i < 2; i++) n += gr.getRowCount();\nfor (i = 0; i < 2; i++) gr.query();", []],
+  ]) {
+    const looped = judge(`var n = 0;\nvar gr = new GlideRecord('${table}');\n${body}\nreturn n;`, { isProtected: true });
+    assert.deepEqual(perfBlocks(looped), expected, body);
+  }
+  // A table chosen at run time: a limit bounds the count on every table it may name.
+  const chosen = (n) => `var gr = new GlideRecord(A4S.params.x ? 'incident' : 'task');\ngr.setLimit(${n});\ngr.query();\nreturn gr.getRowCount();`;
+  assert.deepEqual(perfBlocks(judge(chosen(1_000_000), { isProtected: true })), block);
+  assert.deepEqual(perfBlocks(judge(chosen(10), { isProtected: true })), []);
   // A record that may not be the helper's is judged, but no exemption relies on it.
   const doubted = "var t = A4S.params.x ? A4S.table : A4S.params.y;\nvar gr = t('incident');\ngr.setLimit(1);\ngr.query();\nreturn gr.getRowCount();";
   assert.deepEqual(perfBlocks(judge(doubted, { isProtected: true })), block);

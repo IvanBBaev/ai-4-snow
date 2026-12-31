@@ -64,6 +64,10 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- In a script that only reads, a negated condition that excludes no row stays a warning, which a comment and stale
+  knowledge lower, beside a `.call`, `.apply` or `.bind` whose `this` is `null`, `undefined`, `arguments` or a literal
+  (`fn.call(null, x)`, `o.m.bind(o)`), as long as the script does not hand its record on as a value. Such a call was
+  counted as a write the analyzer cannot rule out, so `--write` refused the read (FIX-121).
 - A tested load whose method is read in parentheses (`if ((gr.get)(id)) gr.update();`, `(gr?.get)(id)`) guards the write
   after it, as the plain call does. `CORR-UPDATE-UNLOADED` reported that write, uncertain (FIX-109).
 - The search between GlideQuery variables that are written from each other no longer depends on the size of Node's stack;

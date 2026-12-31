@@ -2887,7 +2887,15 @@ Further limits:
   too, as with `--write`, so a write `--allow` runs without `--write` (`gr[m]()`, `eval()`) over a
   name the knowledge lacks no longer runs with a warning and no rollback (FIX-155). A check that a
   table exists (`gs.tableExists()`, `isValid()`) exempts a table the knowledge lacks only on a run
-  in read mode: in write mode or beside a write the analyzer cannot rule out, such a table is
+  in read mode: in write mode or beside a write the analyzer cannot rule out (a `.call`, `.apply`
+  or `.bind` whose `this` is `null`, `undefined`, `arguments` or a literal is none, unless the script
+  uses a record as a value (passes it to a call, returns it, throws it, chooses it, keeps it in a list, an
+  object or a pattern) or has a function return, yield or throw a value the analyzer cannot type,
+  may hand two values that may be records or functions on in one call or an argument list it holds
+  in a variable, or one to a constructor that may do more than keep it, stores a value on anything
+  but a list or object of its own, has a class with a parent class, takes a prototype other than to
+  read a method of it, names a member `constructor` or keeps a value the analyzer cannot type under a key it cannot read, uses
+  `with` or `eval`, or, for a literal object, uses its variable for more than reading a member and one such call that runs once, FIX-121), such a table is
   reported and checked on the instance before the script's first line, checked or not, as nothing
   checks its fields, and refused (FIX-123). The tables of `GlideMultipleUpdate` and
   `GlideMultipleDelete`, made with `new` or without it under the class's name or a variable set to

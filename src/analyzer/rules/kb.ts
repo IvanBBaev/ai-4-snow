@@ -112,10 +112,11 @@ import type {
 } from "../../../vendor/acorn/acorn.mjs";
 import type { ChoiceDef, FieldDef, Schema } from "../../knowledge/schema.js";
 import { effectsAt } from "../api.js";
-import { calledMember, isFunction, parentMap, staticPropertyName, valueFlow, type CallNode } from "../ast.js";
+import { calledMember, isFunction, parentMap, staticPropertyName, treeNodes, valueFlow, type CallNode } from "../ast.js";
 import { parseEncodedQuery, type FieldRole, type QueryTerm } from "../encoded-query.js";
 import { isHelper } from "../helper-alias.js";
 import { TABLE_HELPER } from "../helper-runs.js";
+import { scriptWrites } from "../invocations.js";
 import type { PolicyFinding, RuleDef } from "../policy/prerun.js";
 import type { Binding } from "../scope.js";
 import { suggest } from "../suggest.js";
@@ -542,6 +543,31 @@ const OPTIONAL_RESULTS: ReadonlySet<string> = new Set(["selectOne", "get", "getB
 const OPTIONAL_KEEPS: ReadonlySet<string> = new Set(["map", "filter"]);
 /** Array methods that call their first argument with the `this` given as their second. */
 const THIS_CALLBACKS: ReadonlySet<string> = new Set(["forEach", "map", "filter", "some", "every", "find", "findIndex", "flatMap"]);
+/** Array methods that give their callback two of the array's elements together (`list.sort(f)`). */
+const PAIR_CALLBACKS: ReadonlySet<string> = new Set(["sort", "toSorted", "reduce", "reduceRight"]);
+/** Methods whose result is a text or a number: a function that returns it returns no record. */
+const TEXT_METHODS: ReadonlySet<string> = new Set([
+  "getDisplayValue",
+  "getRowCount",
+  "getTableName",
+  "getUniqueValue",
+  "getValue",
+  "indexOf",
+  "join",
+  "replace",
+  "stringify",
+  "substring",
+  "toLowerCase",
+  "toString",
+  "toUpperCase",
+  "trim",
+]);
+/** The classes whose `new` makes an error and nothing else. */
+const BUILT_IN_ERRORS: ReadonlySet<string> = new Set(["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"]);
+/** Constructors that hand what they are given to no function of the script; every other one may (`new Map(list).forEach(f)`). */
+const KEEPING_CONSTRUCTORS: ReadonlySet<string> = new Set(["Array", "Date", "Error", "Number", "Object", "RegExp", "Set", "String"]);
+/** Object and array literals followed into one another from a call's argument; what a deeper one holds is not counted but taken as several values (fail closed). */
+const MAX_HANDED_DEPTH = 3;
 /** The methods and tables an object of values in a variable is judged for, at most, so that the cost stays linear in the script (FIX-198). */
 const MAX_OBJECT_WRITES = 64;
 /** Variables and values followed from one record expression; past it the record is unknown (fail closed). */
@@ -877,6 +903,25 @@ function fieldGuards() {
   }
 
   return { record, covers };
+}
+
+/** Whether the script puts a value where this member stands: an assignment, a pattern or a loop's head. */
+function isWritten(node: AnyNode, parent: AnyNode | undefined, outer: AnyNode | undefined): boolean {
+  switch (parent?.type) {
+    case "AssignmentExpression":
+    case "AssignmentPattern":
+    case "ForInStatement":
+    case "ForOfStatement":
+      return parent.left === node;
+    case "UpdateExpression":
+    case "ArrayPattern":
+    case "RestElement":
+      return true;
+    case "Property":
+      return parent.value === node && outer?.type === "ObjectPattern";
+    default:
+      return false;
+  }
 }
 
 /** The KB-* rules, as one rule of the shared walk; the checks run in `finish`. Without knowledge, only fields written as labels (FIX-008). */
@@ -1351,13 +1396,21 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
   const localFunction = (expr: AnyNode, ctx: WalkContext): boolean => {
     const n = unwrap(expr);
     if (isFunction(n)) return true;
-    if (n.type !== "Identifier") return false;
-    const definitions = ctx.binding(n)?.definitions ?? [];
-    return (
-      definitions.length > 0 &&
-      definitions.every((d) => d.kind === "function" || ((d.kind === "init" || d.kind === "assign") && d.value !== undefined && isFunction(unwrap(d.value))))
-    );
+    const binding = n.type === "Identifier" ? ctx.binding(n) : undefined;
+    if (!binding) return false;
+    let local = localFunctions.get(binding);
+    if (local === undefined) {
+      local =
+        binding.definitions.length > 0 &&
+        binding.definitions.every(
+          (d) => d.kind === "function" || ((d.kind === "init" || d.kind === "assign") && d.value !== undefined && isFunction(unwrap(d.value))),
+        );
+      localFunctions.set(binding, local);
+    }
+    return local;
   };
+  /** What {@link localFunction} answers for each variable asked about, so that the cost stays linear in the script. */
+  const localFunctions = new Map<Binding, boolean>();
   /** A value no call of the script resolves: neither a function it writes nor a known global's method (but `Function.prototype`'s). */
   const unresolved = (expr: AnyNode, ctx: WalkContext): boolean => {
     if (localFunction(expr, ctx)) return false;
@@ -1365,12 +1418,431 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     return owner === undefined || owner.startsWith("Function");
   };
   /**
+   * A value the analyzer cannot resolve is run with a `this` that is no record: no write, unless
+   * other code of the script may give it a record ({@link recordMayReachThis}). Set only where such
+   * a call is let pass. An object the script writes as a literal is told apart, as other code may fill
+   * it: the variables asked about are kept with whether each holds object literals only, and so is
+   * each place where such a variable was the `this` of a call let pass.
+   */
+  let bareThis = false;
+  let literalThis = false;
+  const literalHeld = new Map<Binding, boolean>();
+  const literalGiven = new Map<Binding, { at: AnyNode; fn: AnyNode; looped: boolean }[]>();
+  /**
+   * True when a `this` is no record as written (FIX-121): none given, `null`, `undefined`, another
+   * primitive, the function's `arguments`, an object or array literal, or a variable that holds only
+   * object literals. A literal with a `__proto__` or a spread may be a record, and one that holds two
+   * values that may be records or functions may be the list a runner takes them from.
+   */
+  const bareAsWritten = (given: AnyNode | null | undefined, ctx: WalkContext): boolean => {
+    if (!given) return true;
+    const n = unwrap(given);
+    if (n.type === "Literal" || n.type === "TemplateLiteral" || n.type === "UnaryExpression" || n.type === "BinaryExpression") return true;
+    const literal = (value: AnyNode): boolean =>
+      (value.type === "ObjectExpression" || value.type === "ArrayExpression") &&
+      ctx.valueOf(value).every((v) => v.kind === "Plain") &&
+      handedIn([value], ctx) < 2;
+    let plain = literal(n);
+    if (n.type === "Identifier") {
+      const binding = ctx.binding(n);
+      if (!binding) return n.name === "arguments" || n.name === "undefined";
+      const known = literalHeld.get(binding);
+      plain =
+        known ??
+        (!(options.raw && binding.scope === ctx.scopes.program) &&
+          binding.definitions.length > 0 &&
+          binding.reshapes.length === 0 &&
+          binding.definitions.every(
+            (d) =>
+              (d.kind === "init" || d.kind === "assign") && d.value !== undefined && unwrap(d.value).type === "ObjectExpression" && literal(unwrap(d.value)),
+          ));
+      if (known === undefined) literalHeld.set(binding, plain);
+      if (plain) {
+        const places = literalGiven.get(binding) ?? [];
+        places.push({ at: n, fn: ctx.fn.node, looped: ctx.loops.length > 0 });
+        literalGiven.set(binding, places);
+      }
+    }
+    if (plain) literalThis = true;
+    return plain;
+  };
+  /** Whether a call of a value the analyzer cannot resolve counts as a write for its `this`; one that does not is noted. */
+  const thisMayBeRecord = (given: AnyNode | null | undefined, ctx: WalkContext, others: readonly (AnyNode | null)[] = []): boolean => {
+    if (!bareAsWritten(given, ctx)) return true;
+    // The function called may put what it is given on the object of a variable (`h.push.call(o, gr)`).
+    const self = given ? unwrap(given) : undefined;
+    const binding = self?.type === "Identifier" ? ctx.binding(self) : undefined;
+    if (binding && literalHeld.get(binding) && handedIn(others, ctx) > 0) return true;
+    bareThis = true;
+    return false;
+  };
+  /**
+   * The script hands on, in one call, two values that may be records or functions, or a list the
+   * analyzer cannot count. Where it also runs a value the analyzer cannot resolve, that value may be a
+   * runner given a record's method and the record (`h.each.call([1], f, gr)`), or may change a
+   * prototype (`h.set(o, gr)`). It counts only beside a call {@link thisMayBeRecord} let pass, so
+   * every doubt here keeps the answer such a script had before.
+   */
+  let handed = false;
+  /** How many of these arguments may be records or functions the script does not write, those in object and array literals too; more than one where the analyzer cannot count them. */
+  const handedIn = (args: readonly (AnyNode | null)[], ctx: WalkContext, depth = 0): number => {
+    let count = 0;
+    for (const arg of args) {
+      if (count > 1) break;
+      if (!arg) continue;
+      if (arg.type === "SpreadElement") return 2;
+      const n = unwrap(arg);
+      if (n.type === "ArrayExpression" || n.type === "ObjectExpression") {
+        // An object's own function may give or take any value: a getter, an iterator, a method that fills the object.
+        if (n.type === "ObjectExpression" && n.properties.some((p) => p.type === "Property" && (p.kind !== "init" || localFunction(p.value, ctx)))) return 2;
+        const held = n.type === "ArrayExpression" ? n.elements : n.properties.map((p) => (p.type === "Property" ? p.value : p));
+        if (held.length > 0) count += depth < MAX_HANDED_DEPTH ? handedIn(held, ctx, depth + 1) : 2;
+        continue;
+      }
+      if (n.type === "Literal" || n.type === "TemplateLiteral" || n.type === "UnaryExpression" || n.type === "BinaryExpression" || localFunction(n, ctx))
+        continue;
+      if (n.type === "Identifier" && !ctx.binding(n)) {
+        if (n.name === "undefined") continue;
+        // What the function was given: any number of values.
+        if (n.name === "arguments") return 2;
+      }
+      const values = ctx.valueOf(n);
+      if (values.length === 0 || values.some((v) => v.kind !== "Str")) count++;
+    }
+    return count;
+  };
+  /** An argument list the analyzer cannot read: not absent, `null`, `undefined` or an array literal. */
+  const unreadList = (list: AnyNode | undefined, ctx: WalkContext): boolean => {
+    if (!list) return false;
+    const n = unwrap(list);
+    if (n.type === "Identifier" && n.name === "undefined" && !ctx.binding(n)) return false;
+    return n.type !== "ArrayExpression" && n.type !== "Literal";
+  };
+  /** Whether this call may hand two such values on together: see {@link handed}. */
+  const handsOn = (node: CallNode, ctx: WalkContext): boolean => {
+    if (node.type === "TaggedTemplateExpression") return handedIn(node.quasi.expressions, ctx) > 1;
+    const callee = unwrap(node.callee);
+    if (callee.type !== "MemberExpression") return handedIn(node.arguments, ctx) > 1;
+    const global = globalName(callee, ctx.scopes) ?? aliasedGlobalName(callee, ctx.scopes);
+    const name = staticPropertyName(callee);
+    const { arguments: args } = node;
+    // A member the script writes under this name may be any function (`list.map = Object.setPrototypeOf`).
+    if (name !== undefined && scriptWrites(ctx).members.has(name) && handedIn(args, ctx) > 1) return true;
+    // The record and query methods and `gs` run no argument with another as its `this`.
+    if (global?.startsWith("gs.")) return false;
+    const receiver = ctx.valueOf(callee.object);
+    if (receiver.length > 0 && receiver.every((v) => v.kind === "GR" || v.kind === "GQ")) return false;
+    // `h.each[k]([1], list)` may be an `apply`.
+    if (name === undefined) return handedIn(args, ctx) > 0;
+    if (global === "Reflect.apply" ? unreadList(args[2], ctx) : name === "apply" && unreadList(args[1], ctx)) return true;
+    // A constructor given as the `this` may return the object the values are put on (`Array.of.call(make, f)`).
+    if ((name === "call" || name === "apply") && args.length > 1 && localFunction(args[0]!, ctx) && handedIn(args.slice(1), ctx) > 0) return true;
+    // The function `.bind` makes gets the arguments of its own calls after the bound ones.
+    if (name === "bind") {
+      if (handedIn(args.slice(1), ctx) > 0) return true;
+      // `[].reduce.bind(list)(callback)`: the callback gets two of the list's elements together.
+      const bound = unwrap(callee.object);
+      const taken =
+        globalName(bound, ctx.scopes) ?? aliasedGlobalName(bound, ctx.scopes) ?? (bound.type === "MemberExpression" ? staticPropertyName(bound) : undefined);
+      if (taken !== undefined && PAIR_CALLBACKS.has(taken.slice(taken.lastIndexOf(".") + 1)) && handedIn(args, ctx) > 0) return true;
+    }
+    // The callback gets two of the list's elements together.
+    if (PAIR_CALLBACKS.has(name) && handedIn(args.slice(0, 1), ctx) > 0) return true;
+    const run = name === "call" ? unwrap(callee.object) : undefined;
+    const method = run?.type === "MemberExpression" ? staticPropertyName(run) : undefined;
+    const known = run !== undefined && ownedByArray(run, ctx);
+    // A copy of the arguments (`Array.prototype.slice.call(arguments)`): they are the list, not two values.
+    const first = args[0] && unwrap(args[0]);
+    if (known && args.length === 1 && first?.type === "Identifier" && first.name === "arguments") return false;
+    // A callback whose `this` is read (see `noteCall`) gets an element, its index and the list, never the `this`.
+    let together: readonly AnyNode[] = args;
+    if (global === "Reflect.apply" || global === "Array.from" || !args.every((a) => a.type !== "SpreadElement")) together = args;
+    else if (known && method !== undefined && THIS_CALLBACKS.has(method) && args.length === 3) together = [args[0]!, args[2]!];
+    else if (THIS_CALLBACKS.has(name) && args.length === 2 && isArray(callee.object, ctx)) together = args.slice(1);
+    return handedIn(together, ctx) > 1;
+  };
+  /** A method of the array prototype or of an array literal (`Array.prototype.map`, `[].slice`). */
+  const ownedByArray = (method: AnyNode, ctx: WalkContext): boolean => {
+    if (method.type !== "MemberExpression") return false;
+    const holder = unwrap(method.object);
+    return holder.type === "ArrayExpression" || globalName(holder, ctx.scopes) === "Array.prototype";
+  };
+  /** An array literal, or a variable that holds only array literals. */
+  const arrayHeld = new Map<Binding, boolean>();
+  const isArray = (expr: AnyNode, ctx: WalkContext): boolean => {
+    const n = unwrap(expr);
+    if (n.type === "ArrayExpression") return true;
+    const binding = n.type === "Identifier" ? ctx.binding(n) : undefined;
+    if (!binding) return false;
+    let held = arrayHeld.get(binding);
+    if (held === undefined) {
+      held =
+        binding.definitions.length > 0 &&
+        binding.definitions.every((d) => (d.kind === "init" || d.kind === "assign") && d.value !== undefined && unwrap(d.value).type === "ArrayExpression");
+      arrayHeld.set(binding, held);
+    }
+    return held;
+  };
+  /**
+   * The script changes a prototype, or stores a value on something other than a list or an object it
+   * writes: called as a member of a record, a function runs with that record as its `this`.
+   */
+  let stored = false;
+  const isCallee = (node: AnyNode, parent: AnyNode | undefined): boolean =>
+    (parent?.type === "CallExpression" || parent?.type === "NewExpression") && parent.callee === node;
+  /**
+   * Whether `Symbol` or `Array` is used for more than a named member, a call or a comparison. A list made
+   * by `Array.from` or `Array.of` run with another `this`, or by a list whose `species` the script chooses,
+   * is what a function of the script's choice returns, one from outside it too, which may be a record.
+   */
+  const builtinTaken = (node: AnyNode, parent: AnyNode | undefined): boolean =>
+    !(
+      isCallee(node, parent) ||
+      parent?.type === "BinaryExpression" ||
+      (parent?.type === "MemberExpression" && parent.object === node && staticPropertyName(parent) !== undefined)
+    );
+  const noteStored = (node: MemberExpression, ctx: WalkContext): void => {
+    if (stored) return;
+    const parent = ctx.parent;
+    const name = staticPropertyName(node);
+    if (
+      name === "getPrototypeOf" ||
+      name === "species" ||
+      // An array method makes its list with the `constructor` of the list it runs on.
+      name === "constructor" ||
+      ((name === "Symbol" || name === "Array") && builtinTaken(node, parent)) ||
+      ((name === "from" || name === "of") && !isCallee(node, parent) && /(?:^|\.)Array\.\w+$/.test(globalName(node, ctx.scopes) ?? "")) ||
+      (name === "prototype" &&
+        !(parent?.type === "MemberExpression" && parent.object === node && !isWritten(parent, ctx.ancestors.at(-2), ctx.ancestors.at(-3))))
+    ) {
+      stored = true;
+      return;
+    }
+    if (!isWritten(node, parent, ctx.ancestors.at(-2))) return;
+    const owner = unwrap(node.object);
+    const values = ctx.valueOf(owner);
+    stored = owner.type === "MemberExpression" || values.length === 0 || values.some((v) => v.kind !== "Plain");
+    if (!stored && name === undefined) {
+      // The key may be `constructor` or a list's species.
+      if (parent?.type === "AssignmentExpression" && /^(?:|\|\||&&|\?\?)=$/.test(parent.operator)) noteReturn(parent.right, ctx);
+      else stored = parent?.type !== "UpdateExpression" && parent?.type !== "AssignmentExpression";
+    }
+  };
+  /** The same for a member of an object or a field of a class as the script writes it. */
+  const noteKey = (node: Extract<AnyNode, { type: "Property" | "PropertyDefinition" }>, ctx: WalkContext): void => {
+    if (stored || !node.value || ctx.parent?.type === "ObjectPattern") return;
+    const { key } = node;
+    const name = !node.computed && key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : ctx.values.stringOf(key);
+    if (name === "constructor") stored = true;
+    else if (name === undefined) noteReturn(node.value, ctx);
+  };
+  /** The names a class field or `Object.fromEntries` may give a function of the script's choice; undefined for any name. */
+  const readOwnNames = (ctx: WalkContext): ReadonlySet<string> | undefined => {
+    const names = new Set<string>();
+    const root = ctx.scopes.program.node;
+    if (!root) return undefined;
+    const tree = treeNodes(root);
+    for (const [at, node] of tree.nodes.entries()) {
+      const parent = tree.nodes[tree.parents[at]!];
+      if (node.type === "PropertyDefinition" && node.value) {
+        const { key } = node;
+        const name = node.computed ? ctx.values.stringOf(key) : key.type === "Identifier" ? key.name : key.type === "Literal" ? String(key.value) : "";
+        if (name === undefined) return undefined;
+        names.add(name);
+      } else if (node.type === "MemberExpression" && staticPropertyName(node) === "fromEntries") return undefined;
+      // `Object` kept, or asked for a member the analyzer cannot name, may be `Object.fromEntries` too.
+      else if (node.type === "Identifier" && node.name === "Object" && !(parent?.type === "MemberExpression" && staticPropertyName(parent) !== undefined))
+        return undefined;
+    }
+    return names;
+  };
+  let ownNames: { readonly names: ReadonlySet<string> | undefined } | undefined;
+  /** Whether an object of the script's may hold a function of its choice under `name`. */
+  const mayBeOwn = (name: string, ctx: WalkContext): boolean => {
+    const writes = scriptWrites(ctx);
+    if (writes.anyUnnamed || writes.writers || writes.members.has(name)) return true;
+    ownNames ??= { names: readOwnNames(ctx) };
+    return ownNames.names?.has(name) !== false;
+  };
+  /**
+   * A value that is no record, though the analyzer cannot type it: a copy a list's own `slice` makes
+   * (`[].slice.call(arguments)`), a text or a number, or a field of a record. A text method counts by its
+   * name, except where the script may put a function of its own under it.
+   */
+  const noRecord = (node: AnyNode, ctx: WalkContext): boolean => {
+    if (node.type === "MemberExpression") {
+      const on = ctx.valueOf(node.object);
+      return staticPropertyName(node) !== undefined && on.length > 0 && on.every((v) => v.kind === "GR");
+    }
+    if (node.type !== "CallExpression") return false;
+    const callee = unwrap(node.callee);
+    if (callee.type !== "MemberExpression") return ["String", "Number", "Boolean"].includes(globalName(callee, ctx.scopes) ?? "");
+    const name = staticPropertyName(callee);
+    const run = name === "call" ? unwrap(callee.object) : undefined;
+    if (run?.type === "MemberExpression") return staticPropertyName(run) === "slice" && ownedByArray(run, ctx);
+    return name !== undefined && TEXT_METHODS.has(name) && !mayBeOwn(name, ctx);
+  };
+  /**
+   * Whether a function, or a value kept under a key the analyzer cannot read, may give a record the
+   * script never names: some value the expression chooses is one the analyzer cannot type. Every kind of
+   * expression counts but those that make a value of their own.
+   */
+  const noteReturn = (returned: AnyNode, ctx: WalkContext): void => {
+    const left: AnyNode[] = [returned];
+    while (!stored && left.length > 0) {
+      const node = unwrap(left.pop()!);
+      switch (node.type) {
+        case "LogicalExpression":
+          left.push(node.left, node.right);
+          break;
+        case "ConditionalExpression":
+          left.push(node.consequent, node.alternate);
+          break;
+        case "SequenceExpression":
+          left.push(node.expressions.at(-1)!);
+          break;
+        case "AssignmentExpression":
+          if (node.operator === "=") left.push(node.right);
+          else if (/^(?:\|\||&&|\?\?)=$/.test(node.operator)) left.push(node.left, node.right);
+          break;
+        case "AwaitExpression":
+          left.push(node.argument);
+          break;
+        case "Literal":
+        case "TemplateLiteral":
+        case "UnaryExpression":
+        case "UpdateExpression":
+        case "BinaryExpression":
+        case "ArrayExpression":
+        case "ObjectExpression":
+        case "FunctionExpression":
+        case "ArrowFunctionExpression":
+        case "ClassExpression":
+        // What a call runs on, no value of its own: a record comes there by a way that counts already.
+        case "ThisExpression":
+          break;
+        default: {
+          if (node.type === "Identifier" && !ctx.binding(node) && ["undefined", "NaN", "Infinity", "arguments"].includes(node.name)) break;
+          // `throw new Error(…)`.
+          if (node.type === "NewExpression" && BUILT_IN_ERRORS.has(globalName(unwrap(node.callee), ctx.scopes) ?? "")) break;
+          const values = ctx.valueOf(node);
+          stored = !localFunction(node, ctx) && !noRecord(node, ctx) && (values.length === 0 || values.some((v) => v.kind !== "Str" && v.kind !== "Plain"));
+        }
+      }
+    }
+  };
+  /**
+   * The script hands a record on as a value: given to a call, returned, kept in a list or an object, thrown,
+   * taken apart, chosen. A record that is only made, kept in a variable of its own and asked for its members
+   * is the `this` of no other call, whatever code the script holds. What a function returns is read by
+   * {@link noteReturn}.
+   */
+  const noteEscape = (node: AnyNode, ctx: WalkContext): void => {
+    if (stored) return;
+    const parent = ctx.parent;
+    let at: AnyNode = node;
+    let above = 0;
+    let outer = parent;
+    while (outer?.type === "ChainExpression" || outer?.type === "ParenthesizedExpression") {
+      at = outer;
+      outer = ctx.ancestors.at(-2 - above);
+      above++;
+    }
+    switch (outer?.type) {
+      case undefined:
+      case "ExpressionStatement":
+        return;
+      case "MemberExpression":
+        if (outer.object === at) return;
+        break;
+      case "VariableDeclarator":
+        if (outer.id === at || outer.id.type === "Identifier") return;
+        break;
+      case "AssignmentExpression":
+        if (outer.left === at) return;
+        if (outer.left.type === "Identifier" && ctx.ancestors.at(-2 - above)?.type === "ExpressionStatement") return;
+        break;
+      case "BinaryExpression":
+        // `gr instanceof C` gives the record to `C[Symbol.hasInstance]`, which a class of the script's may write.
+        if (outer.operator !== "instanceof" || outer.left !== at || globalName(unwrap(outer.right), ctx.scopes) !== undefined) return;
+        break;
+      case "UnaryExpression":
+      case "IfStatement":
+      case "WhileStatement":
+      case "DoWhileStatement":
+      case "TemplateLiteral":
+        return;
+      case "Property":
+        // A key that is no value.
+        if (outer.key === at && !outer.shorthand && !outer.computed) return;
+        break;
+      default:
+    }
+    stored = ctx.valueOf(node).some((v) => v.kind === "GR");
+  };
+  /**
+   * The object of a variable that a call let pass has as its `this` may be filled or changed: the
+   * variable is used for more than reading a member and that one call, or the call may run twice.
+   */
+  const literalFilled = (ctx: FinishContext): boolean => {
+    const places = new Set<AnyNode>();
+    for (const given of literalGiven.values()) {
+      const [only] = given;
+      if (given.length > 1 || only!.looped || (only!.fn.type !== "Program" && calls.repeats(only!.fn, ctx))) return true;
+      places.add(only!.at);
+    }
+    const names = new Set<AnyNode>();
+    for (const [binding, held] of literalHeld) if (held) for (const name of binding.references) if (!places.has(name)) names.add(name);
+    const root = ctx.scopes.program.node;
+    if (names.size === 0 || !root) return false;
+    const tree = treeNodes(root);
+    return tree.nodes.some((node, at) => {
+      if (!names.has(node)) return false;
+      const parent = tree.nodes[tree.parents[at]!];
+      if (parent?.type === "VariableDeclarator") return parent.id !== node;
+      if (parent?.type === "AssignmentExpression" && parent.left === node) return tree.nodes[tree.parents[tree.parents[at]!]!]?.type !== "ExpressionStatement";
+      if (parent?.type !== "MemberExpression" || parent.object !== node || staticPropertyName(parent) === undefined) return true;
+      const above = tree.parents[tree.parents[at]!]!;
+      const outer = tree.nodes[above];
+      return (
+        isWritten(parent, outer, tree.nodes[tree.parents[above]!]) ||
+        (outer?.type === "CallExpression" && outer.callee === parent) ||
+        outer?.type === "TaggedTemplateExpression"
+      );
+    });
+  };
+  /**
+   * True when code of the script may give a call whose `this` is no record as written one: it hands a
+   * record on with another value, stores a function on a record, changes a prototype, or writes
+   * members the analyzer cannot name.
+   */
+  const recordMayReachThis = (ctx: FinishContext): boolean => {
+    if (!bareThis) return false;
+    if (handed || stored) return true;
+    const writes = scriptWrites(ctx);
+    if (
+      writes.withs ||
+      writes.evals ||
+      writes.globalHanded ||
+      writes.unnamed ||
+      writes.writers ||
+      writes.names.has("__proto__") ||
+      writes.names.has("prototype") ||
+      writes.names.has("getPrototypeOf")
+    )
+      return true;
+    if (!literalThis) return false;
+    if (writes.anyUnnamed || [...literalHeld].some(([binding, held]) => held && (writes.members.has(binding.name) || writes.on.has(binding.name)))) return true;
+    return literalFilled(ctx);
+  };
+  /**
    * The script has a write the analyzer cannot rule out, beside the writes it records (FIX-095
    * review round 2): a call the write rule's catalogue counts as a write (a template's tag is
    * called too, FIX-070), or as code it cannot read (`eval` and the like); or a call that runs a value the analyzer cannot resolve with a `this` of
    * its choosing, which may run a record's method taken under a key it cannot read: `.call`,
    * `.apply` or `.bind` of such a value, `Reflect.apply` of one, or an array's element callback
-   * given one and a `this` (`list.forEach(f, gr)`).
+   * given one and a `this` (`list.forEach(f, gr)`). A `this` that is no record as written counts
+   * only where a record may reach it all the same ({@link thisMayBeRecord}, {@link recordMayReachThis}).
    */
   let writing = false;
   const noteCall = (node: CallNode, ctx: WalkContext): void => {
@@ -1379,12 +1851,13 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       writing = true;
       return;
     }
+    handed ||= handsOn(node, ctx);
     if (node.type !== "CallExpression") return;
     const callee = unwrap(node.callee);
     if (callee.type !== "MemberExpression") return;
     const global = globalName(callee, ctx.scopes) ?? aliasedGlobalName(callee, ctx.scopes);
     const name = staticPropertyName(callee);
-    const [first, second] = node.arguments;
+    const [first, second, third] = node.arguments;
     const callback = global === "Reflect.apply" ? first : global === "Array.from" ? second : name !== undefined && THIS_CALLBACKS.has(name) ? first : undefined;
     const given = global === "Reflect.apply" || node.arguments.length >= (global === "Array.from" ? 3 : 2);
     // An array method run by `.call` or `.apply` with a `this` for its callback (`Array.prototype.forEach.call(list, f, gr)`, FIX-120).
@@ -1393,17 +1866,23 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
     if (method !== undefined && THIS_CALLBACKS.has(method)) {
       const list = second && second.type !== "SpreadElement" ? unwrap(second) : undefined;
       const rest = name === "call" ? node.arguments.slice(1) : list?.type === "ArrayExpression" ? list.elements : undefined;
-      const [fn] = rest ?? [];
-      writing = !rest || rest.some((a) => a === null || a.type === "SpreadElement") || (rest.length >= 2 && unresolved(fn!, ctx) && mayBeFunction(fn!, ctx));
+      const [fn, self] = rest ?? [];
+      writing =
+        !rest ||
+        rest.some((a) => a === null || a.type === "SpreadElement") ||
+        (rest.length >= 2 && unresolved(fn!, ctx) && mayBeFunction(fn!, ctx) && thisMayBeRecord(self, ctx));
       // Another object's member of that name may be any function.
-      const holder = unwrap((run as MemberExpression).object);
-      if (globalName(holder, ctx.scopes) === "Array.prototype" || holder.type === "ArrayExpression") return;
-      writing ||= unresolved(callee.object, ctx);
+      if (!ownedByArray(run!, ctx)) writing ||= unresolved(callee.object, ctx) && thisMayBeRecord(first, ctx);
       return;
     }
-    if (callback && given) writing = callback.type === "SpreadElement" || (unresolved(callback, ctx) && mayBeFunction(callback, ctx));
-    else if ((global === undefined || global.startsWith("Function.")) && (name === "call" || name === "apply" || name === "bind"))
-      writing = unresolved(callee.object, ctx);
+    if (callback && given) {
+      // A spread gives arguments the analyzer does not see, the `this` too.
+      const spread = node.arguments.some((a) => a.type === "SpreadElement");
+      writing =
+        callback.type === "SpreadElement" ||
+        (unresolved(callback, ctx) && mayBeFunction(callback, ctx) && (spread || thisMayBeRecord(global === "Array.from" ? third : second, ctx)));
+    } else if ((global === undefined || global.startsWith("Function.")) && (name === "call" || name === "apply" || name === "bind"))
+      writing = unresolved(callee.object, ctx) && (first?.type === "SpreadElement" || thisMayBeRecord(first, ctx, node.arguments.slice(1)));
   };
 
   /** The function a callback argument names: a function written in place, or a variable that holds only one. */
@@ -1854,7 +2333,7 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       // script with a write the analyzer cannot rule out (see `writing`, and every write it
       // records). A script with none only reads, and keeps its verdict (review round 2), and a
       // table check of its own (FIX-123, below).
-      const ruledIn = writing || writes.some((w) => !w.maybe);
+      const ruledIn = writing || recordMayReachThis(ctx) || writes.some((w) => !w.maybe);
       const reachMemo = new Map<string, Reach | undefined>();
       /** The first write of the record's own rows, or of rows its values select. */
       const ownReach = (record: AnyNode | undefined): Reach | undefined => {
@@ -3088,18 +3567,59 @@ export function kbRule(knowledge: AnalyzerKnowledge | undefined, options: { raw?
       }
     },
   };
+  /**
+   * A class with a parent: its fields are set, and its getters and its parent's run, on what the parent's constructor
+   * returns, which may be a record; and `super(list)` may build a `Map`.
+   */
+  const reachClass = (node: Extract<AnyNode, { type: "ClassDeclaration" | "ClassExpression" }>): void => {
+    stored ||= node.superClass != null;
+  };
   const reach: WalkRule = {
     name: "kb-reach",
     enter: {
-      CallExpression: reachCall,
+      CallExpression(node, ctx) {
+        noteEscape(node, ctx);
+        reachCall(node, ctx);
+      },
       TaggedTemplateExpression(node, ctx) {
         noteCall(node, ctx);
         reachMade(node, ctx);
         reachTag(node, ctx);
       },
-      MemberExpression: reachMember,
+      MemberExpression(node, ctx) {
+        noteStored(node, ctx);
+        noteEscape(node, ctx);
+        reachMember(node, ctx);
+      },
+      ReturnStatement(node, ctx) {
+        if (node.argument) noteReturn(node.argument, ctx);
+      },
+      ArrowFunctionExpression(node, ctx) {
+        if (node.body.type !== "BlockStatement") noteReturn(node.body, ctx);
+      },
+      YieldExpression(node, ctx) {
+        if (node.argument) noteReturn(node.argument, ctx);
+      },
+      ThrowStatement(node, ctx) {
+        noteReturn(node.argument, ctx);
+      },
+      Identifier(node, ctx) {
+        if ((node.name === "Symbol" || node.name === "Array") && !ctx.binding(node) && builtinTaken(node, ctx.parent)) stored = true;
+        if (ctx.binding(node)) noteEscape(node, ctx);
+      },
+      ClassDeclaration: reachClass,
+      ClassExpression: reachClass,
       ObjectPattern: reachPattern,
-      NewExpression: reachMade,
+      Property: noteKey,
+      PropertyDefinition: noteKey,
+      NewExpression(node, ctx) {
+        noteEscape(node, ctx);
+        // A `Map` hands each key and value it is built of to its own `forEach` callback together.
+        const made = globalName(unwrap(node.callee), ctx.scopes)?.replace(/^(?:global|globalThis)\./, "");
+        const keeps = made !== undefined && (KEEPING_CONSTRUCTORS.has(made) || /^Glide\w+$/.test(made));
+        handed ||= handedIn(node.arguments, ctx) > (keeps ? 1 : 0);
+        reachMade(node, ctx);
+      },
     },
   };
   return composeRules("kb", [calls.rule, reach, filters.rule, own]);

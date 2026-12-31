@@ -1098,7 +1098,11 @@ do not stop the run; they come back in `analysis`.
   (medium confidence), as does one the knowledge does not prove wrong (a label in other letter case, a
   sys_id in capitals); on stale knowledge both warn. SECURITY.md lists the forms it does not read. A member of a
   record taken under a key the analyzer cannot read (`gr[name]`) counts as a write only in a script
-  with a write it cannot rule out, so a read keeps its verdict. A bulk write also reaches the
+  with a write it cannot rule out, so a read keeps its verdict. A `.call`, `.apply` or `.bind` of a
+  value it cannot resolve is such a write only when its `this` may be a record: not with `null`,
+  `undefined`, `arguments` or a literal, unless other code of the script
+  may give it one (it returns the record, passes it on or keeps it in a list or an object) or fills
+  the literal object (FIX-121). A bulk write also reaches the
   query's rows where its own rows are selected by values read from them, or by values the analyzer
   cannot follow in a script that reads them (their sys_ids kept in a list and deleted after the
   loop), or where its query got the conditions (`getEncodedQuery()`). On such a query a negated

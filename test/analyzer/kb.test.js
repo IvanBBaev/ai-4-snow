@@ -1140,6 +1140,259 @@ test("FIX-095: a member taken under a key the analyzer cannot read counts as a w
   }
 });
 
+test("FIX-121: a call whose `this` is no record is no write: a read with one keeps its verdict", () => {
+  const query = "var gr = new GlideRecord('incident');\ngr.addQuery('assigned_to', '!=', 'admin');\ngr.setLimit(5);\ngr.query();\nvar out = [];\n";
+  const read = "while (gr.next()) out.push(String(gr[A4S.params.field]));\n";
+  const kb = (verdict) => kbFindings(verdict.findings).map((f) => `${f.rule}:${f.action}`);
+  const name = "KB-REFERENCE-LITERAL";
+  const taken = "var f = gr[A4S.params.f];\n";
+  const held = "var h = { each: Array.prototype.forEach, from: Array.from, set: Object.setPrototypeOf };\n";
+  const reads = {
+    "an arguments copy": "function copy() { return Array.prototype.slice.call(arguments); }\ncopy(1);",
+    "an arguments copy by a list's method": "function copy() { return [].slice.call(arguments); }\ncopy(1);",
+    null: `${taken}f.call(null, 'x');`,
+    undefined: `${taken}f.apply(undefined, ['x']);`,
+    "void 0": `${taken}f.call(void 0, 'x');`,
+    "no this": `${taken}f.call();`,
+    "a literal": `${taken}f.call('x');`,
+    "a method bound to its own object": "var o = { n: 1, m: A4S.params.m };\nvar m = o.m.bind(o);",
+    "a list's callback with a context": `${taken}var ctx = { n: 1 };\n[1, 2].forEach(f, ctx);`,
+    "a list's callback run by call": `${taken}var ctx = { n: 1 };\nArray.prototype.forEach.call([1, 2], f, ctx);`,
+    "a literal in place": `${taken}[1, 2].map(f, {});`,
+    "Reflect.apply": `${taken}Reflect.apply(f, null, []);`,
+    "Array.from": `${taken}Array.from([1], f, { n: 1 });`,
+    "another primitive": `${taken}f.call(-1);\nf.call(!f);\nf.call('a' + 1);`,
+    "a list in a variable with a context": `${taken}var l = [1];\nvar ctx = { n: 1 };\nl.forEach(f, ctx);`,
+    // Review round 2: a call the analyzer resolves is not the one let pass, so nothing else of the script counts against it.
+    "a callback of the script, beside a call given two values":
+      "function fn(v) { return v; }\nArray.prototype.forEach.call(out, fn);\n[1].map(String, null);\nshow(out, A4S.params.z);",
+    // Review round 3: members read of the literal, and of the record into another.
+    "a literal whose member is read": `${taken}var ctx = { n: 1 };\n[1, 2].forEach(f, ctx);\nif (ctx.n > 1) gs.info(ctx.n);`,
+    "a record's member put in a literal": `${taken}f.call(null);\nvar row = { id: gr.sys_id };\nrow.n = 1;`,
+    "a list tested and copied": `${taken}f.call(null);\nif (out instanceof Array) gs.info(Array.from(out).length + Array.isArray(out) + new Array(3).length);`,
+    "a call given one value": `${taken}f.call(null, out);\ngs.info('x{0}{1}', out, f);`,
+    // Review round 6: a function that hands on no record, and the record under another name.
+    "a helper that throws": `${taken}f.call(null);\nfunction must(v) { if (!v) throw new Error('no value'); return String(v); }\ngs.info(must(gr.number));`,
+    "a count kept by a key it cannot read": `${taken}f.call(null);\nvar counts = {};\ncounts[A4S.params.k] = 1;\ncounts[A4S.params.k] += 1;\ngs.info(counts.x);`,
+    "a helper that returns a text": `${taken}f.call(null);\nfunction text(v) { return String(v); }\ngs.info(text(gr.number));`,
+    "a helper that returns a field": `${taken}f.call(null);\nfunction id() { return gr.getValue('number'); }\ngs.info(id());`,
+    "a helper that returns a list as text": `${taken}f.call(null);\nfunction all() { return out.join(','); }\ngs.info(all());`,
+    // Review round 7: what an operator chooses between is text too, and a class field of another name changes nothing.
+    "a helper that returns a text or another": `${taken}f.call(null);\nfunction id(v) { return gr.getValue('number') || String(v).trim() || ''; }\ngs.info(id(1));`,
+    "a helper that returns text, beside a class field": `${taken}f.call(null);\nclass J { n = 1; }\nfunction text(v) { return v.toString(); }\ngs.info(text(new J()));`,
+    "the record in another variable": `${taken}f.call(null);\nvar r = gr;\ngs.info(r.number);`,
+  };
+  for (const [what, call] of Object.entries(reads)) {
+    const script = `${query}${read}${call}`;
+    for (const options of [{}, writing()]) assert.ok(kb(judge(script, options)).includes(`${name}:warn`), what);
+    assert.ok(kb(judge(script, { stale: "the knowledge is 45 days old" })).includes(`${name}:info`), what);
+    const suppressed = judge(`// ai4snow-disable-file ${name} -- the user says the filter works\n${script}`);
+    assert.ok(suppressed.suppressed.some((f) => f.rule === name) && !kb(suppressed).some((k) => k.startsWith(name)), what);
+  }
+  // A `this` that may be a record: the call may run a write method of it.
+  const writes = {
+    "the record": `${taken}f.call(gr);`,
+    "an untyped value": `${taken}f.call(A4S.params.o);`,
+    "a function's parameter": `${taken}function run(o) { f.call(o); }\nrun(gr);`,
+    "a method bound to a parameter": "function run(o) { return o.m.bind(o); }\nrun(gr);",
+    "a variable that held a literal": `${taken}var o = {};\no = gr;\nf.call(o);`,
+    "a variable that takes a value in a pattern": `${taken}var o = {};\n[o] = [gr];\nf.call(o);`,
+    "a variable that a loop writes": `${taken}var o = {};\nfor (o of [gr]) f.call(o);`,
+    "a choice": `${taken}f.call(A4S.params.x ? null : gr);`,
+    "a literal with a prototype": `${taken}f.call({ __proto__: gr });`,
+    "a literal given a prototype": `${taken}var o = {};\no.__proto__ = gr;\nf.call(o);`,
+    "a literal given a prototype by a key": `${taken}var o = {};\no[A4S.params.k] = gr;\nf.call(o);`,
+    "a literal given a prototype by a call": `${taken}var o = {};\nObject.setPrototypeOf(o, gr);\nf.call(o);`,
+    "a variable written through the global object": `${taken}var o = {};\nthis.o = gr;\nf.call(o);`,
+    "a spread": `${taken}f.call(...[gr]);`,
+    "a callback's spread": `${taken}[1].forEach(f, ...[gr]);`,
+    "a callback's record": `${taken}[1].forEach(f, gr);`,
+    "a callback's record, run by call": `${taken}Array.prototype.forEach.call([1], f, gr);`,
+    "Array.from": `${taken}Array.from([1], f, gr);`,
+    "Reflect.apply": `${taken}Reflect.apply(f, gr, []);`,
+    "call run by call": "Function.prototype.call.call(gr[A4S.params.m], gr);",
+    "call run by apply": "Function.prototype.call.apply(gr[A4S.params.m], [gr]);",
+    // Review round 1: a `this` that is no record as written, where other code of the script may give one to the call.
+    "a held runner given the member and the record": `${taken}${held}h.each.call([1], f, gr);`,
+    "a held runner given both in a list": `${taken}${held}h.each.apply([1], [f, gr]);`,
+    "a held runner given a list in a variable": `${taken}${held}var l = [f, gr];\nh.each.apply([1], l);`,
+    "a held runner given a spread list": `${taken}${held}var l = [f, gr];\nh.each.call([1], ...l);`,
+    "a held runner given the function's arguments": `${taken}${held}function run() { h.each.apply([1], arguments); }\nrun(f, gr);`,
+    "a held runner bound with both": `${taken}${held}h.each.bind([1], f, gr)();`,
+    "a held runner bound, then called with both": `${taken}${held}h.each.bind([1])(f, gr);`,
+    "a held runner bound in a variable": `${taken}${held}var m = h.each.bind([1]);\nm(f, gr);`,
+    "a held runner bound with one, given the other": `${taken}${held}var m = h.each.bind([1], f);\nm(gr);`,
+    "a held runner bound, run by a sort": `${taken}${held}[f, gr].sort(h.each.bind([1]));`,
+    "a held runner bound, run over a map": `${taken}${held}new Map([[gr, f]]).forEach(h.each.bind([1]));`,
+    "a held runner bound, run by a tag": `${taken}${held}var m = h.from.bind(null, [1]);\nm\`${"$"}{f}${"$"}{gr}\`;`,
+    "Array.from held": `${taken}${held}h.from.call(null, [1], f, gr);`,
+    "Reflect.apply of a list's method": `${taken}Reflect.apply([].forEach, [1], [f, gr]);`,
+    "Reflect.apply with a list in a variable": `${taken}${held}var l = [f, gr];\nReflect.apply(h.each, [1], l);`,
+    "a member of Reflect under a key": `${taken}Reflect[A4S.params.k].call(null, f, gr, []);`,
+    "a prototype set by a held function": `${taken}${held}var o = {};\nh.set(o, gr);\nf.call(o);`,
+    "a prototype set by a held function, run by call": `${taken}${held}var o = {};\nh.set.call(null, o, gr);\nf.call(o);`,
+    "a text's prototype": `${taken}Object.setPrototypeOf(String.prototype, gr);\nf.call('x');`,
+    // Review round 2: the values come together in a function of the script, in a list, or under a key.
+    ...Object.fromEntries(
+      Object.entries({
+        "run by a reduce": "[f, gr].reduce(t);",
+        "run by a reduce with a start": "[gr].reduce(t, f);",
+        "run by a reduceRight": "[f, gr].reduceRight(t);",
+        "run by a toSorted": "[f, gr].toSorted(t);",
+        "run by a sort": "l.sort(t);",
+        "run by an apply": "t.apply(null, l);",
+        "run by a Reflect.apply": "Reflect.apply(t, null, l);",
+        "bound with one": "t.bind(null, f)(gr);",
+        "bound with one in a variable": "var b = t.bind(null, f);\nb(gr);",
+        "run over a map of a list": "new Map(m).forEach(t);",
+      }).map(([what, run]) => [
+        `a function that gives a held runner its arguments, ${what}`,
+        `${taken}${held}var l = [f, gr];\nvar m = [[gr, f]];\nfunction t() { h.each.apply([1], arguments); }\n${run}`,
+      ]),
+    ),
+    "a held runner's apply under a key": `${taken}${held}var l = [f, gr];\nvar k = 'apply';\nf.call(null);\nh.each[k]([1], l);`,
+    "a held runner's apply under a joined key": `${taken}${held}var l = [f, gr];\nf.call(null);\nh.each['app' + 'ly']([1], l);`,
+    "a member named as a list's method": `${taken}var h = { each: [].forEach, map: Reflect.apply };\nvar l = [f, gr];\nf.call(null);\nh.map(h.each, [1], l);`,
+    "a resolved function given a list in a variable": `${taken}var l = [f, gr];\nf.call(null);\nReflect.apply(Array.prototype.forEach, [1], l);`,
+    "a resolved function applied to a list in a variable": `${taken}var l = [f, gr];\nf.call(null);\nArray.from.apply(null, l);`,
+    "a held runner bound, run over a map of a list": `${taken}${held}var l = [[gr, f]];\nnew Map(l).forEach(h.each.bind([1]));`,
+    "a prototype set on the function's arguments": `${taken}${held}function run() { h.set(arguments, gr); }\nrun(1);\nf.call(null);`,
+    "a held reduce bound to a list in a variable": `${taken}${held}h.r = [].reduce;\nvar l = [f, gr];\nh.r.bind(l)(h.each.bind([1]));`,
+    "a held reduce bound to an object filled by members": `${taken}${held}h.r = [].reduce;\nvar o = { length: 2 };\no[0] = f;\no[1] = gr;\nh.r.bind(o)(h.each.bind([1]));`,
+    "a method of the list prototype bound with one": `${taken}f.call(null);\nvar b = Array.prototype.forEach.bind([1], f);\nb(gr);`,
+    // Review round 3: a getter, an object filled on another way, a prototype written in place, a function stored on a record.
+    ...Object.fromEntries(
+      Object.entries({
+        "an object with getters": "h.each.call([1], f);\nh.r.bind({ length: 2, get 0() { return f; }, get 1() { return gr; } })(h.each.bind([1]));",
+        "an object with getters in a variable": "var o = { length: 2, get 0() { return f; }, get 1() { return gr; } };\nh.r.bind(o)(h.each.bind([1]));",
+        "a resolved reduce bound to a list": "f.call(null);\nvar l = [f, gr];\n[].reduce.bind(l)(h.each.bind([1]));",
+        "an object with an iterator": "new Map({ [Symbol.iterator]: function* () { yield [gr, f]; } }).forEach(h.each.bind([1]));",
+        "an object filled by its own method": "var o = { length: 0, push: [].push };\no.push(f);\no.push(gr);\nh.r.bind(o)(h.each.bind([1]));",
+        "an object filled by another name": "var o = { length: 2 };\nvar p = o;\np[0] = f;\np[1] = gr;\nh.r.bind(o)(h.each.bind([1]));",
+        "an object filled by a helper": "var o = { length: 2 };\nfunction s(x) { x[0] = f; x[1] = gr; }\ns(o);\nh.r.bind(o)(h.each.bind([1]));",
+        "an object filled by a held push": "var o = { length: 0 };\nh.push.call(o, f);\nh.push.call(o, gr);\nh.r.call(o, h.each.bind([1]));",
+        "an object filled by a bound push": "var o = { length: 0 };\nvar q = h.push.bind(o);\nq(f);\nq(gr);\nh.r.call(o, h.each.bind([1]));",
+        "an object filled by a list's callback": "var o = { length: 0 };\n[f].forEach(h.push, o);\n[gr].forEach(h.push, o);\nh.r.call(o, h.each.bind([1]));",
+        "an object filled in a function that runs again":
+          "var o = { length: 0 };\nfunction go(l, k) { l.forEach(k, o); }\ngo([f], h.push);\ngo([gr], h.push);\ngo([h.each.bind([1])], h.r);",
+        "a prototype's member": "Object.prototype.a = f;\nf.call(null);",
+        "a prototype in a variable": "var p = Object.prototype;\np[0] = f;\nf.call(null);",
+        "a prototype asked for": "var p = Object.getPrototypeOf({});\np[0] = f;\nf.call(null);",
+        "a list's own method replaced": "var l = [1];\nvar o = {};\nl.map = Object.setPrototypeOf;\nl.map(o, gr);\nf.call(o);",
+        "a function stored on the record": "f.call(null);\ngr.x = f;\ngr.x();",
+        "a function stored on the record by a pattern": "f.call(null);\n[gr.x] = [f];\ngr.x();",
+        "a function stored on gs": "f.call(null);\ngs.x = h.each;\ngs.x(f);",
+        "a function stored on another": "f.call(null);\nfunction t() {}\nt.c = f;\nt.c(gr);",
+        "a function stored by a class's field": "f.call(null);\nclass K { constructor() { return gr; } }\nclass L extends K { x = f; }\nnew L().x();",
+        // Review round 4: a `Map` through the global object, and what a class with a parent runs on its parent's value.
+        "a map of the global object": "var l = [[gr, f]];\nnew globalThis.Map(l).forEach(h.each.bind([1]));",
+        "a map of the script's global scope": "var l = [[gr, f]];\nnew global.Map(l.slice()).forEach(h.each.bind([1]));",
+        "a map's subclass": "var l = [[gr, f]];\nclass K extends Map { constructor() { super(l); } }\nnew K().forEach(h.each.bind([1]));",
+        "a map's subclass in an expression":
+          "var l = [[gr, f]];\nvar K = class extends Map { constructor() { super(l); } };\nnew K().forEach(h.each.bind([1]));",
+        "a parent's getter":
+          "f.call(null);\nclass K { constructor() { return gr; } get x() { return f; } }\nclass L extends K { constructor() { super(); super.x(); } }\nnew L();",
+        "a class's private getter":
+          "f.call(null);\nclass K { constructor() { return gr; } }\nclass L extends K { get #x() { return f; } constructor() { super(); this.#x(); } }\nnew L();",
+        // Review round 5: a constructor under another name, and a list whose result a function of the script makes.
+        "a map by its prototype's constructor": "var l = [[gr, f]];\nnew Map.prototype.constructor(l).forEach(h.each.bind([1]));",
+        "a map by a constructor of the global object": "var l = [[gr, f]];\nnew globalThis.Map.prototype.constructor(l).forEach(h.each.bind([1]));",
+        "a list made by a function": "f.call(null);\nArray.of.call(function () { return gr; }, f);\ngr[0]();",
+        "a list made by a function, run by apply": "f.call(null);\nfunction make() { return gr; }\nArray.of.apply(make, [f]);\ngr[0]();",
+        "a list copied by a function": "f.call(null);\nArray.from.call(function () { return gr; }, [f]);\ngr[0]();",
+        "a list copied with a callback": "f.call(null);\nArray.from.call(function () { return gr; }, [1], function () { return f; });\ngr[0]();",
+        "a list copied by a class, with a callback":
+          "f.call(null);\nArray.from.call(class { constructor() { return gr; } }, [1], function () { return f; });\ngr[0]();",
+        "a list copied by a class, bound":
+          "f.call(null);\nvar { from: c } = Array;\nc.bind(class { constructor() { return gr; } })([1], function () { return f; });\ngr[0]();",
+        "a list with a species": "f.call(null);\nvar a = [f];\na.constructor = { [Symbol.species]: function () { return gr; } };\na.slice();\ngr[0]();",
+        "a list with a species in a class":
+          "f.call(null);\nvar a = [f];\na.constructor = class { static get [Symbol.species]() { return function () { return gr; }; } };\na.map(String);\ngr[0]();",
+        "a species taken from Symbol":
+          "f.call(null);\nvar { species: s } = Symbol;\nvar a = [f];\na.constructor = { [s]: function () { return gr; } };\na.slice();\ngr[0]();",
+        "a species of the global object":
+          "f.call(null);\nvar S = globalThis.Symbol;\nvar a = [f];\na.constructor = { [S[A4S.params.s]]: function () { return gr; } };\na.slice();\ngr[0]();",
+        // Review round 6: whatever the way, the record is handed on as a value.
+        "a species found among the symbols of a class":
+          "f.call(null);\nvar a = [f];\na.constructor = { [Object.getOwnPropertySymbols(RegExp)[0]]: function () { return gr; } };\na.slice();\ngr[0]();",
+        "a species set under a key":
+          "f.call(null);\nvar a = [f];\na['constructor'] = { [Object.getOwnPropertySymbols(RegExp)[0]]: function () { return gr; } };\na.slice();\ngr[0]();",
+        ...Object.fromEntries(
+          Object.entries({
+            call: "Array.prototype.constructor.from.call(mk, [1], fn);",
+            apply: "Array.prototype.constructor.from.apply(mk, [[1], fn]);",
+            bind: "Array.prototype.constructor.from.bind(mk)([1], fn);",
+            "call, in variables": "var A = Array.prototype.constructor;\nvar c = A.from;\nc.call(mk, [1], fn);",
+          }).map(([way, run]) => [
+            `a list copied by the constructor of the list prototype, run by ${way}`,
+            `f.call(null);\nfunction mk() { return gr; }\nfunction fn() { return f; }\n${run}\ngr[0]();`,
+          ]),
+        ),
+        "a record of a script include, returned": "f.call(null);\nfunction mk() { return tool.rec(); }\nmk();",
+        "a record of a reference, returned": "f.call(null);\nfunction mk() { return gr.assigned_to.getRefRecord(); }\nmk();",
+        // Review round 7: a returned value behind an operator, one given by a way with no call, and a text method of the script's own.
+        ...Object.fromEntries(
+          Object.entries({
+            "with ||": "return this.gr || null;",
+            "with &&": "return 1 && tool.rec();",
+            "with ??": "return null ?? tool.rec();",
+            "by a choice": "return A4S.params.x ? 0 : tool.rec();",
+            "last of a sequence": "return (0, tool.rec());",
+            "of an assignment": "var r;\nreturn (r = tool.rec());",
+            "of a variable": "var r = tool.rec();\nreturn r || null;",
+            "of a list's element": "var l = [tool.rec()];\nreturn l[0] || null;",
+            "of a tagged template": "return tool.rec`a`;",
+            "caught from a throw": "try { throw tool.rec() || null; } catch (e) { }",
+          }).map(([how, body]) => [`a record the script never names, returned: ${how}`, `f.call(null);\nfunction mk() { ${body} }\nmk();`]),
+        ),
+        "a record the script never names, returned by an arrow": "f.call(null);\nvar mk = () => tool.rec() || null;",
+        "a record the script never names, given by a generator": "f.call(null);\nfunction* mk() { yield tool.rec() || null; }",
+        "a class field named as a text method": "f.call(null);\nclass J { trim = tool.rec }\nfunction mk() { return new J().trim(); }",
+        "a class's own field named as a text method": "f.call(null);\nclass J { static trim = tool.rec }\nfunction mk() { return J.trim(); }",
+        "a class field under a key": "f.call(null);\nclass J { static [A4S.params.k] = tool.rec }\nfunction mk() { return J.trim(); }",
+        "a text method's name under a key": "f.call(null);\nvar o = {};\no[A4S.params.k] = tool.rec;\nfunction mk() { return o.trim(); }",
+        "a text method's name among entries": "f.call(null);\nvar o = Object.fromEntries([['trim', tool.rec]]);\nfunction mk() { return o.trim(); }",
+        "a text method's name among entries, by a kept Object":
+          "f.call(null);\nvar O = Object;\nvar o = O[A4S.params.k]([['trim', tool.rec]]);\nfunction mk() { return o.trim(); }",
+        "the record tested by a class": "f.call(null);\nvar C = A4S.params.c;\ngr instanceof C;",
+        "the record in a list": "f.call(null);\nvar all = [gr];",
+        "the record in an object": "f.call(null);\nvar all = { r: gr };",
+        "the record thrown": "f.call(null);\ntry { throw gr; } catch (e) { e.x(); }",
+      }).map(([what, run]) => [what, `${taken}${held}h.r = [].reduce;\nh.push = [].push;\n${run}`]),
+    ),
+    ...Object.fromEntries(
+      Object.entries({
+        // Review round 8: the function that makes the list comes from outside the script, which holds no other list builtin (`h.from` would count by itself).
+        "a list made by a function from outside":
+          "f.call(null);\nvar c = {};\nc[Object.getOwnPropertySymbols(RegExp)[0]] = tool.rec;\nvar a = [f];\na.constructor = c;\na.slice()[0]();",
+        "a list made by a function from outside, by a literal key":
+          "f.call(null);\nvar a = Object.assign([f], { constructor: { [Object.getOwnPropertySymbols(RegExp)[0]]: tool.rec } });\na.slice()[0]();",
+        "a list made by a function from outside, by keys it cannot read":
+          "f.call(null);\nvar c = {};\nc[A4S.params.s] = tool.rec;\nvar a = [f];\na[A4S.params.k] = c;\na.slice()[0]();",
+        // Review round 9: a logical assignment stores its right side as well.
+        ...Object.fromEntries(
+          ["||=", "&&=", "??="].map((sign) => [
+            `a list made by a function from outside, kept by ${sign}`,
+            `f.call(null);\nvar c = {};\nc[A4S.params.s] ${sign} tool.rec;\nvar a = [f];\na[A4S.params.k] = c;\na.slice()[0]();`,
+          ]),
+        ),
+        "a list made by a function from outside, by a class field":
+          "f.call(null);\nvar a = [f];\na[A4S.params.k] = class { static [A4S.params.s] = tool.rec; };\na.slice()[0]();",
+        "a list made by a function from outside, by a pattern":
+          "f.call(null);\nvar c = {};\n[c[A4S.params.s]] = [tool.rec];\nvar a = [f];\na[A4S.params.k] = c;\na.slice()[0]();",
+      }).map(([what, run]) => [what, `${taken}${run}`]),
+    ),
+    "the global object's prototype": `${taken}this.__proto__ = gr;\nf.call(null);`,
+  };
+  for (const [what, call] of Object.entries(writes)) {
+    const script = `${query}${read}${call}`;
+    assert.ok(kb(judge(script, writing())).includes(`${name}:block`), what);
+    assert.ok(kb(judge(script, { stale: "the knowledge is 45 days old", ...writing() })).includes(`${name}:block`), what);
+    // On an instance that runs ES2021, where no ES-LEVEL finding of the call's own syntax stands beside it.
+    assert.ok(kb(judge(script, { target: { es: "es2021", scope: "global" }, ...writing() })).includes(`${name}:block`), `${what}, ES2021`);
+  }
+});
+
 // FIX-095 review round 2 (R2-7): the certain findings the KB rules emit over every fixture, pinned
 // beside the policy's list of the rules it refuses by name: a rule that starts or stops emitting
 // one fails here until someone decides.

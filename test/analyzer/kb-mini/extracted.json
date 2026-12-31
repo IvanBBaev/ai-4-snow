@@ -134,6 +134,7 @@
       ["sys_dictionary", "column_label", "Column label", "string", "", "40", "0", "0", "1", "0", "global"],
       ["sys_dictionary", "internal_type", "Type", "reference", "sys_glide_object", "40", "0", "0", "1", "0", "global"],
       ["sys_dictionary", "mandatory", "Mandatory", "boolean", "", "40", "0", "0", "1", "0", "global"],
+      ["sys_dictionary", "reference", "Reference", "reference", "sys_db_object", "40", "0", "0", "1", "0", "global"],
       ["sys_glide_object", "name", "Name", "string", "", "40", "0", "0", "1", "1", "global"],
       ["sys_glide_object", "label", "Label", "string", "", "40", "0", "0", "1", "0", "global"],
       ["sys_db_object", "name", "Name", "string", "", "40", "0", "0", "1", "1", "global"],

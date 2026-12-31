@@ -58,6 +58,11 @@ How a version is published: [docs/RELEASING.md](docs/RELEASING.md).
 
 ### Fixed
 
+- A read of a parent table no longer gets `KB-CHOICE-VALUE` for a value that a child table's choice list has (`state=6` on
+  `task`, with or without `sys_class_name=incident`), and for a value no list has the fix says that the values it names
+  are the parent's own. `KB-REFERENCE-LITERAL` no longer reports a table's name against `sys_dictionary.reference`, and
+  against another reference to `sys_db_object` it says on a read that the text may match no record, not that it matches
+  none. Bulk writes keep their verdicts (FIX-029).
 - `getRowCount()` is no `PERF-GETROWCOUNT` finding, a block on a protected instance, where the read it counts is one
   that `PERF-UNBOUNDED-QUERY` exempts: by `sys_id` or `number`, with a limit, or a `get()`. A filter the analyzer cannot
   read is still reported (FIX-027).

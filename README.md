@@ -1045,7 +1045,10 @@ do not stop the run; they come back in `analysis`.
   FIX-155, FIX-198; SECURITY.md lists the forms they do not follow):
   `KB-UNKNOWN-TABLE`, `KB-UNKNOWN-FIELD` (with did-you-mean
   `suggestions`), `KB-FIELD-ON-CHILD`, `KB-CHOICE-VALUE` (a label instead of the stored value),
-  `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. They are warnings (a table name no instance
+  `KB-REFERENCE-LITERAL`, `KB-UNREAD-CONDITION` (below) and `KB-ENCODED-QUERY`. On a read of a parent
+  table (`task`) a value from a child table's choice list is right, and a table's name is right
+  against `sys_dictionary.reference`; against another reference to `sys_db_object`, whose key the
+  knowledge does not hold, the finding says that text may match no record (FIX-029). They are warnings (a table name no instance
   can have blocks); in write mode (`--write`, or a write or tier-X operation the analyzer found,
   such as one `--allow` runs without `--write`), each table or field they report as unknown
   refuses the script (exit 3), as their certain findings do (FIX-155). They do not report a name

@@ -928,8 +928,9 @@ do not stop the run; they come back in `analysis`.
   comment lowers it. Where the script needs such a character, write it as an escape (`'\u202E'`,
   `'\u26A0\uFE0F'`). Reading removes the file's own leading byte-order mark; a mark the reader
   leaves is sent, so it is reported at line 1, column 1.
-  A `--file` may hold them (right-to-left text carries such marks): it runs, with one warning per
-  parameter that names it, the code points and their count.
+  A `--file` may hold them, because ordinary data carries some of them (right-to-left text, a soft
+  hyphen in hyphenated text, an emoji's variation selector): it runs, with one warning per parameter
+  that names it, the code points and their count.
   In code and in comments (FIX-208), a character above U+FFFF whose low 16 bits are one of them or a
   space separator is refused too, though it shows as a glyph of its own: the instance's script
   engine tests such a code point there by those 16 bits, so it may drop it like a format character

@@ -177,8 +177,9 @@ const MAX_LISTED = 10;
 /**
  * The warning for a `--file` whose text holds hidden characters (B-021): its name, their distinct
  * code points and their count, never the file's content. A script with them is refused
- * (META-HIDDEN-CHAR), but right-to-left data carries such marks legitimately, so a parameter only
- * warns; B-282's payload analysis is to refuse one that reaches a script field.
+ * (META-HIDDEN-CHAR), but ordinary data carries some of them legitimately (right-to-left text, a
+ * soft hyphen, an emoji's variation selector: FIX-105), so a parameter only warns; B-282's payload
+ * analysis is to refuse one that reaches a script field.
  */
 export function hiddenParamWarning(name: string, text: string): string | undefined {
   let count = 0;
@@ -192,7 +193,7 @@ export function hiddenParamWarning(name: string, text: string): string | undefin
   const listed = codePoints.slice(0, MAX_LISTED).map(codePointLabel).join(", ");
   const more = codePoints.length > MAX_LISTED ? ` and ${codePoints.length - MAX_LISTED} more` : "";
   const counted = count === 1 ? "1 hidden character" : `${count} hidden characters`;
-  return `--file ${name}: ${counted} (${listed}${more}); right-to-left text carries them legitimately, but they can also hide or reorder text: check the file`;
+  return `--file ${name}: ${counted} (${listed}${more}); ordinary data carries some such characters (right-to-left marks, a soft hyphen in hyphenated text, an emoji's variation selector), but they can also hide or reorder text: check the file`;
 }
 
 /**
